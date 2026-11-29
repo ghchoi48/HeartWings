@@ -3,6 +3,8 @@ from datetime import datetime, timedelta, timezone
 
 from nicegui import run, ui
 
+from maeumnarae.widgets.base import BuiltinWidget
+
 from maeumnarae.core.database import DatabaseError
 from maeumnarae.views.shared.time_inputs import storage_time, time_input
 
@@ -14,21 +16,25 @@ def active_period(rows, now):
     return next((row for row in rows if row['start'] <= clock < row['end']), None)
 
 
-class SchoolTimetable:
+class SchoolTimetable(BuiltinWidget):
     kind = 'school_timetable'
     title = '학교 시정표'
     icon = 'view_timeline'
 
-    def __init__(self, home, teachers, instance_id=None, on_change=None):
-        self.home = home
+    size = (8, 13)
+    topics = ('timetable',)
+    initial_load = 'reload'
+    refresh_seconds = 15
+
+    def __init__(self, context):
+        super().__init__(context)
+        self.home = context.home
         self.rows = []
         self.busy = False
         self.editing = False
 
     def build(self):
         self.body = ui.column().classes('w-full gap-1')
-        ui.timer(0, self.reload, once=True)
-        ui.timer(15, self.reload)
 
     async def open_settings(self):
         await self.edit()
@@ -60,8 +66,26 @@ class SchoolTimetable:
                 return
             ui.label(f'현재 {current["label"]} · {current["end"]} 종료' if current else
                      '현재 진행 중인 교시/활동이 없습니다.').classes('text-xs leading-5 font-semibold text-red-700')
+            # The school config defines one bell schedule shared across weekdays.
+            monday = datetime.now(KST).date()
+            monday -= timedelta(days=monday.weekday())
+            with ui.element('table').classes('timetable-week w-full text-center text-sm'):
+                with ui.element('thead'), ui.element('tr'):
+                    with ui.element('th'):
+                        ui.label('교시/활동')
+                    for offset, weekday in enumerate('월화수목금'):
+                        day = monday + timedelta(days=offset)
+                        with ui.element('th'):
+                            ui.label(f'{weekday} {day:%m/%d}')
+                with ui.element('tbody'):
+                    for row in self.rows:
+                        with ui.element('tr'):
+                            with ui.element('th'):
+                                ui.label(row['label'])
+                            with ui.element('td').props('colspan=5'):
+                                ui.label(f'{row["start"]}–{row["end"]} · 월~금 공통')
             for row in self.rows:
-                with ui.row().classes('w-full items-center justify-between flex-nowrap rounded-md px-2 py-1 gap-2 ' +
+                with ui.row().classes('timetable-detail w-full items-center justify-between flex-nowrap rounded-md px-2 py-1 gap-2 ' +
                                       ('bg-red-50 border border-red-300' if row == current else 'bg-slate-50')):
                     ui.label(row['label']).classes('min-w-0 text-sm leading-5 font-semibold break-all')
                     ui.label(f'{row["start"]}–{row["end"]}').classes('shrink-0 text-xs leading-5 tabular-nums whitespace-nowrap text-slate-600')

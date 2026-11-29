@@ -1,6 +1,13 @@
 {
   "libraries": [
     {
+      "name": "GridStack.js",
+      "license": "MIT",
+      "source": "https://github.com/gridstack/gridstack.js",
+      "version": "12.3.3",
+      "text_file": "libraries/gridstack-12.3.3.txt"
+    },
+    {
       "name": "NiceGUI",
       "license": "MIT",
       "source": "https://github.com/zauberzeug/nicegui",

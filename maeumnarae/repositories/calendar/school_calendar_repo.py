@@ -25,7 +25,7 @@ class SchoolCalendarRepository:
         by_day = {}
         for event in events:
             by_day.setdefault(event.starts_at.date().isoformat(), []).append(event.model_dump(mode='json'))
-        with self.database.session(write=True) as connection:
+        with self.database.session(write=True, topic='calendar') as connection:
             current = connection.execute('''SELECT neis_office_code, neis_school_code, neis_api_key
                 FROM school_settings WHERE id=1''').fetchone()
             if not current or tuple(current) != (

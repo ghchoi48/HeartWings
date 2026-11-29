@@ -25,7 +25,7 @@ class EducationEventRepository:
     def save(self, value: EducationEventInput, event_id: int | None = None, *, attachments=()) -> EducationEvent:
         data = values(EducationEventInput.model_validate(value.model_dump(include=set(EducationEventInput.model_fields))))
         data['updated_at'] = now_text()
-        with self.database.session(write=True) as connection:
+        with self.database.session(write=True, topic='calendar') as connection:
             if event_id is None:
                 cursor = connection.execute('''INSERT INTO education_events
                     (title, category, event_date, event_time, duration_minutes, location, audience, participant_count, facilitator, content, content_format, created_at, updated_at)

@@ -5,7 +5,7 @@ import re
 import ssl
 
 import certifi
-from datetime import date
+from datetime import timedelta, date
 from html import unescape
 from urllib.error import URLError
 from urllib.parse import urlencode
@@ -81,6 +81,20 @@ def fetch_meals(office: str, school_code: str, day: date, meal: str, api_key: st
             and row.get('MLSV_YMD') == day.strftime('%Y%m%d')
             and str(row.get('SD_SCHUL_CODE')) == school_code
             and row.get('ATPT_OFCDC_SC_CODE') == office]
+
+
+def fetch_meal_week(office, school_code, day, meal, api_key=''):
+    if office not in OFFICES or not re.fullmatch(r'[0-9]{7}', school_code) or meal not in MEALS:
+        raise NeisError('설정 → 학교 정보에서 시도교육청과 나이스 학교 코드를 입력해 주세요.')
+    end = day + timedelta(days=6)
+    rows = request_rows('mealServiceDietInfo', {
+        'ATPT_OFCDC_SC_CODE': office, 'SD_SCHUL_CODE': school_code, 'MMEAL_SC_CODE': meal,
+        'MLSV_FROM_YMD': day.strftime('%Y%m%d'), 'MLSV_TO_YMD': end.strftime('%Y%m%d'),
+    }, api_key)
+    return sorted((row for row in rows if row.get('ATPT_OFCDC_SC_CODE') == office
+                   and str(row.get('SD_SCHUL_CODE')) == school_code and str(row.get('MMEAL_SC_CODE')) == meal
+                   and day.strftime('%Y%m%d') <= str(row.get('MLSV_YMD')) <= end.strftime('%Y%m%d')),
+                  key=lambda row: row['MLSV_YMD'])
 
 
 def text_lines(value: str) -> list[str]:

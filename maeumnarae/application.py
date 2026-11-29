@@ -28,12 +28,17 @@ def register_page(path: Path, *, native_window: bool = False) -> None:
     app.add_static_files('/app-cursors', str(cursor_dir))
 
 
+    app.add_static_files('/home-assets', str(cursor_dir.parent / 'home'))
+
     update_check = StartupUpdateCheck()
     for name in ('icon.ico', 'icon-dark.ico', 'logo.png', 'logo-dark.png'):
         app.add_static_file(url_path=f'/app-assets/{name}', local_file=ICON_PATH.with_name(name))
 
     @ui.page('/')
     def index():
+        ui.add_head_html('<link rel="stylesheet" href="/home-assets/gridstack.min.css">'
+                         '<link rel="stylesheet" href="/home-assets/dashboard.css">'
+                         '<script src="/home-assets/gridstack-all.js"></script>')
         first_run = not path.exists()
         ui.colors(primary=DEFAULT_PRIMARY, secondary='#64748b')
         ui.add_css('''

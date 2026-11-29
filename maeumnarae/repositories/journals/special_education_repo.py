@@ -19,7 +19,7 @@ class SpecialEducationRepository:
     def save(self, value: SpecialEducationInput, case_id: int | None = None) -> SpecialEducation:
         data = values(SpecialEducationInput.model_validate(value.model_dump(include=set(SpecialEducationInput.model_fields))))
         data['updated_at'] = now_text()
-        with self.database.session(write=True) as connection:
+        with self.database.session(write=True, topic='journal') as connection:
             if case_id is None:
                 cursor = connection.execute('''INSERT INTO special_educations
                     (student_id, title, law, case_number, created_at, updated_at)
@@ -67,7 +67,7 @@ class SpecialEducationLogRepository:
         if data['case_id'] is None:
             raise ValueError('특별교육을 선택해 주세요.')
         data['updated_at'] = now_text()
-        with self.database.session(write=True) as connection:
+        with self.database.session(write=True, topic='journal') as connection:
             if entry_id is None:
                 cursor = connection.execute('''INSERT INTO special_education_logs
                     (student_id, case_id, starts_at, duration_minutes, category, status, title, content_markdown,

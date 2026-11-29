@@ -3,6 +3,8 @@ from datetime import datetime
 
 from nicegui import run, ui
 
+from maeumnarae.widgets.base import BuiltinWidget
+
 from maeumnarae.core.database import DatabaseError
 from maeumnarae.repositories.calendar.calendar_repo import CalendarRepository
 from maeumnarae.services.calendar.calendar_dates import visible_days, event_dates, events_by_date, shift_month
@@ -18,18 +20,23 @@ from maeumnarae.views.calendar.calendar_view import event_caption, event_name, r
 REFRESH_SECONDS = 15 * 60
 
 
-class CalendarWidget:
+class CalendarWidget(BuiltinWidget):
     kind = 'calendar'
     title = '캘린더'
     icon = 'calendar_month'
 
-    def __init__(self, home, teachers, instance_id=None, on_change=None, *,
-                 on_calendar=None, on_open=None, on_open_linked=None, is_active=None):
-        self.repository = CalendarRepository(home.database)
-        self.on_calendar = on_calendar
-        self.on_open = on_open
-        self.on_open_linked = on_open_linked
-        self.is_active = is_active or (lambda: True)
+    size = (8, 13)
+    topics = ('calendar', 'journal', 'school')
+    initial_load = 'reload'
+    refresh_seconds = REFRESH_SECONDS
+
+    def __init__(self, context):
+        super().__init__(context)
+        self.repository = CalendarRepository(context.home.database)
+        self.on_calendar = context.on_calendar
+        self.on_open = context.on_open
+        self.on_open_linked = context.on_open_linked
+        self.is_active = context.is_active or (lambda: True)
         self.anchor = self.selected = self.today_date = datetime.now(KST).date()
         self.calendars = []
         self.events = {}
@@ -58,8 +65,6 @@ class CalendarWidget:
         self.body = ui.column().classes('w-full gap-2')
         self._initial_loading = True
         show_calendar_skeleton(self.body, visible_days(self.anchor, 'month'), compact=True)
-        ui.timer(0, self.reload, once=True)
-        ui.timer(REFRESH_SECONDS, self.refresh_periodically)
 
     def update_add_state(self):
         unavailable = not any(item.source == 'custom' for item in self.calendars)
@@ -173,12 +178,12 @@ class CalendarWidget:
             self._day_snapshots = {}
             self._agenda_snapshot = None
             with self.body:
-                with ui.element('div').classes('w-full grid grid-cols-7 gap-1'):
+                with ui.element('div').classes('calendar-month w-full grid grid-cols-7 gap-1'):
                     for label in '일월화수목금토':
                         ui.label(label).classes('text-center text-xs')
                     for day in days:
                         self._day_regions[day] = ui.element('div').classes('min-w-0')
-                self._agenda_region = ui.column().classes('w-full gap-2')
+                self._agenda_region = ui.column().classes('calendar-agenda w-full gap-2')
         for day, region in self._day_regions.items():
             colors = list(dict.fromkeys((e.color, event_dates(e)[1] < self.today_date)
                                        for e in self.events.get(day, [])))[:3]
@@ -259,7 +264,7 @@ class CalendarWidget:
         self.editor_open = True
 
         async def changed(day):
-            ui.notify('일정 변경은 다음 자동 새로고침 또는 새로고침 버튼을 누르면 반영됩니다.', type='info')
+            await self.reload()
 
         try:
             await open_event_editor(self.repository, self.calendars, self.selected, changed, entry)

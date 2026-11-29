@@ -7,12 +7,12 @@ from datetime import date, datetime, timezone
 
 from maeumnarae.core.database import Database, DatabaseError, NotFoundError
 from maeumnarae.core.settings_store import SettingsStore
-from maeumnarae.views.home.home_layout import COLUMNS, MIN_HEIGHT, MAX_HEIGHT, DEFAULT_SIZES, GRID_VERSION, arrange
+from maeumnarae.views.home.home_layout import COLUMNS, MIN_HEIGHT, MAX_HEIGHT, GRID_VERSION
+from maeumnarae.views.home import dashboard_layout as dashboard
 from maeumnarae.views.journals.counseling_content import clean_html
 from maeumnarae.services.school.school_timetable import normalize_timetable
 from maeumnarae.repositories.shared._support import utc_text
 
-WIDGET_KINDS = ('clock', 'todo', 'teacher_search', 'meal', 'memo', 'weather', 'scheduled_journals', 'school_timetable', 'calendar')
 DEFAULT_LAYOUT = [{'id': kind, 'kind': kind, 'span': 1} for kind in ('clock', 'meal', 'todo')]
 
 
@@ -58,10 +58,14 @@ class HomeRepository:
     def _validate(widgets):
         if not isinstance(widgets, dict):
             raise ValueError('위젯 설정 형식이 올바르지 않습니다.')
-        layout, todos = widgets['layout'], widgets['todos']
-        if not isinstance(layout, list) or not isinstance(todos, list):
+        from maeumnarae.widgets import WIDGETS
+        todos = widgets['todos']
+        if not isinstance(todos, list):
             raise ValueError('위젯 목록 형식이 올바르지 않습니다.')
-        widgets['layout'] = HomeRepository.normalize_layout(layout)
+        if 'dashboard' not in widgets:
+            widgets['dashboard'] = dashboard.migrate(widgets.pop('layout'), widgets.pop('default_sizes', {}),
+                                                     HomeRepository.normalize_layout)
+        dashboard.validate_dashboard(widgets['dashboard'], WIDGETS)
         widgets.setdefault('todo_lists', [{'id': 1, 'name': '기본 목록'}])
         widgets.setdefault('selected_todo_list', 1)
         widgets.setdefault('next_todo_list_id', 2)
@@ -116,6 +120,12 @@ class HomeRepository:
                 with self.database.session(write=True) as connection:
                     connection.execute('INSERT INTO home_widget_state (id, payload) VALUES (1, ?)',
                                        (json.dumps(widgets, ensure_ascii=False),))
+            else:
+                with self.database.session(write=True) as connection:
+                    payload = json.loads(connection.execute('SELECT payload FROM home_widget_state WHERE id=1').fetchone()[0])
+                    if 'dashboard' not in payload:
+                        connection.execute('UPDATE home_widget_state SET payload=? WHERE id=1',
+                                           (json.dumps(self._validate(payload), ensure_ascii=False),))
             if eligible:
                 def remove_plaintext(settings):
                     settings.pop('widgets', None)
@@ -123,10 +133,10 @@ class HomeRepository:
                 self.settings.update(remove_plaintext)
             self._storage_ready = True
 
-    def _update(self, change):
+    def _update(self, change, *, topic=None):
         try:
             self._ensure_storage()
-            with self.database.session(write=True) as connection:
+            with self.database.session(write=True, topic=topic) as connection:
                 widgets = self._validate(json.loads(connection.execute(
                     'SELECT payload FROM home_widget_state WHERE id=1').fetchone()[0]))
                 result = change(widgets)
@@ -145,8 +155,59 @@ class HomeRepository:
         except (OSError, ValueError, KeyError, TypeError) as error:
             raise DatabaseError('위젯 데이터를 읽지 못했습니다. DB와 설정 파일을 확인해 주세요.') from error
 
-    def layout(self) -> list[dict]:
-        return self._read()['layout']
+    def dashboard(self):
+        return self._read()['dashboard']
+
+    def save_dashboard(self, state):
+        from maeumnarae.widgets import WIDGETS
+        dashboard.validate_dashboard(state, WIDGETS)
+
+        def save(widgets):
+            if widgets['dashboard']['revision'] != state['revision']:
+                raise ValueError('홈 배치가 다른 창에서 변경되었습니다.')
+            widgets['dashboard'] = dict(state, revision=state['revision'] + 1)
+            return widgets['dashboard']
+
+        return self._update(save)
+
+    def layout(self):
+        """Expose the desktop layout in the existing square48 coordinate format."""
+        state = self.dashboard()
+        return [dict(id=card['id'], kind=state['instances'][card['id']], grid=GRID_VERSION,
+                     x=2 * card['x'], y=2 * card['y'], width=2 * card['w'], height=40 * card['h'])
+                for card in state['layouts']['24']]
+
+    def save_layout(self, layout):
+        converted = dashboard.migrate(layout, {}, self.normalize_layout)
+        state = self.dashboard()
+        state['instances'] = converted['instances']
+        desktop = converted['layouts']['24']
+        for key, cards in state['layouts'].items():
+            if key == '24':
+                continue
+            retained = [card for card in cards if card['id'] in state['instances']]
+            ids = {card['id'] for card in retained}
+            for card in desktop:
+                if card['id'] not in ids:
+                    retained.append(dashboard.first_free(retained, int(key), (card['w'], card['h']), card['id']))
+            state['layouts'][key] = retained
+        state['layouts']['24'] = desktop
+        self.save_dashboard(state)
+
+    def widget_sizes(self):
+        from maeumnarae.widgets import WIDGETS
+        saved = self.dashboard()['sizes']
+        sizes = {}
+        for kind, widget in WIDGETS.items():
+            width, height = saved.get(kind, widget.size)
+            sizes[kind] = dict(width=width * 2, height=height * 40)
+        return sizes
+
+    def save_widget_size(self, kind, width, height):
+        state = self.dashboard()
+        size = {'grid': GRID_VERSION, 'width': width, 'height': height}
+        state['sizes'].update(dashboard.migrate([], {kind: size}, self.normalize_layout)['sizes'])
+        self.save_dashboard(state)
 
     def scheduled_journals(self, *, now: datetime | None = None) -> list[ScheduledJournal]:
         """현재 시각까지 시작한 예약 일지를 오래된 순으로 조회한다."""
@@ -184,15 +245,16 @@ class HomeRepository:
 
     def save_school_timetable(self, rows):
         normalized = normalize_timetable(rows)
-        self._update(lambda widgets: widgets.update(school_timetable=normalized))
+        self._update(lambda widgets: widgets.update(school_timetable=normalized), topic='timetable')
 
     @staticmethod
     def normalize_layout(layout: list[dict]) -> list[dict]:
         """이전 종류별 배치에는 결정적인 ID를 부여해 선택 상태를 유지한다."""
+        from maeumnarae.widgets import WIDGETS
         normalized = [deepcopy(item) for item in layout]
         ids = set()
         for index, item in enumerate(normalized):
-            if not isinstance(item, dict) or item.get('kind') not in WIDGET_KINDS:
+            if not isinstance(item, dict) or item.get('kind') not in WIDGETS:
                 raise ValueError('지원하지 않는 위젯입니다.')
             if 'width' not in item and item.get('span') not in (1, 2, 3):
                 raise ValueError('위젯 너비는 1~3열이어야 합니다.')
@@ -216,25 +278,6 @@ class HomeRepository:
                 raise ValueError('위젯 ID가 올바르지 않거나 중복되었습니다.')
             ids.add(instance_id)
         return normalized
-
-    def save_layout(self, layout: list[dict]) -> None:
-        layout = self.normalize_layout(layout)
-        self._update(lambda widgets: widgets.update(layout=layout))
-
-    def widget_sizes(self):
-        sizes = {kind: {'width': width, 'height': height} for kind, (width, height) in DEFAULT_SIZES.items()}
-        for kind, size in self._read().get('default_sizes', {}).items():
-            self.normalize_layout([{'kind': kind, **size}])
-            converted = arrange([{'id': kind, 'kind': kind, **size}])[0]
-            sizes[kind] = {key: converted[key] for key in ('width', 'height')}
-        for kind, size in sizes.items():
-            self.normalize_layout([{'kind': kind, **size, 'grid': GRID_VERSION}])
-        return sizes
-
-    def save_widget_size(self, kind, width, height):
-        self.normalize_layout([{'kind': kind, 'width': width, 'height': height, 'grid': GRID_VERSION}])
-        self._update(lambda widgets: widgets.setdefault('default_sizes', {}).update(
-            {kind: {'width': width, 'height': height, 'grid': GRID_VERSION}}))
 
     @staticmethod
     def validate_weather_preferences(value):
@@ -310,7 +353,7 @@ class HomeRepository:
                 widgets['selected_todo_list'] = list_id
             else:
                 widgets['widget_todo_lists'][instance_id] = list_id
-        self._update(add)
+        self._update(add, topic='todo')
 
     def edit_todo_list(self, list_id: int, name: str) -> None:
         name = name.strip()
@@ -324,7 +367,7 @@ class HomeRepository:
             if any(other['id'] != list_id and other['name'] == name for other in widgets['todo_lists']):
                 raise NotFoundError('같은 이름의 목록이 이미 있습니다.')
             entry['name'] = name
-        self._update(edit)
+        self._update(edit, topic='todo')
 
     def delete_todo_list(self, list_id: int) -> None:
         def delete(widgets):
@@ -341,7 +384,7 @@ class HomeRepository:
             for instance_id, selected in widgets['widget_todo_lists'].items():
                 if selected == list_id:
                     widgets['widget_todo_lists'][instance_id] = fallback
-        self._update(delete)
+        self._update(delete, topic='todo')
 
     def select_todo_list(self, list_id: int, instance_id: str | None = None) -> None:
         def select(widgets):
@@ -351,7 +394,7 @@ class HomeRepository:
                 widgets['selected_todo_list'] = list_id
             else:
                 widgets['widget_todo_lists'][instance_id] = list_id
-        self._update(select)
+        self._update(select, topic='todo')
 
     def todos(self) -> list[dict]:
         return sorted(self._read()['todos'], key=lambda item: (item['done'], -item['id']))
@@ -367,7 +410,7 @@ class HomeRepository:
             widgets['todos'].append({'id': todo_id, 'title': title.strip(), 'done': 0,
                                      'list_id': target, 'due_date': due_date, 'priority': priority})
             widgets['next_todo_id'] += 1
-        self._update(add)
+        self._update(add, topic='todo')
 
     def edit_todo(self, todo_id: int, title: str, due_date: str, priority: str) -> None:
         self._todo_fields(title, due_date, priority)
@@ -377,7 +420,7 @@ class HomeRepository:
                     item.update(title=title.strip(), due_date=due_date, priority=priority)
                     return
             raise NotFoundError('할 일을 찾을 수 없습니다.')
-        self._update(edit)
+        self._update(edit, topic='todo')
 
     def complete_todo(self, todo_id: int, done: bool) -> None:
         def complete(widgets):
@@ -387,9 +430,9 @@ class HomeRepository:
                     item['completed_at'] = datetime.now(timezone.utc).isoformat() if done else ''
                     return
             raise NotFoundError('할 일을 찾을 수 없습니다.')
-        self._update(complete)
+        self._update(complete, topic='todo')
 
     def delete_todo(self, todo_id: int) -> None:
         def delete(widgets):
             widgets['todos'] = [item for item in widgets['todos'] if item['id'] != todo_id]
-        self._update(delete)
+        self._update(delete, topic='todo')

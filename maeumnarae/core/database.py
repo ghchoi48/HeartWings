@@ -495,6 +495,7 @@ class _DatabaseState:
     def __init__(self):
         self.lock = RLock()
         self.generation = 0
+        self.topic_revisions = {}
 
 
 _states: WeakValueDictionary[str, _DatabaseState] = WeakValueDictionary()
@@ -555,11 +556,19 @@ class Database:
             raise
 
     @contextmanager
-    def session(self, *, write: bool = False):
+    def session(self, *, write: bool = False, topic: str | None = None):
         """작업 단위별 커밋/롤백/종료. 연결을 UI나 스레드 사이에 공유하지 않는다."""
         with self._session_lock:
             with self._transaction(write=write) as connection:
                 yield connection
+                changed = write and connection.total_changes > 0
+            if changed and topic:
+                revisions = self._state.topic_revisions
+                revisions[topic] = revisions.get(topic, 0) + 1
+
+    def topic_versions(self, topics):
+        # Read monotonic counters without waiting for SQLCipher I/O on the UI loop.
+        return tuple(self._state.topic_revisions.get(topic, 0) for topic in topics)
 
     def lock(self) -> None:
         """진행 중인 트랜잭션 완료 후 키 참조를 해제하고 이후 DB 접근을 차단한다."""

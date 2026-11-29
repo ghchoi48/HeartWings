@@ -1,20 +1,24 @@
 """인스턴스별 서식 있는 메모. 변경 즉시 현재 암호화 DB에 저장한다."""
 
 from nicegui import ui
+
+from maeumnarae.widgets.base import BuiltinWidget
 from maeumnarae.views.shared.rich_text_editor import rich_text_editor
 
 from maeumnarae.core.database import DatabaseError
 
 
-class Memo:
+class Memo(BuiltinWidget):
     kind = 'memo'
     title = '메모'
     icon = 'edit_note'
-    default_height = 430
 
-    def __init__(self, home, teachers, instance_id=None, on_change=None):
-        self.repository = home
-        self.instance_id = instance_id or 'memo'
+    size = (8, 11)
+
+    def __init__(self, context):
+        super().__init__(context)
+        self.repository = context.home
+        self.instance_id = context.instance_id or 'memo'
         self.loaded = False
         self.loading = False
 

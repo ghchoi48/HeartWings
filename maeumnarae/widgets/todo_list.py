@@ -4,41 +4,46 @@ from datetime import datetime, timedelta, timezone
 
 from nicegui import run, ui
 
+from maeumnarae.widgets.base import BuiltinWidget
+
 from maeumnarae.core.database import DatabaseError
 
 PRIORITIES = {'high': '높음', 'normal': '보통', 'low': '낮음'}
 KST = timezone(timedelta(hours=9))
 
 
-class TodoList:
+class TodoList(BuiltinWidget):
     kind = 'todo'
     title = 'Todo list'
     icon = 'checklist'
 
-    def __init__(self, home, teachers, instance_id=None, on_change=None):
-        self.repository = home
-        self.instance_id = instance_id
-        self.on_change = on_change
+    size = (8, 10)
+    topics = ('todo',)
+    initial_load = 'reload'
+
+    def __init__(self, context):
+        super().__init__(context)
+        self.repository = context.home
+        self.instance_id = context.instance_id
         self.busy = False
         self.loading = False
         self.selected = None
 
     def build(self) -> None:
         with ui.column().classes('w-full gap-3 flex-nowrap') as self.body:
-            with ui.row().classes('w-full items-center flex-nowrap'):
+            with ui.row().classes('todo-controls w-full items-center flex-nowrap'):
                 self.selector = ui.select({}, label='할 일 목록', on_change=self.select).props('outlined dense').classes('flex-1 min-w-0')
                 ui.button(icon='playlist_add', on_click=self.new_list).props('flat round aria-label="목록 만들기"').tooltip('목록 만들기')
                 ui.button(icon='edit', on_click=self.edit_list).props(
                     'flat round aria-label="목록 수정"').classes('shrink-0').tooltip('목록 수정')
-            with ui.row().classes('w-full items-center flex-nowrap gap-2 overflow-x-auto'):
+            with ui.row().classes('todo-controls w-full items-center flex-nowrap gap-2 overflow-x-auto'):
                 self.input = ui.input('새 할 일').props('outlined dense maxlength=300').classes('flex-1 min-w-32')
                 self.input.on('keydown.enter', self.add)
                 ui.button(icon='add', on_click=self.add).props('round flat aria-label="할 일 추가"').classes('shrink-0')
             self.summary = ui.label().classes('text-xs text-slate-500')
-            self.items = ui.column().classes('w-full gap-1')
-            with ui.expansion('완료한 할 일 (0)', icon='task_alt').props('dense').classes('w-full') as self.completed:
+            self.items = ui.column().classes('todo-detail w-full gap-1')
+            with ui.expansion('완료한 할 일 (0)', icon='task_alt').props('dense').classes('todo-detail w-full') as self.completed:
                 self.history = ui.column().classes('w-full gap-1')
-        ui.timer(0, self.reload, once=True)
 
     async def reload(self):
         try:
@@ -201,8 +206,6 @@ class TodoList:
             if clear:
                 self.input.value = ''
             await self.reload()
-            if self.on_change is not None:
-                await self.on_change(self)
             return True
         except (DatabaseError, ValueError) as error:
             ui.notify(str(error), type='negative')

@@ -4,20 +4,21 @@ from datetime import datetime, timedelta, timezone
 
 from nicegui import ui
 
+from maeumnarae.widgets.base import BuiltinWidget
 
-class DigitalClock:
+
+class DigitalClock(BuiltinWidget):
     kind = 'clock'
     title = '디지털 시계'
     icon = 'schedule'
 
-    def __init__(self, home, teachers, instance_id=None, on_change=None):
-        pass
+    size = (8, 8)
 
     def build(self) -> None:
         with ui.column().classes('w-full items-center justify-center flex-1 gap-3 py-8'):
-            date = ui.label().classes('text-slate-500')
+            date = ui.label().classes('home-secondary text-slate-500')
             clock = ui.label().classes('text-5xl font-bold text-primary tabular-nums')
-            ui.label('한국 표준시 · KST').classes('text-xs text-slate-400')
+            ui.label('한국 표준시 · KST').classes('home-secondary text-xs text-slate-400')
 
             def tick():
                 now = datetime.now(timezone(timedelta(hours=9)))
@@ -25,4 +26,4 @@ class DigitalClock:
                 clock.text = now.strftime('%H:%M:%S')
 
             tick()
-            ui.timer(1, tick)
+            self.timer = ui.timer(1, tick)

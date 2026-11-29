@@ -71,7 +71,7 @@ class LegacyImportRepository:
     def save(self, batch):
         if batch.errors or not (batch.people or batch.logs):
             raise ValueError('파일 오류를 수정하고 다시 검사하세요.')
-        with self.database.session(write=True) as connection:
+        with self.database.session(write=True, topic='journal') as connection:
             errors, resolutions, _ = self._resolve(connection, batch)
             if errors:
                 raise ValueError('\n'.join(errors[:30]))
@@ -157,7 +157,7 @@ class LegacyImportRepository:
         import json
         from maeumnarae.services.data_management.legacy_import import period_clocks
         normalized = {key: value.strftime('%H:%M') for key, value in period_clocks(periods).items()}
-        with self.database.session(write=True) as connection:
+        with self.database.session(write=True, topic='journal') as connection:
             connection.execute(LEGACY_IMPORT_SCHEMAS['legacy_import_settings'])
             connection.execute('INSERT OR REPLACE INTO legacy_import_settings VALUES (1, ?)',
                                (json.dumps(normalized),))

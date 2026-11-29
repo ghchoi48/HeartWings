@@ -7,11 +7,6 @@ COLUMNS = 48
 GRID_VERSION = 'square48'
 MIN_HEIGHT = 160
 MAX_HEIGHT = 1600
-DEFAULT_SIZES = {
-    'clock': (16, 320), 'todo': (16, 400), 'teacher_search': (16, 400),
-    'meal': (16, 520), 'memo': (16, 440), 'weather': (16, 440),
-    'scheduled_journals': (16, 360), 'school_timetable': (16, 520), 'calendar': (16, 520),
-}
 
 
 def row_span(item):

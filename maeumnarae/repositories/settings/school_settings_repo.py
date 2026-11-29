@@ -17,7 +17,7 @@ class SchoolSettingsRepository:
 
     def save(self, settings: SchoolSettings) -> SchoolSettings:
         settings = SchoolSettings.model_validate(settings.model_dump())
-        with self.database.session(write=True) as connection:
+        with self.database.session(write=True, topic='school') as connection:
             connection.execute('''INSERT INTO school_settings
                 (id, school_name, school_level, counselor_name, office_number, neis_office_code, neis_school_code, neis_api_key)
                 VALUES (1, :school_name, :school_level, :counselor_name, :office_number, :neis_office_code, :neis_school_code, :neis_api_key)

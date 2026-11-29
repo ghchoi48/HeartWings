@@ -64,7 +64,7 @@ class GroupCounselingRepository:
     def save(self, value: GroupCounselingInput, group_id: int | None = None) -> GroupCounseling:
         data = values(GroupCounselingInput.model_validate(value.model_dump(include=set(GroupCounselingInput.model_fields))))
         data['updated_at'] = now_text()
-        with self.database.session(write=True) as connection:
+        with self.database.session(write=True, topic='journal') as connection:
             if group_id is None:
                 cursor = connection.execute('''INSERT INTO counseling_groups
                     (name, facilitator, period, counseling_area, participants, purpose, notes, created_at, updated_at)
@@ -105,7 +105,7 @@ class GroupCounselingRepository:
         data = values(GroupLogInput.model_validate(value.model_dump(include=set(GroupLogInput.model_fields))))
         data['attendance'] = json.dumps(data['attendance'], ensure_ascii=False)
         data['updated_at'] = now_text()
-        with self.database.session(write=True) as connection:
+        with self.database.session(write=True, topic='journal') as connection:
             if log_id is None:
                 cursor = connection.execute('''INSERT INTO group_counseling_logs
                     (group_id, title, starts_at, duration_minutes, status, content_html, follow_up, attendance, created_at, updated_at)

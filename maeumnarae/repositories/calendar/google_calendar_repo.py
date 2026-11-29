@@ -42,7 +42,7 @@ class GoogleCalendarRepository:
     def save(self, value: CalendarInput, url, ics, fetched_at, subscription_id=None):
         value = CalendarInput.model_validate(value.model_dump())
         url = validate_url(url)
-        with self.database.session(write=True) as connection:
+        with self.database.session(write=True, topic='calendar') as connection:
             duplicate = connection.execute('SELECT id FROM google_calendar_subscriptions WHERE url=?', (url,)).fetchone()
             if duplicate and duplicate['id'] != subscription_id:
                 raise ValueError('이미 연결된 구글 캘린더 주소입니다.')
@@ -57,11 +57,11 @@ class GoogleCalendarRepository:
             return subscription_id
 
     def delete(self, subscription_id):
-        with self.database.session(write=True) as connection:
+        with self.database.session(write=True, topic='calendar') as connection:
             connection.execute('DELETE FROM google_calendar_subscriptions WHERE id=?', (subscription_id,))
 
     def set_visible(self, subscription_id, visible):
-        with self.database.session(write=True) as connection:
+        with self.database.session(write=True, topic='calendar') as connection:
             connection.execute('UPDATE google_calendar_subscriptions SET visible=? WHERE id=?', (int(visible), subscription_id))
 
     def store_result(self, row, checked_at, ics=None, error=''):

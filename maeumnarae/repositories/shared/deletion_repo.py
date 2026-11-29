@@ -26,7 +26,8 @@ class DeletionRepository:
 
     def delete(self, kind: str, record_id: int) -> None:
         table, label, _ = TARGETS[kind]
-        with self.database.session(write=True) as connection:
+        topic = 'calendar' if kind in ('event', 'education') else 'journal'
+        with self.database.session(write=True, topic=topic) as connection:
             if connection.execute(f'SELECT 1 FROM {table} WHERE id=?', (record_id,)).fetchone() is None:
                 raise NotFoundError(f'{label}을(를) 찾을 수 없습니다. 목록을 새로고침해 주세요.')
             if kind == 'student':

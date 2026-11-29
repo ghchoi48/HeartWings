@@ -2,16 +2,21 @@
 
 from nicegui import run, ui
 
+from maeumnarae.widgets.base import BuiltinWidget
+
 from maeumnarae.core.database import DatabaseError
 
 
-class TeacherSearch:
+class TeacherSearch(BuiltinWidget):
     kind = 'teacher_search'
     title = '교사 검색'
     icon = 'person_search'
 
-    def __init__(self, home, teachers, instance_id=None, on_change=None):
-        self.repository = teachers
+    size = (8, 10)
+
+    def __init__(self, context):
+        super().__init__(context)
+        self.repository = context.teachers
         self.generation = 0
 
     def build(self) -> None:
@@ -19,7 +24,7 @@ class TeacherSearch:
             self.query = ui.input('교사 이름, 내선 번호 또는 담당 업무').props('outlined dense').classes('flex-1 min-w-0')
             self.query.on('keydown.enter', self.search)
             ui.button(icon='search', on_click=self.search).props('flat round aria-label="교사 검색 실행"')
-        ui.label('가장 잘 일치하는 교사 1명을 표시합니다.').classes('text-xs text-slate-400')
+        ui.label('가장 잘 일치하는 교사 1명을 표시합니다.').classes('home-secondary text-xs text-slate-400')
         self.results = ui.column().classes('w-full gap-3 max-h-80 overflow-auto')
         with self.results:
             ui.label('교사 이름, 내선 번호 또는 담당 업무를 입력해 검색하세요.').classes('text-sm text-slate-400 py-4')

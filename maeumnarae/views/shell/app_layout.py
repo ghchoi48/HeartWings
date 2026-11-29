@@ -242,12 +242,8 @@ class AppLayout:
             with self.panels['statistics']:
                 self.statistics_view = StatisticsView(self.reporting, self.display)
                 self.statistics_view.build()
-        if page == 'home' and hasattr(self, 'home_view'):
-            with self.panels['home']:
-                for widget in self.home_view.widget_views:
-                    if widget.kind in ('meal', 'calendar'):
-                        ui.timer(0, widget.reload, once=True)
         self.active_page = page
+        self.home_view.update_widgets()
         for name, panel in self.panels.items():
             panel.set_visibility(name == page)
         for name, button in self.buttons.items():

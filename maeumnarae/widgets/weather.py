@@ -3,6 +3,8 @@ import json
 
 from nicegui import run, ui
 
+from maeumnarae.widgets.base import BuiltinWidget
+
 from maeumnarae.core.database import DatabaseError
 from maeumnarae.services.school.weather import WeatherError, coordinates, fetch_weather, search_regions, weather_status
 
@@ -97,15 +99,19 @@ body.body--dark .weather-md3, body.body--dark .home-widget[data-kind="weather"] 
 """
 
 
-class Weather:
+class Weather(BuiltinWidget):
     kind = 'weather'
     title = '날씨'
     icon = 'wb_cloudy'
-    default_height = 440
 
-    def __init__(self, home, teachers, instance_id=None, on_change=None):
-        self.home = home
-        self.instance_id = instance_id or 'weather'
+    size = (8, 11)
+    initial_load = 'load'
+    refresh_seconds = 1800
+
+    def __init__(self, context):
+        super().__init__(context)
+        self.home = context.home
+        self.instance_id = context.instance_id or 'weather'
         self.preferences = {'mode': 'daily', 'location': None}
         self.data = None
         self.generation = 0
@@ -131,8 +137,6 @@ class Weather:
                 'weather-caption weather-muted')
                 ui.link('현재 위치 지역명: BigDataCloud', 'https://www.bigdatacloud.com/', new_tab=True).classes(
                 'weather-caption weather-muted')
-        ui.timer(0, self.load, once=True)
-        ui.timer(1800, self.reload)
 
     def message(self, text, *, loading=False):
         if self.body.is_deleted:
@@ -204,7 +208,7 @@ class Weather:
             lat, lon = coordinates(location['latitude'], location['longitude'])
             if generation != self.generation or self.body.is_deleted:
                 return
-            data = await run.io_bound(fetch_weather, lat, lon)
+            data = await self.context.fetch(fetch_weather, lat, lon)
         except (WeatherError, TimeoutError, ValueError, KeyError, TypeError) as error:
             if generation == self.generation:
                 self.message(str(error) if isinstance(error, WeatherError) else '위치를 확인하지 못했습니다. 배치 편집 → 날씨 위젯 설정 화면에서 지역을 선택해 주세요.')

@@ -23,7 +23,7 @@ class CounselingRepository:
         """존재하는 학생의 상담을 추가한다. 마크다운 원문을 보존한다."""
         data = values(CounselingInput.model_validate(counseling.model_dump(include=set(CounselingInput.model_fields))))
         data['created_at'] = data['updated_at'] = now_text()
-        with self.database.session(write=True) as connection:
+        with self.database.session(write=True, topic='journal') as connection:
             if data['case_id'] is None:
                 row = connection.execute('SELECT id FROM counseling_cases WHERE student_id=? ORDER BY id LIMIT 1',
                                          (data['student_id'],)).fetchone()
@@ -75,7 +75,7 @@ class CounselingRepository:
         """상담 입력 전체를 교체하고 생성 시각과 ID는 보존한다."""
         data = values(CounselingInput.model_validate(counseling.model_dump(include=set(CounselingInput.model_fields))))
         data.update(id=counseling_id, updated_at=now_text())
-        with self.database.session(write=True) as connection:
+        with self.database.session(write=True, topic='journal') as connection:
             cursor = connection.execute(
                 '''UPDATE counseling SET student_id=:student_id, case_id=coalesce(:case_id, case_id), starts_at=:starts_at,
                 duration_minutes=:duration_minutes, category=:category, status=:status,
@@ -89,7 +89,7 @@ class CounselingRepository:
 
     def delete(self, counseling_id: int) -> None:
         """해당 상담만 삭제한다. UI에서는 명시적인 삭제 확인 후 호출한다."""
-        with self.database.session(write=True) as connection:
+        with self.database.session(write=True, topic='journal') as connection:
             if connection.execute('DELETE FROM counseling WHERE id=?', (counseling_id,)).rowcount == 0:
                 raise NotFoundError('상담 기록을 찾을 수 없습니다.')
 

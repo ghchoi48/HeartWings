@@ -1,0 +1,27 @@
+.home-grid .home-widget {
+    display: flex; flex-direction: column; flex-wrap: nowrap;
+    min-width: 0; overflow: hidden; container: widget / size;
+}
+.home-widget-header { min-height: 32px; flex: 0 0 auto; overflow-x: auto; }
+.home-widget-content { flex: 1 1 0; min-height: 0; min-width: 0; overflow: auto; flex-wrap: nowrap; }
+.home-widget-content > :not(.memo-editor) { flex-shrink: 0; }
+.home-grid:not(.home-editing) .home-edit-control { display: none; }
+.home-grid.home-editing { outline: 1px dashed var(--q-primary); }
+.home-drag-handle { cursor: grab; touch-action: none; user-select: none; }
+.home-drag-handle:focus-visible { outline: 2px solid var(--q-primary); }
+@container widget (max-width: 319px) or (max-height: 239px) {
+    .home-secondary, .calendar-month, .weather-caption, .q-editor__toolbars-container,
+    .timetable-detail, .journal-detail, .todo-detail { display: none !important; }
+}
+@container widget (min-width: 320px) and (max-width: 559px) and (min-height: 240px) {
+    .calendar-agenda { display: none; }
+}
+.timetable-week { display: none; }
+@container widget (min-width: 560px) and (min-height: 360px) {
+    .timetable-week { display: table; }
+    .timetable-detail { display: none; }
+}
+@container widget (max-width: 319px) or (max-height: 239px) {
+    .todo-controls, .weather-temperatures, .weather-symbol { display: none !important; }
+    .weather-week .weather-forecast:not(:first-child) { display: none; }
+}

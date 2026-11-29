@@ -138,3 +138,5 @@ Windows 설치 프로그램의 Inno Setup 번역 원문과 기존 라이선스�
   [별도 점검 기록](ORJSON_TOOLCHAIN_AUDIT.md)에 따라 보완했으며, 새 빌드의 wheel이 달라지면 재확인
 - LGPL/MPL 대상 소스의 실제 제공, 수정 내역, 재결합·재빌드 절차
 - 설치된 앱과 CLI 번들에서 고지 원문과 소스 안내에 접근할 수 있는지 여부
+
+- GridStack.js 12.3.3 (MIT), [license](libraries/gridstack-12.3.3.txt), [project](https://github.com/gridstack/gridstack.js).

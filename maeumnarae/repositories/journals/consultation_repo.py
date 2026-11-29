@@ -31,7 +31,7 @@ class ConsultationRepository:
     def save(self, value: ConsultationInput, entry_id: int | None = None, *, attachments=()) -> Consultation:
         data = values(ConsultationInput.model_validate(value.model_dump(include=set(ConsultationInput.model_fields))))
         data['updated_at'] = now_text()
-        with self.database.session(write=True) as connection:
+        with self.database.session(write=True, topic='journal') as connection:
             if entry_id is None:
                 cursor = connection.execute('''INSERT INTO consultations
                     (teacher_id, consultation_area, starts_at, duration_minutes, status, title, content_html, follow_up, created_at, updated_at)

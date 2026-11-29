@@ -30,14 +30,14 @@ class CalendarRepository:
 
     def create(self, value: CalendarInput) -> Calendar:
         data = values(CalendarInput.model_validate(value.model_dump()))
-        with self.database.session(write=True) as connection:
+        with self.database.session(write=True, topic='calendar') as connection:
             cursor = connection.execute("INSERT INTO calendars (name, color, source) VALUES (:name, :color, 'custom')", data)
             row = connection.execute('SELECT * FROM calendars WHERE id=?', (cursor.lastrowid,)).fetchone()
             return Calendar.model_validate(dict(row))
 
     def update(self, calendar_id: int, value: CalendarInput):
         data = values(CalendarInput.model_validate(value.model_dump()))
-        with self.database.session(write=True) as connection:
+        with self.database.session(write=True, topic='calendar') as connection:
             cursor = connection.execute(
                 "UPDATE calendars SET name=:name, color=:color WHERE id=:id AND source='custom'",
                 {**data, 'id': calendar_id})
@@ -45,7 +45,7 @@ class CalendarRepository:
                 raise NotFoundError('수정할 사용자 캘린더를 찾을 수 없습니다.')
 
     def delete(self, calendar_id: int):
-        with self.database.session(write=True) as connection:
+        with self.database.session(write=True, topic='calendar') as connection:
             target = connection.execute(
                 "SELECT id FROM calendars WHERE id=? AND source='custom'", (calendar_id,)).fetchone()
             if target is None:
@@ -57,7 +57,7 @@ class CalendarRepository:
         if calendar_id <= -3:
             GoogleCalendarRepository(self.database).set_visible(-calendar_id - 2, visible)
             return
-        with self.database.session(write=True) as connection:
+        with self.database.session(write=True, topic='calendar') as connection:
             if calendar_id == NEIS_CALENDAR_ID:
                 connection.execute("INSERT INTO calendar_preferences (name, visible) VALUES ('neis', ?) "
                                    "ON CONFLICT(name) DO UPDATE SET visible=excluded.visible", (int(visible),))
@@ -147,7 +147,7 @@ class CalendarRepository:
 
     def move_event(self, entry_id: int, expected_start: datetime, days: int):
         """사용자 일정의 시작 시각만 이동하며 동시 변경된 일정은 덮어쓰지 않는다."""
-        with self.database.session(write=True) as connection:
+        with self.database.session(write=True, topic='calendar') as connection:
             row = connection.execute('''SELECT e.starts_at, e.duration_minutes FROM calendar_events e
                 JOIN calendars c ON c.id=e.calendar_id WHERE e.id=? AND c.source='custom' ''',
                                      (entry_id,)).fetchone()
@@ -169,7 +169,7 @@ class CalendarRepository:
     def save_event(self, value: CalendarEventInput, entry_id: int | None = None):
         data = values(CalendarEventInput.model_validate(value.model_dump(include=set(CalendarEventInput.model_fields))))
         data['now'] = now_text()
-        with self.database.session(write=True) as connection:
+        with self.database.session(write=True, topic='calendar') as connection:
             target = connection.execute("SELECT id FROM calendars WHERE id=? AND source='custom'", (value.calendar_id,)).fetchone()
             if target is None:
                 raise NotFoundError('일정을 등록할 사용자 캘린더를 찾을 수 없습니다.')
