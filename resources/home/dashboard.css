@@ -10,11 +10,8 @@
 .home-drag-handle { cursor: grab; touch-action: none; user-select: none; }
 .home-drag-handle:focus-visible { outline: 2px solid var(--q-primary); }
 @container widget (max-width: 319px) or (max-height: 239px) {
-    .home-secondary, .calendar-month, .weather-caption, .q-editor__toolbars-container,
+    .home-secondary, .weather-caption, .q-editor__toolbars-container,
     .timetable-detail, .journal-detail, .todo-detail { display: none !important; }
-}
-@container widget (min-width: 320px) and (max-width: 559px) and (min-height: 240px) {
-    .calendar-agenda { display: none; }
 }
 .timetable-week { display: none; }
 @container widget (min-width: 560px) and (min-height: 360px) {

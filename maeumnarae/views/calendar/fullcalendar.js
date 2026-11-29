@@ -30,7 +30,7 @@ export default {
       timeZone: "Asia/Seoul", locale: "ko", firstDay: 0, fixedWeekCount: false,
       hiddenDays: this.hidden, height: this.compact ? "auto" : "min(72vh, 780px)",
       events: this.events, nowIndicator: !this.compact, dayMaxEvents: 4,
-      selectable: !this.compact, selectMinDistance: 6, 
+      selectable: !this.compact, selectMinDistance: 6,
       colorScheme: this.scheme(), eventContent,
       dayCellTopContent: info => this.dayLabel(info),
       dateClick: info => this.$emit("pick", info.dateStr.slice(0, 10)),
