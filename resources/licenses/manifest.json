@@ -1,6 +1,13 @@
 {
   "libraries": [
     {
+      "name": "FullCalendar Standard",
+      "license": "MIT",
+      "source": "https://github.com/fullcalendar/fullcalendar/releases/tag/v7.1.5",
+      "version": "7.1.5",
+      "text_file": "libraries/fullcalendar-7.1.5.txt"
+    },
+    {
       "name": "GridStack.js",
       "license": "MIT",
       "source": "https://github.com/gridstack/gridstack.js",

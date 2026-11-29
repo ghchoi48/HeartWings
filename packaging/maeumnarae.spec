@@ -15,6 +15,7 @@ source_tools['prepare'](root, Path(pyxlsb.__file__).parent, pyxlsb.__version__)
 app_icon = root / 'resources' / 'icons' / ('icon.icns' if sys.platform == 'darwin' else 'icon.ico')
 datas = [(str(Path(nicegui.__file__).parent), 'nicegui')]
 datas += [(str(root / 'resources'), 'resources'), (str(root / 'LICENSE'), '.')]
+datas += [(str(root / 'maeumnarae/views/calendar/fullcalendar.js'), 'maeumnarae/views/calendar')]
 datas += collect_data_files('webview')
 datas += collect_data_files('holidays')
 datas += copy_metadata('holidays')

@@ -1,10 +1,10 @@
 """홈 월 달력과 선택일 일정."""
-from datetime import datetime
+from datetime import date, datetime
 
 from nicegui import run, ui
 
 from maeumnarae.widgets.base import BuiltinWidget
-
+from maeumnarae.views.calendar.fullcalendar import FullCalendar
 from maeumnarae.core.database import DatabaseError
 from maeumnarae.repositories.calendar.calendar_repo import CalendarRepository
 from maeumnarae.services.calendar.calendar_dates import visible_days, event_dates, events_by_date, shift_month
@@ -14,7 +14,7 @@ from maeumnarae.services.calendar.school_calendar import load_school_events
 from maeumnarae.services.calendar.google_calendar import load_google_events
 from maeumnarae.views.calendar.google_calendar_editor import show_google_event
 from maeumnarae.views.calendar.calendar_event_editor import open_event_editor
-from maeumnarae.views.calendar.calendar_loading import show_calendar_skeleton, calendar_refresh_button, set_calendar_refreshing
+from maeumnarae.views.calendar.calendar_loading import calendar_refresh_button, set_calendar_refreshing
 from maeumnarae.views.calendar.calendar_view import event_caption, event_name, render_event_icons, show_school_event
 
 REFRESH_SECONDS = 15 * 60
@@ -45,7 +45,6 @@ class CalendarWidget(BuiltinWidget):
         self.loading = False
         self.refresh_button = None
         self.editor_open = False
-        self._initial_loading = False
 
     def build_header_actions(self):
         ui.button('전체 캘린더', icon='open_in_new', on_click=self.on_calendar).props(
@@ -63,8 +62,11 @@ class CalendarWidget(BuiltinWidget):
             self.add = ui.button('일정 추가', icon='add', on_click=lambda: self.edit()).props('flat dense')
             self.update_add_state()
         self.body = ui.column().classes('w-full gap-2')
-        self._initial_loading = True
-        show_calendar_skeleton(self.body, visible_days(self.anchor, 'month'), compact=True)
+        with self.body:
+            self.month = FullCalendar(self.anchor, compact=True)
+            self.month.on('pick', lambda event: self.choose(date.fromisoformat(event.args)))
+            self._agenda_region = ui.column().classes('calendar-agenda w-full gap-2')
+        self._agenda_snapshot = None
 
     def update_add_state(self):
         unavailable = not any(item.source == 'custom' for item in self.calendars)
@@ -107,8 +109,6 @@ class CalendarWidget(BuiltinWidget):
         self.loading = True
         set_calendar_refreshing(self.refresh_button, True)
         days = visible_days(self.anchor, 'month')
-        if self._initial_loading and not self.body.default_slot.children:
-            show_calendar_skeleton(self.body, days, compact=True)
         self.add.disable()
         try:
             def load():
@@ -133,7 +133,6 @@ class CalendarWidget(BuiltinWidget):
             self.calendars = calendars
             self.holidays = holidays
             self.events = events_by_date(local + google, days)
-            self._initial_loading = False
             self.render()
             self.body.props('aria-busy=false')
 
@@ -153,9 +152,6 @@ class CalendarWidget(BuiltinWidget):
             self.render()
         except DatabaseError as error:
             if request == self.request and not self.body.is_deleted:
-                if self._initial_loading:
-                    self.body.clear()
-                    self.body.props('aria-busy=false')
                 ui.notify(f'{error} · 새로고침을 눌러 다시 시도해 주세요.', type='negative')
         finally:
             if request == self.request:
@@ -165,36 +161,16 @@ class CalendarWidget(BuiltinWidget):
                     self.update_add_state()
 
     def render(self):
-        if self.body.is_deleted or self._initial_loading:
+        if self.body.is_deleted:
             return
         self.today_date = datetime.now(KST).date()
         self.heading.text = f'{self.anchor:%Y년 %m월}'
-        days = visible_days(self.anchor, 'month')
-        layout = (tuple(days), self.anchor.month)
-        if getattr(self, '_body_layout', None) != layout:
-            self.body.clear()
-            self._body_layout = layout
-            self._day_regions = {}
-            self._day_snapshots = {}
-            self._agenda_snapshot = None
-            with self.body:
-                with ui.element('div').classes('calendar-month w-full grid grid-cols-7 gap-1'):
-                    for label in '일월화수목금토':
-                        ui.label(label).classes('text-center text-xs')
-                    for day in days:
-                        self._day_regions[day] = ui.element('div').classes('min-w-0')
-                self._agenda_region = ui.column().classes('calendar-agenda w-full gap-2')
-        for day, region in self._day_regions.items():
-            colors = list(dict.fromkeys((e.color, event_dates(e)[1] < self.today_date)
-                                       for e in self.events.get(day, [])))[:3]
-            snapshot = (day == self.selected, day == self.today_date,
-                        self.holidays.get(day), colors)
-            if self._day_snapshots.get(day) == snapshot:
-                continue
-            region.clear()
-            with region:
-                self.render_day(day)
-            self._day_snapshots[day] = snapshot
+        markers = {}
+        for day in set(self.events) | set(self.holidays):
+            dots = dict.fromkeys((e.color, event_dates(e)[1] < self.today_date)
+                                 for e in self.events.get(day, []))
+            markers[str(day)] = {'dots': list(dots)[:3], 'holiday': day in self.holidays}
+        self.month.configure(self.anchor, self.selected, markers=markers)
         snapshot = (self.selected, self.today_date, self.holidays.get(self.selected),
                     [e.model_dump() for e in self.events.get(self.selected, [])])
         if self._agenda_snapshot != snapshot:
@@ -202,30 +178,6 @@ class CalendarWidget(BuiltinWidget):
             with self._agenda_region:
                 self.render_agenda()
             self._agenda_snapshot = snapshot
-
-    def render_day(self, day):
-        classes = 'w-full min-w-0 p-0 rounded-lg '
-        if day == self.selected:
-            classes += 'app-primary-soft text-primary '
-        if day == self.today_date:
-            classes += 'ring-2 ring-inset app-primary-ring '
-        if day.month != self.anchor.month:
-            classes += 'opacity-50 '
-        with ui.button(on_click=lambda day=day: self.choose(day)).props(
-                f'flat dense no-caps aria-label="{day.isoformat()}" aria-pressed={str(day == self.selected).lower()}').classes(classes):
-            with ui.column().classes('items-center gap-0 w-full'):
-                color = ('text-red-600 dark:text-red-400' if day.weekday() == 6 or day in self.holidays
-                         else 'text-blue-600 dark:text-blue-400' if day.weekday() == 5
-                         else 'text-slate-800 dark:text-slate-200')
-                ui.label(str(day.day)).classes(color)
-                with ui.row().classes('h-2 gap-1 justify-center'):
-                    colors = list(dict.fromkeys(
-                        (e.color, event_dates(e)[1] < self.today_date)
-                        for e in self.events.get(day, [])))[:3]
-                    for color, past in colors:
-                        ui.element('span').classes(
-                            'w-1 h-1 rounded-full' + (' opacity-60' if past else '')
-                        ).style(f'background:{color}')
 
     def render_agenda(self):
         ui.label(f'{self.selected:%m월 %d일}').classes('font-semibold')

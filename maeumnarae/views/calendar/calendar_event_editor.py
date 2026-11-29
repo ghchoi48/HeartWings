@@ -12,7 +12,7 @@ from maeumnarae.views.shared.delete_action import delete_button
 from maeumnarae.views.shared.time_inputs import parse_time, time_input
 
 
-async def open_event_editor(repository, calendars, selected, on_change, entry=None):
+async def open_event_editor(repository, calendars, selected, on_change, entry=None, *, initial_range=None):
     if entry is not None and entry.source != 'custom':
         return
     opened_at = datetime.now(KST).replace(second=0, microsecond=0)
@@ -25,6 +25,8 @@ async def open_event_editor(repository, calendars, selected, on_change, entry=No
     dialog = None
     try:
         local = entry.starts_at.astimezone(KST) if entry else datetime.combine(selected, time(9), KST)
+        if initial_range:
+            local, selected_end, selected_all_day = initial_range
         custom = [item for item in calendars if item.source == 'custom']
         default_calendar = next((item.id for item in custom if item.visible),
                                 custom[0].id if custom else next(iter(options)))
@@ -38,16 +40,21 @@ async def open_event_editor(repository, calendars, selected, on_change, entry=No
                     target.disable()
                 title = ui.input('일정 제목', value=entry.title if entry else '').props('outlined maxlength=200').classes('w-full')
                 with ui.row().classes('w-full flex-nowrap items-start') as time_row:
-                    all_day = ui.checkbox('종일', value=entry.all_day if entry else False).classes('shrink-0 self-center')
+                    all_day = ui.checkbox('종일', value=entry.all_day if entry else bool(initial_range and selected_all_day)).classes('shrink-0 self-center')
                     day = ui.date_input('시작 날짜', value=str(local.date())).props('outlined').classes('flex-1 min-w-0')
                     start = time_input('시작 시간', value=local.strftime('%H:%M')).props('outlined').classes('flex-1 min-w-0')
                     end_time = local + timedelta(minutes=entry.duration_minutes if entry else 60)
-                    end_date = (end_time - timedelta(microseconds=1)).date() if entry and entry.all_day else end_time.date()
+                    if initial_range:
+                        end_time = selected_end
+                    end_date = (end_time - timedelta(microseconds=1)).date() if all_day.value else end_time.date()
                     separator = ui.label('~').classes('self-center shrink-0 text-slate-500')
                     end = time_input('종료 시간', value=end_time.strftime('%H:%M')).props('outlined').classes('flex-1 min-w-0')
                     end_day = ui.date_input('종료 날짜', value=str(end_date)).props('outlined').classes('flex-1 min-w-0')
                 all_day_hint = ui.label('종일 일정은 시작 날짜부터 종료 날짜까지 포함합니다.').classes('text-xs text-slate-500')
                 location = ui.input('장소', value=entry.location if entry else '').props('outlined maxlength=200').classes('w-full')
+                if initial_range and not selected_all_day:
+                    opened_at = local
+                    duration = int((selected_end - local).total_seconds() // 60)
                 reservation = ReservationFields(repository.database, reservation_data, opened_at, duration, time_row)
                 content = ui.textarea('내용', value=entry.content if entry else '').props('outlined maxlength=20000').classes('w-full')
                 message = ui.label().classes('text-sm text-red-700')
@@ -89,7 +96,7 @@ async def open_event_editor(repository, calendars, selected, on_change, entry=No
             content.set_visibility(not counseling)
             for element in (all_day, location, all_day_hint):
                 element.set_visibility(not counseling)
-            end_day.set_visibility(not counseling and all_day.value)
+            end_day.set_visibility(not counseling)
             for element in (start, end, separator):
                 element.set_visibility(not counseling and not all_day.value)
             start.set_enabled(not saving and not all_day.value)
@@ -128,7 +135,7 @@ async def open_event_editor(repository, calendars, selected, on_change, entry=No
                     moment = datetime.combine(date.fromisoformat(day.value), time.min if all_day.value else parse_time(start.value), KST)
                     if not 2 <= moment.year <= 9998:
                         raise ValueError
-                    final_day = date.fromisoformat(end_day.value) if all_day.value else moment.date()
+                    final_day = date.fromisoformat(end_day.value)
                     if not 2 <= final_day.year <= 9998 or final_day < moment.date():
                         message.text = '종료 날짜는 시작 날짜 이후여야 합니다.'
                         return

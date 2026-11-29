@@ -30,6 +30,8 @@ def register_page(path: Path, *, native_window: bool = False) -> None:
 
     app.add_static_files('/home-assets', str(cursor_dir.parent / 'home'))
 
+    app.add_static_files('/calendar-v7', str(cursor_dir.parent / 'fullcalendar-7.1.5'))
+
     update_check = StartupUpdateCheck()
     for name in ('icon.ico', 'icon-dark.ico', 'logo.png', 'logo-dark.png'):
         app.add_static_file(url_path=f'/app-assets/{name}', local_file=ICON_PATH.with_name(name))
@@ -39,6 +41,12 @@ def register_page(path: Path, *, native_window: bool = False) -> None:
         ui.add_head_html('<link rel="stylesheet" href="/home-assets/gridstack.min.css">'
                          '<link rel="stylesheet" href="/home-assets/dashboard.css">'
                          '<script src="/home-assets/gridstack-all.js"></script>')
+        ui.add_head_html('<link rel="stylesheet" href="/calendar-v7/skeleton.css">'
+                         '<link rel="stylesheet" href="/calendar-v7/themes/breezy/theme.css">'
+                         '<link rel="stylesheet" href="/calendar-v7/themes/breezy/palettes/emerald.css">'
+                         '<script src="/calendar-v7/fullcalendar.global.js"></script>'
+                         '<script src="/calendar-v7/themes/breezy/global.js"></script>'
+                         '<script src="/calendar-v7/locales-all/global.js"></script>')
         first_run = not path.exists()
         ui.colors(primary=DEFAULT_PRIMARY, secondary='#64748b')
         ui.add_css('''

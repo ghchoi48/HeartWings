@@ -145,26 +145,31 @@ class CalendarRepository:
                         display_name=row['title'], location=row['location'], author=row['author']))
             return sorted(events, key=lambda e: (e.starts_at, e.calendar_id, e.source, e.id))
 
-    def move_event(self, entry_id: int, expected_start: datetime, days: int):
-        """사용자 일정의 시작 시각만 이동하며 동시 변경된 일정은 덮어쓰지 않는다."""
-        with self.database.session(write=True, topic='calendar') as connection:
-            row = connection.execute('''SELECT e.starts_at, e.duration_minutes FROM calendar_events e
-                JOIN calendars c ON c.id=e.calendar_id WHERE e.id=? AND c.source='custom' ''',
-                                     (entry_id,)).fetchone()
-            if row is None:
-                raise NotFoundError('이동할 사용자 일정을 찾을 수 없습니다.')
-            original = datetime.fromisoformat(row['starts_at'])
-            if original != expected_start:
-                raise DatabaseError('일정이 변경되었습니다. 새로고침 후 다시 이동해 주세요.')
-            try:
-                moved = original.astimezone(KST) + timedelta(days=days)
-                end = moved + timedelta(minutes=row['duration_minutes'])
-                if not 2 <= moved.year <= 9998 or not 2 <= end.year <= 9998:
-                    raise ValueError
-            except (ValueError, OverflowError) as error:
-                raise DatabaseError('이동 가능한 날짜 범위를 벗어났습니다.') from error
-            connection.execute('UPDATE calendar_events SET starts_at=?, updated_at=? WHERE id=?',
-                               (utc_text(moved), now_text(), entry_id))
+    def reschedule(self, entry: CalendarEvent, start: datetime, end: datetime):
+        """Update only the timing of the original event, checking the displayed version."""
+        tables = {'custom': 'calendar_events', 'counseling': 'counseling',
+                  'group': 'group_counseling_logs', 'consultation': 'consultations',
+                  'special_education': 'special_education_logs'}
+        custom = entry.source == 'custom'
+        if entry.source not in tables or not custom and entry.status != 'scheduled':
+            raise DatabaseError('이 일정은 캘린더에서 변경할 수 없습니다.')
+        duration, remainder = divmod(end - start, timedelta(minutes=1))
+        if (duration < 1 or remainder or not 2 <= start.year <= 9998 or not 2 <= end.year <= 9998
+                or not custom and duration > 1440):
+            raise DatabaseError('일정 날짜와 소요 시간을 확인해 주세요.')
+        if entry.all_day and (start.astimezone(KST).time() != time.min or duration % 1440):
+            raise DatabaseError('종일 일정은 날짜 단위로 변경해 주세요.')
+        condition = ("calendar_id=:calendar AND all_day=:all_day AND EXISTS (SELECT 1 FROM calendars "
+                     "WHERE id=:calendar AND source='custom')" if custom else "status='scheduled'")
+        with self.database.session(write=True, topic='calendar' if custom else 'journal') as connection:
+            cursor = connection.execute(
+                f'UPDATE {tables[entry.source]} SET starts_at=:start, duration_minutes=:duration, updated_at=:now '
+                f'WHERE id=:id AND starts_at=:original AND duration_minutes=:old_duration AND {condition}',
+                dict(start=utc_text(start), duration=duration, now=now_text(), id=entry.id,
+                     original=utc_text(entry.starts_at), old_duration=entry.duration_minutes,
+                     calendar=entry.calendar_id, all_day=entry.all_day))
+            if not cursor.rowcount:
+                raise DatabaseError('일정이 변경되었거나 삭제되었습니다. 최신 일정을 확인해 주세요.')
 
     def save_event(self, value: CalendarEventInput, entry_id: int | None = None):
         data = values(CalendarEventInput.model_validate(value.model_dump(include=set(CalendarEventInput.model_fields))))

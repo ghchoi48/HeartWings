@@ -6,6 +6,8 @@
 [manifest.json](manifest.json), 라이브러리 원문은 `libraries/`, 폰트 원문은 `fonts/`에 있습니다.
 프로그램의 설정 → 프로그램 정보에서도 등록된 고지를 확인할 수 있습니다.
 
+FullCalendar Standard 7.1.5와 Breezy 테마 및 한국어 로캘을 로컬로 배포합니다. Preact, @full-ui/headless-calendar 및 Temporal 관련 패키지의 고지를 함께 수록합니다. [라이선스 원문](libraries/fullcalendar-7.1.5.txt)
+
 ## 이 자료의 범위
 
 이 문서는 저장소의 고지 자료입니다. 실제 설치본 전체에 대한 라이선스 점검 완료를

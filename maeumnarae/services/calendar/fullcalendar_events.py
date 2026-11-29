@@ -1,0 +1,73 @@
+"""FullCalendar에 전달하는 표시 정보와 한국 시간 범위."""
+from datetime import date, datetime, time, timedelta
+
+from maeumnarae.core.models import CalendarEvent
+from maeumnarae.core.colors import contrasting_text_color
+from maeumnarae.services.reports.reporting import KST, STATUS_LABELS
+
+
+JOURNAL_ICONS = {
+    'counseling': ('edit_note', '개인상담'),
+    'group': ('groups', '집단상담'),
+    'special_education': ('menu_book', '특별교육'),
+    'education_event': ('event', '교육/행사'),
+    'consultation': ('forum', '자문'),
+}
+
+
+def event_name(entry: CalendarEvent, *, hide_names: bool = False) -> str:
+    """큰 캘린더와 홈 위젯에서 같은 일정 이름을 표시한다."""
+    if hide_names and entry.source in JOURNAL_ICONS:
+        return ''
+    if entry.source == 'special_education':
+        return entry.student_name
+    if entry.source == 'custom':
+        return entry.title
+    return entry.display_name or entry.student_name or entry.title
+
+
+def event_key(entry):
+    return f'{entry.calendar_id}:{entry.source}:{entry.id}'
+
+
+def event_icons(entry):
+    icons = []
+    if entry.source == 'google_ics':
+        icons.append(('link', '구글 캘린더 · 읽기 전용'))
+    if entry.status:
+        icons.append(({'scheduled': 'schedule', 'completed': 'check_circle',
+                       'cancelled': 'cancel'}[entry.status], STATUS_LABELS[entry.status]))
+    if entry.source in JOURNAL_ICONS:
+        icons.append(JOURNAL_ICONS[entry.source])
+    return icons
+
+
+def calendar_event(entry, hide_names=False):
+    start = entry.starts_at.astimezone(KST)
+    end = start + timedelta(minutes=entry.duration_minutes)
+    return {
+        'id': event_key(entry), 'title': event_name(entry, hide_names=hide_names),
+        'start': start.date().isoformat() if entry.all_day else start.isoformat(),
+        'end': end.date().isoformat() if entry.all_day else end.isoformat(),
+        'allDay': entry.all_day, 'color': entry.color,
+        'contrastColor': contrasting_text_color(entry.color),
+        'editable': entry.source == 'custom' or entry.status == 'scheduled' and entry.source in
+                    ('counseling', 'group', 'consultation', 'special_education'),
+        'extendedProps': {'icons': event_icons(entry)},
+    }
+
+
+def calendar_moment(value, all_day):
+    if all_day:
+        return datetime.combine(date.fromisoformat(value), time.min, KST)
+    moment = datetime.fromisoformat(value)
+    if moment.utcoffset() is None:
+        raise ValueError('시간대를 확인해 주세요.')
+    return moment.astimezone(KST)
+
+
+def inclusive_days(start, end):
+    first, stop = date.fromisoformat(start[:10]), date.fromisoformat(end[:10])
+    if not (1 <= (stop - first).days <= 42):
+        raise ValueError('잘못된 캘린더 조회 기간입니다.')
+    return first, stop - timedelta(days=1)
