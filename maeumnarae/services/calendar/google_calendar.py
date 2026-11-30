@@ -6,9 +6,6 @@ from hashlib import sha256
 from math import ceil
 import ssl
 from threading import BoundedSemaphore, Lock
-from time import monotonic
-from urllib.error import HTTPError, URLError
-from urllib.request import HTTPSHandler, HTTPRedirectHandler, build_opener
 from weakref import WeakKeyDictionary
 from zoneinfo import ZoneInfo
 
@@ -18,6 +15,7 @@ import recurring_ical_events
 from maeumnarae.core.models import CalendarEvent
 from maeumnarae.repositories.calendar.google_calendar_repo import GoogleCalendarRepository, validate_url
 from maeumnarae.services.reports.reporting import KST
+from maeumnarae.services.system.http import HttpStatusError, ResponseLimitError, get_bytes
 from maeumnarae.services.system.tls import ssl_context
 
 REFRESH_SECONDS = 900
@@ -30,11 +28,6 @@ _guard = Lock()
 
 class GoogleCalendarError(ValueError):
     """Sanitized message safe to show in the UI."""
-
-
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        raise GoogleCalendarError('캘린더 주소가 변경되었습니다. 비공개 주소를 다시 확인해 주세요.')
 
 
 def parse_calendar(raw):
@@ -59,32 +52,22 @@ def download(url):
 def _download(url):
     url = validate_url(url)
     try:
-        opener = build_opener(NoRedirect(), HTTPSHandler(context=ssl_context()))
-        deadline = monotonic() + 20
-        with opener.open(url, timeout=10) as response:
-            chunks, size = [], 0
-            while True:
-                chunk = response.read(65536)
-                if not chunk:
-                    break
-                size += len(chunk)
-                if size > MAX_BYTES or monotonic() > deadline:
-                    raise GoogleCalendarError('캘린더 응답이 너무 크거나 오래 걸립니다. 잠시 후 새로고침해 주세요.')
-                chunks.append(chunk)
-        raw = b''.join(chunks)
+        raw = get_bytes(url, timeout=10, max_bytes=MAX_BYTES, context=ssl_context(),
+                        follow_redirects=False, max_seconds=20)
         parse_calendar(raw)
         return raw
     except GoogleCalendarError:
         raise
-    except HTTPError as error:
-        raise GoogleCalendarError(f'구글 캘린더 요청이 거부되었습니다 (HTTP {error.code}). 비공개 주소를 확인하고 다시 시도해 주세요.') from None
-    except (ssl.SSLError, URLError) as error:
-        reason = getattr(error, 'reason', error)
-        if isinstance(reason, ssl.SSLCertVerificationError):
-            raise GoogleCalendarError('구글 캘린더의 HTTPS 인증서를 검증하지 못했습니다. 운영체제의 신뢰할 수 있는 인증서와 기관 보안 프로그램 설정을 확인해 주세요.') from None
-        if isinstance(reason, ssl.SSLError):
-            raise GoogleCalendarError('구글 캘린더와 보안 연결(TLS)을 맺지 못했습니다. 네트워크 보안 설정을 확인해 주세요.') from None
-        raise GoogleCalendarError('구글 캘린더에 연결하지 못했습니다. 인터넷과 비공개 주소를 확인하고 새로고침해 주세요.') from None
+    except ResponseLimitError:
+        raise GoogleCalendarError('캘린더 응답이 너무 크거나 오래 걸립니다. 잠시 후 새로고침해 주세요.') from None
+    except HttpStatusError as error:
+        if 300 <= error.status_code < 400:
+            raise GoogleCalendarError('캘린더 주소가 변경되었습니다. 비공개 주소를 다시 확인해 주세요.') from None
+        raise GoogleCalendarError(f'구글 캘린더 요청이 거부되었습니다 (HTTP {error.status_code}). 비공개 주소를 확인하고 다시 시도해 주세요.') from None
+    except ssl.SSLCertVerificationError:
+        raise GoogleCalendarError('구글 캘린더의 HTTPS 인증서를 검증하지 못했습니다. 운영체제의 신뢰할 수 있는 인증서와 기관 보안 프로그램 설정을 확인해 주세요.') from None
+    except ssl.SSLError:
+        raise GoogleCalendarError('구글 캘린더와 보안 연결(TLS)을 맺지 못했습니다. 네트워크 보안 설정을 확인해 주세요.') from None
     except Exception:
         raise GoogleCalendarError('구글 캘린더에 연결하지 못했습니다. 인터넷과 비공개 주소를 확인하고 새로고침해 주세요.') from None
 

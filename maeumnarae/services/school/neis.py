@@ -2,14 +2,10 @@
 
 import json
 import re
-import ssl
-
-import certifi
 from datetime import timedelta, date
 from html import unescape
-from urllib.error import URLError
-from urllib.parse import urlencode
-from urllib.request import urlopen
+
+from maeumnarae.services.system.http import get_bytes
 
 OFFICES = {
     'B10': '서울특별시교육청', 'C10': '부산광역시교육청', 'D10': '대구광역시교육청',
@@ -31,12 +27,9 @@ def request_rows(service: str, parameters: dict, api_key: str = '') -> list[dict
     params = {'Type': 'json', 'pIndex': 1, 'pSize': 100, **parameters}
     if api_key:
         params['KEY'] = api_key
-    url = f'https://open.neis.go.kr/hub/{service}?{urlencode(params)}'
     try:
-        with urlopen(url, timeout=10, context=ssl.create_default_context(cafile=certifi.where())) as response:
-            raw = response.read(2_000_001)
-        if len(raw) > 2_000_000:
-            raise ValueError('response too large')
+        raw = get_bytes(f'https://open.neis.go.kr/hub/{service}', params=params,
+                        timeout=10, max_bytes=2_000_000)
         payload = json.loads(raw.decode('utf-8-sig'))
         results = [payload['RESULT']] if 'RESULT' in payload else []
         sections = payload.get(service, [])
@@ -54,7 +47,7 @@ def request_rows(service: str, parameters: dict, api_key: str = '') -> list[dict
         if not sections or any(not isinstance(row, dict) for row in rows):
             raise ValueError('invalid response')
         return rows
-    except (URLError, TimeoutError, OSError):
+    except OSError:
         raise NeisError('나이스에 연결하지 못했습니다. 인터넷 연결을 확인하고 다시 시도해 주세요.') from None
     except (ValueError, TypeError, KeyError, AttributeError):
         raise NeisError('나이스 응답을 읽지 못했습니다. 잠시 후 다시 시도해 주세요.') from None

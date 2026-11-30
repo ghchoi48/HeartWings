@@ -2,10 +2,8 @@
 import json
 import math
 from datetime import date
-from urllib.error import URLError
-from urllib.parse import urlencode
-from urllib.request import urlopen
 
+from maeumnarae.services.system.http import get_bytes
 from maeumnarae.services.system.tls import ssl_context as _ssl_context
 
 
@@ -31,16 +29,12 @@ def coordinates(latitude, longitude):
 
 def request(url, params):
     try:
-        with urlopen(url + '?' + urlencode(params), timeout=12,
-                     context=_ssl_context()) as response:
-            raw = response.read(1_000_001)
-        if len(raw) > 1_000_000:
-            raise ValueError()
+        raw = get_bytes(url, params=params, timeout=12, max_bytes=1_000_000, context=_ssl_context())
         data = json.loads(raw)
         if not isinstance(data, dict) or data.get('error'):
             raise ValueError()
         return data
-    except (OSError, URLError, TimeoutError):
+    except OSError:
         raise WeatherError('날씨 서비스에 연결하지 못했습니다. 인터넷 연결을 확인하고 다시 시도해 주세요.') from None
     except (ValueError, TypeError):
         raise WeatherError('날씨 응답을 읽지 못했습니다. 잠시 후 다시 시도해 주세요.') from None

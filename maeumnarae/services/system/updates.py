@@ -2,14 +2,11 @@
 
 import json
 import re
-import ssl
 from dataclasses import dataclass
 from urllib.parse import quote
-from urllib.request import Request, urlopen
-
-import certifi
 
 from maeumnarae.core.program_info import GITHUB_URL, PROGRAM_VERSION
+from maeumnarae.services.system.http import ResponseLimitError, get_bytes
 
 
 @dataclass(frozen=True)
@@ -48,23 +45,24 @@ def version_numbers(value: str) -> tuple[int, int, int] | None:
     return tuple(int(part) for part in match.groups()) if match else None
 
 
+def _release_data(path, version, max_bytes, params=None):
+    repository = GITHUB_URL.removeprefix('https://github.com/')
+    headers = {
+        'Accept': 'application/vnd.github+json',
+        'User-Agent': f'HeartWings/{version}',
+        'X-GitHub-Api-Version': '2022-11-28',
+    }
+    raw = get_bytes(f'https://api.github.com/repos/{repository}/{path}', params=params,
+                    headers=headers, timeout=8, max_bytes=max_bytes)
+    return json.loads(raw)
+
+
 def fetch_update(current_version: str = PROGRAM_VERSION) -> Release | None:
     current = version_numbers(current_version)
     if current is None:
         return None
-    repository = GITHUB_URL.removeprefix('https://github.com/')
-    request = Request(f'https://api.github.com/repos/{repository}/releases/latest', headers={
-        'Accept': 'application/vnd.github+json',
-        'User-Agent': f'HeartWings/{current_version}',
-        'X-GitHub-Api-Version': '2022-11-28',
-    })
     try:
-        with urlopen(request, timeout=8,
-                     context=ssl.create_default_context(cafile=certifi.where())) as response:
-            raw = response.read(1_000_001)
-        if len(raw) > 1_000_000:
-            return None
-        data = json.loads(raw)
+        data = _release_data('releases/latest', current_version, 1_000_000)
         if not isinstance(data, dict) or data.get('draft') or data.get('prerelease'):
             return None
         tag = data.get('tag_name')
@@ -85,18 +83,10 @@ def fetch_release_history(page: int = 1) -> tuple[list[Release], bool]:
     """공개 릴리스 내역 한 페이지와 다음 페이지 가능 여부를 반환한다."""
     if page < 1:
         raise ValueError('페이지는 1 이상이어야 합니다.')
-    repository = GITHUB_URL.removeprefix('https://github.com/')
-    request = Request(f'https://api.github.com/repos/{repository}/releases?per_page=20&page={page}', headers={
-        'Accept': 'application/vnd.github+json',
-        'User-Agent': f'HeartWings/{PROGRAM_VERSION}',
-        'X-GitHub-Api-Version': '2022-11-28',
-    })
-    with urlopen(request, timeout=8,
-                 context=ssl.create_default_context(cafile=certifi.where())) as response:
-        raw = response.read(4_000_001)
-    if len(raw) > 4_000_000:
-        raise ValueError('업데이트 내역이 너무 큽니다.')
-    data = json.loads(raw)
+    try:
+        data = _release_data('releases', PROGRAM_VERSION, 4_000_000, {'per_page': 20, 'page': page})
+    except ResponseLimitError:
+        raise ValueError('업데이트 내역이 너무 큽니다.') from None
     if not isinstance(data, list):
         raise ValueError('업데이트 내역 형식이 올바르지 않습니다.')
     releases = []

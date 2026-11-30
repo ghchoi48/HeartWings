@@ -4,6 +4,7 @@ const seoul = new Intl.DateTimeFormat("sv-SE", {
 
 function eventContent({ event, timeText, isPast }) {
   const label = document.createElement("span");
+  label.style.paddingInlineStart = "4px";
   if (!event.allDay) label.className = "app-calendar-timed-label";
   if (!event.allDay && event.end) {
     label.dataset.endTime = event.end.getTime();
