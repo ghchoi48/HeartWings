@@ -5,7 +5,7 @@ The Google ICS integration uses unmodified **icalendar 6.3.2** (BSD-2-Clause),
 Their copyright and license texts are in `libraries/` and listed in `manifest.json`.
 The LGPL dependencies' official source distributions are bundled in `sources/` and
 can be saved through Settings → Program information. Complete GPLv3 and LGPLv3
-texts are also available in `pyxlsb/COPYING` and `pyxlsb/COPYING.LESSER`.
+texts are also available in `lgpl/COPYING` and `lgpl/COPYING.LESSER`.
 The library licenses apply to those libraries, not as a replacement for this app's MIT license.
 
 To use modified versions, obtain the application source from

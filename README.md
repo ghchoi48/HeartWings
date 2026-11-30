@@ -136,4 +136,4 @@ Windows 설치 파일은 `dist/installer/maeumnarae-<버전>-windows-x64-setup.e
 
 배포 구성요소의 고지 범위와 소스 제공 안내는 [서드파티 고지 및 소스 안내](resources/licenses/THIRD_PARTY_NOTICES.md)를 참고하세요.
 
-`maeumnarae/services/data_management/memory_xlsb.py`는 pyxlsb에서 파생된 구현으로 **LGPL-3.0-or-later**가 적용되며, 프로젝트의 MIT 적용에서 제외됩니다. [출처 및 변경 기록](resources/licenses/pyxlsb/PROVENANCE.md)을 참고하세요. 수정한 pyxlsb로 앱을 재빌드하는 절차와 릴리스 소스 제공 방법은 [BUILDING.md](BUILDING.md)에 있습니다.
+울산형 XLSB 읽기에는 python-calamine을 사용합니다. [서드파티 고지](resources/licenses/THIRD_PARTY_NOTICES.md)와 [빌드 안내](BUILDING.md)를 참고하세요.

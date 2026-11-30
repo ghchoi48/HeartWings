@@ -9,9 +9,6 @@ from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, co
 root = Path(SPECPATH).parent
 _, app_version = runpy.run_path(str(root / 'scripts/build_desktop.py'))['windows_metadata']()
 runpy.run_path(str(root / 'packaging' / 'verify_certifi.py'), run_name='__main__')
-import pyxlsb
-source_tools = runpy.run_path(str(root / 'packaging' / 'prepare_pyxlsb_sources.py'))
-source_tools['prepare'](root, Path(pyxlsb.__file__).parent, pyxlsb.__version__)
 app_icon = root / 'resources' / 'icons' / ('icon.icns' if sys.platform == 'darwin' else 'icon.ico')
 datas = [(str(Path(nicegui.__file__).parent), 'nicegui')]
 datas += [(str(root / 'resources'), 'resources'), (str(root / 'LICENSE'), '.')]
@@ -22,7 +19,7 @@ datas += copy_metadata('holidays')
 datas += collect_data_files('tzdata')
 datas += copy_metadata('icalendar') + copy_metadata('recurring-ical-events') + copy_metadata('x-wr-timezone')
 datas += copy_metadata('nicegui') + copy_metadata('pywebview')
-datas += copy_metadata('sqlcipher3')
+datas += copy_metadata('sqlcipher3') + copy_metadata('python-calamine')
 datas += collect_data_files('pypdfium2') + collect_data_files('pypdfium2_raw')
 datas += copy_metadata('pypdfium2')
 binaries = collect_dynamic_libs('sqlcipher3') + collect_dynamic_libs('pypdfium2_raw')

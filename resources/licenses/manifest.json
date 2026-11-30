@@ -100,17 +100,18 @@
       "text_file": "libraries/defusedxml.txt"
     },
     {
-      "name": "pyxlsb",
-      "license": "LGPL-3.0-or-later",
-      "source": "https://github.com/willtrnr/pyxlsb",
-      "text_file": "libraries/pyxlsb.txt",
-      "version": "1.0.10",
-      "source_archive": "https://files.pythonhosted.org/packages/3f/13/eebaeb7a40b062d1c6f7f91d09e73d30a69e33e4baa7cbe4b7658548b1cd/pyxlsb-1.0.10.tar.gz",
-      "note": "pyxlsb 및 memory_xlsb.py 파생 구현은 LGPL-3.0-or-later로 제공됩니다. 공식 기준 원본과 빌드에 사용된 라이브러리·파생 구현 소스를 아래 버튼으로 저장할 수 있습니다. 수정 사항·고지는 소스 ZIP에 포함됩니다. 앱 전체 재빌드 자료 제공은 별도입니다.",
-      "upstream_source_sha256": "8062d1ea8626d3f1980e8b1cfe91a4483747449242ecb61013bc2df85435f685",
-      "source_file": "sources/pyxlsb-1.0.10.tar.gz",
-      "source_sha256": "8062d1ea8626d3f1980e8b1cfe91a4483747449242ecb61013bc2df85435f685",
-      "modified_source_file": "sources/heartwings-xlsb-sources.zip"
+      "name": "python-calamine",
+      "license": "MIT",
+      "source": "https://github.com/dimastbk/python-calamine",
+      "text_file": "libraries/python-calamine.txt",
+      "version": "0.10.0"
+    },
+    {
+      "name": "python-calamine Rust dependencies",
+      "version": "0.10.0 wheel",
+      "license": "각 구성요소의 동봉 고지 참조",
+      "source": "https://github.com/dimastbk/python-calamine",
+      "text_file": "libraries/python-calamine-rust.txt"
     },
     {
       "name": "ReportLab",
@@ -10094,7 +10095,7 @@
       "source_file": "sources/recurring_ical_events-3.8.2.tar.gz",
       "source_sha256": "e731af31d0b7dec5cd47a1defacd8549e2f36fab1c1995e8b9f042822a0acf8e",
       "source_archive": "https://pypi.org/project/recurring-ical-events/3.8.2/#files",
-      "note": "LGPL-3.0-or-later. Original source is bundled. See GOOGLE_CALENDAR_SOURCES.md for rebuilding with modified libraries. GPL and LGPL texts are included in the source archive and pyxlsb/COPYING files."
+      "note": "LGPL-3.0-or-later. Original source is bundled. See GOOGLE_CALENDAR_SOURCES.md for rebuilding with modified libraries. GPL and LGPL texts are included in the source archive and lgpl/COPYING files."
     },
     {
       "name": "x-wr-timezone",
@@ -10108,7 +10109,7 @@
       "source_file": "sources/x_wr_timezone-2.0.1.tar.gz",
       "source_sha256": "9166c40e6ffd4c0edebabc354e1a1e2cffc1bb473f88007694793757685cc8c3",
       "source_archive": "https://pypi.org/project/x-wr-timezone/2.0.1/#files",
-      "note": "LGPL-3.0-or-later. Original source is bundled. See GOOGLE_CALENDAR_SOURCES.md for rebuilding with modified libraries. GPL and LGPL texts are included in the source archive and pyxlsb/COPYING files."
+      "note": "LGPL-3.0-or-later. Original source is bundled. See GOOGLE_CALENDAR_SOURCES.md for rebuilding with modified libraries. GPL and LGPL texts are included in the source archive and lgpl/COPYING files."
     },
     {
       "name": "pypdfium2 / PDFium",

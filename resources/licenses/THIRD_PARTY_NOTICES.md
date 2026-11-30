@@ -1,7 +1,7 @@
 # 마음나래 서드파티 고지 및 소스 안내
 
 마음나래 자체 코드는 별도 표시된 부분을 제외하고 MIT 라이선스입니다.
-`maeumnarae/services/data_management/memory_xlsb.py`에는 LGPL-3.0-or-later가 적용됩니다. 포함된 서드파티 구성요소의 저작권은
+포함된 서드파티 구성요소의 저작권은
 각 권리자에게 있으며 각자의 라이선스가 적용됩니다. 원문 목록은
 [manifest.json](manifest.json), 라이브러리 원문은 `libraries/`, 폰트 원문은 `fonts/`에 있습니다.
 프로그램의 설정 → 프로그램 정보에서도 등록된 고지를 확인할 수 있습니다.
@@ -40,45 +40,10 @@ bidict 0.24.1 및 orjson 3.12.0의 MPL 대상 코드에 대응하는 공식 원�
 정확한 원본 URL과 해시는 manifest에 기록했습니다. 수정 배포 시에는 실제 수정한
 대상 소스를 함께 제공해야 하며, 공식 원본만으로 수정본의 소스 제공을 대신하지 않습니다.
 
-## pyxlsb — LGPL-3.0-or-later
+## python-calamine 0.10.0
 
-- 공식 배포 기준 및 고지 버전: 1.0.10 (`requirements/base.txt` 고정)
-- [공식 원본 소스](https://files.pythonhosted.org/packages/3f/13/eebaeb7a40b062d1c6f7f91d09e73d30a69e33e4baa7cbe4b7658548b1cd/pyxlsb-1.0.10.tar.gz)
-- 소스 SHA-256: `8062d1ea8626d3f1980e8b1cfe91a4483747449242ecb61013bc2df85435f685`
-- 원문: [GPL 및 LGPL](libraries/pyxlsb.txt), [COPYING](pyxlsb/COPYING), [COPYING.LESSER](pyxlsb/COPYING.LESSER)
-
-- [동봉된 기준 원본](sources/pyxlsb-1.0.10.tar.gz): 공식 sdist를 수정 없이 보관합니다.
-- [사용된 라이브러리·파생 소스](sources/heartwings-xlsb-sources.zip): 현재 빌드 환경의
-  pyxlsb 소스, 앱의 memory_xlsb.py 및 xlsb_reader.py, 저작권·라이선스·출처 기록입니다.
-
-설정 → 프로그램 정보 → 라이브러리 → pyxlsb에서 두 소스를 인터넷 없이 저장할 수 있습니다.
-CLI 번들에서도 내부 리소스 디렉터리의 `resources/licenses/sources/`에서 찾을 수 있습니다.
-pyxlsb 및 memory_xlsb.py는 LGPL-3.0-or-later, xlsb_reader.py는 MIT로 제공합니다.
-
-`python packaging/prepare_pyxlsb_sources.py`는 공식 원본 해시·GPL/LGPL 원문을 검증하고
-현재 설치된 라이브러리 및 앱 파일을 ZIP으로 묶습니다. 두 PyInstaller spec에서도
-자동 실행하므로 파생 구현을 수정하면 배포용 소스 사본이 갱신됩니다.
-원본과 다른 pyxlsb도 수록하며, ZIP의 CHANGES.md에 변경 관찰일·차이를 기록합니다.
-CONTENTS.json에는 실제 설치 모듈 버전과 파일별 해시를 기록합니다.
-`--check`는 현재 코드 및 생성일 기준으로 ZIP이 최신인지 검사하며 배포를 강제하지 않습니다.
-수정본 배포자는 자신의 변경 설명·날짜·저작권을 소스에도 유지해야 합니다.
-
-기준 원본의 버전 표시와 실제 사용한 소스 묶음의 버전은 다를 수 있습니다.
-수정 배포 시 manifest의 고지 버전·설명도 갱신하세요.
-위 원본 링크만으로 수정 소스 제공을 대신하지 않습니다.
-실행 파일 배포 시 실제 사용한 라이브러리 소스·수정 내역과, 수정된 라이브러리로
-앱을 재결합할 수 있는 앱 소스·빌드 자료 또는 적합한 교체 방식을 제공해야 합니다.
-PyInstaller 번들에 포함했다는 사실만으로 교체 가능성을 보장하지 않습니다.
-이 저장소의 `maeumnarae/services/data_management/memory_xlsb.py`는 원본 Workbook 구현에서 파생된
-LGPL-3.0-or-later 파일이며 프로젝트 MIT 적용에서 제외됩니다.
-[출처·변경 및 기준 동작 기록](pyxlsb/PROVENANCE.md)에 비교 결과를 기록했습니다.
-LGPL이 허용하는 수정 및 수정 사항 디버깅을 위한 역공학을 추가 이용약관으로 제한하지 않습니다.
-
-전체 앱 소스·리소스·환경 기록은 `scripts/build_desktop.py`가 만든 릴리스 소스 ZIP으로 제공합니다.
-수정본 준비·설치·재빌드 절차는 저장소 및 소스 ZIP의 `BUILDING.md`에 있습니다.
-실제 배포 시 실행 파일과 대응 소스 ZIP을 함께 게시해야 하며, 자동 게시하지 않습니다.
-현재 이 문서는 특정 릴리스의 게시·설치 검증 완료를 보증하지 않습니다.
-[LGPL 제4조](https://www.gnu.org/licenses/lgpl-3.0.html)에 맞는 배포 경로를 릴리스 전에 확인합니다.
+울산형 XLSB 읽기에는 [python-calamine](libraries/python-calamine.txt)을 사용합니다.
+[Windows x64](assets/evidence/python-calamine-win-amd64-sbom.json), [macOS arm64](assets/evidence/python-calamine-macos-arm64-sbom.json), [Linux x64](assets/evidence/python-calamine-linux-x86_64-sbom.json)의 CPython 3.14 wheel에 동봉된 구성 목록과 [Rust 의존성 고지](libraries/python-calamine-rust.txt)를 제공합니다.
 
 ## certifi — MPL-2.0
 

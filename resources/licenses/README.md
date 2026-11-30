@@ -1,7 +1,6 @@
 # 오픈소스 라이선스 고지
 
 마음나래 자체 코드는 별도 표시된 부분을 제외하고 루트 `LICENSE`의 MIT 라이선스로 제공됩니다.
-`maeumnarae/services/data_management/memory_xlsb.py`는 LGPL-3.0-or-later 파생 코드입니다.
 서드파티 코드·폰트·네이티브 구성요소에는 각각의 라이선스가 적용되며,
 이 프로젝트의 MIT 라이선스로 재라이선스되지 않습니다.
 
@@ -21,7 +20,6 @@
 - SQLCipher Community 4.19.0 원문은 공식 고정 태그에서 가져왔고, 엔진 버전은 `PRAGMA cipher_version`으로 확인했습니다.
 - 나머지 기존 원문은 설치 패키지에서, openpyxl·et_xmlfile 원문은 동일 버전 소스 배포본에서 가져왔습니다.
 - PyInstaller의 `license_reference_version`은 참고 원문 버전입니다. 전체 배포 구성요소의 확인 완료를 의미하지 않습니다.
-- pyxlsb에는 LGPL 및 GPL 본문을 함께 보관합니다. certifi·pyxlsb에는 기존 고지 버전의 공식 소스 배포본 링크를 추가했습니다.
 - 폰트는 해당 원문과 출처를 유지합니다. 현재 파생 폰트의 예약 이름·내부 이름 확인 결과는 [네이티브·웹 점검 기록](NATIVE_WEB_AUDIT.md)에 있습니다. 파일이 바뀌면 다시 확인합니다.
 
 Python 전이 의존성의 포함 근거·원문 출처와 재검증 방법은
@@ -48,7 +46,6 @@ orjson macOS arm64의 정확한 nightly 식별과 런타임 예외 고지 근거
 - `source_archive`: 고지 버전에 대응하는 공식 원본 소스 배포본 URL
 - `source_file`: 오프라인 저장을 지원하는 동봉 소스 파일의 상대 경로
 - `source_sha256`: 동봉 소스 배포본의 SHA-256
-- `modified_source_file`: 사용된 라이브러리·파생 구현 ZIP의 상대 경로
 - `note`: 프로그램 정보에 표시할 적용 범위·확인 상태
 
 ## 릴리스 시 유지관리
@@ -64,8 +61,3 @@ orjson macOS arm64의 정확한 nightly 식별과 런타임 예외 고지 근거
 
 certifi는 2026.7.22로 고정하고 원본 소스를 동봉합니다. 두 PyInstaller spec에서
 `packaging/verify_certifi.py`로 설치 파일과 동봉 소스의 일치를 확인합니다.
-
-pyxlsb의 기준 원본과 사용된 라이브러리·파생 구현 ZIP도 동봉합니다.
-`python packaging/prepare_pyxlsb_sources.py`로 갱신하며 두 spec이 빌드 전에 실행합니다.
-기준 원본은 고정 해시를 확인하지만 사용자 수정본은 차이를 기록하여 수록합니다.
-ZIP은 앱 전체 재빌드 자료가 아니며 전체 소스·빌드 안내는 별도로 제공해야 합니다.

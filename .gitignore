@@ -21,8 +21,16 @@
 /.github/workflows/*
 !/.github/workflows/pages.yml
 
-# Keep the entire test suite local and untracked.
-/tests/
+# Keep only the portable XLSB regression inputs and their tests.
+!/tests/
+/tests/*
+!/tests/test_calamine_xlsb.py
+!/tests/fixtures/
+/tests/fixtures/*
+!/tests/fixtures/legacy_import/
+/tests/fixtures/legacy_import/*
+!/tests/fixtures/legacy_import/synthetic.xlsb
+!/tests/fixtures/legacy_import/baseline.json
 
 # Keep packaging inputs; local audits, tests, and validation reports are not build inputs.
 /packaging/*
@@ -31,8 +39,6 @@
 !/packaging/maeumnarae.spec
 !/packaging/maeumnarae.iss
 !/packaging/macos-dmg.applescript
-!/packaging/prepare_local_pyxlsb.py
-!/packaging/prepare_pyxlsb_sources.py
 !/packaging/release_sources.py
 !/packaging/verify_certifi.py
 

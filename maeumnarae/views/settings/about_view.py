@@ -31,7 +31,7 @@ def build_about() -> None:
     license_text(program_license())
     ui.separator()
     ui.label('오픈소스 라이선스').classes('text-lg font-bold text-slate-800')
-    ui.label('마음나래 자체 코드는 MIT 라이선스로 제공됩니다. pyxlsb에서 파생된 XLSB 읽기 구현은 LGPL-3.0-or-later이며, 포함된 라이브러리와 폰트에는 각각의 라이선스가 적용됩니다.').classes('text-sm text-slate-500')
+    ui.label('마음나래 자체 코드는 MIT 라이선스로 제공됩니다. 포함된 라이브러리와 폰트에는 각각의 라이선스가 적용됩니다.').classes('text-sm text-slate-500')
     ui.label('항목을 펼치면 저작권 고지, 라이선스 전문과 제공된 소스 링크를 확인할 수 있습니다.').classes('text-sm text-slate-500')
     notices = third_party_notices()
     for category, title in (('libraries', '라이브러리'), ('fonts', '폰트')):
@@ -59,12 +59,6 @@ def build_about() -> None:
                                   on_click=lambda path=source_file: ui.download.content(
                                       third_party_source(path), path.rsplit('/', 1)[-1],
                                       media_type='application/gzip'))
-                    if notice.get('modified_source_file'):
-                        modified_source = notice['modified_source_file']
-                        ui.button('사용된 라이브러리·파생 소스 저장', icon='download',
-                                  on_click=lambda path=modified_source: ui.download.content(
-                                      third_party_source(path), path.rsplit('/', 1)[-1],
-                                      media_type='application/zip'))
                     if notice['text']:
                         with ui.column().classes('w-full max-h-96 overflow-auto'):
                             license_text(notice['text'])

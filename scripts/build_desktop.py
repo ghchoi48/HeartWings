@@ -119,9 +119,6 @@ def main() -> None:
                                  errors='replace', check=False)
         match = re.search(r'Inno Setup\s+(\d+\.\d+\.\d+)', details.stdout + details.stderr)
         installer_version = match[1] if match else 'unidentified; retain installed compiler version with release'
-    import pyxlsb
-    source_tools = runpy.run_path(str(ROOT / 'packaging/prepare_pyxlsb_sources.py'))
-    source_tools['prepare'](ROOT, Path(pyxlsb.__file__).parent, pyxlsb.__version__)
     release = runpy.run_path(str(ROOT / 'packaging/release_sources.py'))
     inputs = release['collect_inputs'](ROOT)
     build_environment = release['environment']()

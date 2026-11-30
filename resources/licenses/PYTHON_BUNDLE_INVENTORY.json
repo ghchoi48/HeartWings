@@ -2,7 +2,7 @@
   "artifact": "maeumnarae-macos.zip",
   "artifact_sha256": "8b944f5ec597799784a81ae3272451b95773ac6e58136e366b871348a28abdae",
   "release_sha256": "ceeecbf4861793e855edf14a9602121fad3234125fe6350295c48a71ca2712f7",
-  "scope": "Python packages mapped from PYZ modules and bundled .so/.py files; excludes native/web assets",
+  "scope": "Python packages mapped from PYZ modules and bundled .so/.py files; excludes native/web assets; omits the retired XLSB reader",
   "packages": {
     "aiofiles": {
       "name": "aiofiles",
@@ -2583,19 +2583,6 @@
         "PYZ:webview.state",
         "PYZ:webview.util",
         "PYZ:webview.window"
-      ]
-    },
-    "pyxlsb": {
-      "name": "pyxlsb",
-      "version": "1.0.10+heartwings.validation",
-      "evidence": [
-        "PYZ:pyxlsb",
-        "PYZ:pyxlsb.biff12",
-        "PYZ:pyxlsb.handlers",
-        "PYZ:pyxlsb.reader",
-        "PYZ:pyxlsb.stringtable",
-        "PYZ:pyxlsb.workbook",
-        "PYZ:pyxlsb.worksheet"
       ]
     },
     "pyyaml": {

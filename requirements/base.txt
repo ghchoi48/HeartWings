@@ -12,8 +12,7 @@ x-wr-timezone==2.0.1
 certifi==2026.7.22
 openpyxl>=3.1.5,<4
 defusedxml>=0.7.1,<1
-# Official release baseline; modified local builds remain permitted.
-pyxlsb==1.0.10
+python-calamine==0.10.0
 reportlab>=4.4,<5
 Pillow>=10,<13
 pypdfium2==5.15.1

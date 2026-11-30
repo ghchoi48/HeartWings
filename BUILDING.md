@@ -1,9 +1,4 @@
-# 릴리스 소스와 수정한 pyxlsb로 빌드하기
-
-이 문서는 마음나래 소스 ZIP을 받은 사용자가 앱을 빌드하고 수정한 pyxlsb를 사용할 수
-있도록 안내합니다. 개발자의 계정·서명 키·Git 저장소 접근 권한은 필요하지 않습니다.
-동봉된 memory_xlsb.py와 pyxlsb에는 LGPL-3.0-or-later, 앱의 나머지 자체 코드에는
-별도 표시가 없는 한 MIT가 적용됩니다. 원저작권·라이선스·변경 고지를 유지하세요.
+# 릴리스 소스로 빌드하기
 
 ## 1. 자료와 환경 확인
 
@@ -48,9 +43,6 @@ python -m pip install -r requirements/build.txt
 python -m pip install setuptools
 ```
 
-재설치 목록에는 pyxlsb를 제외했습니다. 다음 단계에서 로컬 소스를 마지막으로 설치합니다.
-저장소 requirements는 공식 기준 pyxlsb도 먼저 설치하지만 다음 단계가 이를 교체합니다.
-
 OS별 추가 조건:
 
 - Windows: x64 Python(Tcl/Tk 포함), Inno Setup 6.3 이상. 가능하면 기록된 Inno Setup
@@ -66,40 +58,13 @@ OS별 추가 조건:
 시스템 패키지/설치 도구 버전이 자동 수집되지 않았다면 배포자는 그 버전과 설치 방법을
 릴리스 설명에 추가하세요. 서명·공증·운영체제 정책은 빌드 의존성과 구분합니다.
 
-## 3. 실제 사용된 pyxlsb 소스 준비 및 수정
-
-```sh
-python packaging/prepare_local_pyxlsb.py
-```
-
-동봉된 `heartwings-xlsb-sources.zip`의 실제 사용 소스를 `build/pyxlsb-local/`에 풀고
-pip 설치용 설정과 GPL/LGPL 고지를 만듭니다. 공식 기준 원본은 별도의 tar.gz에 있습니다.
-기존 출력 폴더는 덮어쓰지 않습니다. 다른 위치가 필요하면 `--output build/pyxlsb-other`를 사용합니다.
-
-`build/pyxlsb-local/pyxlsb/`에서 필요한 코드를 수정하세요. 변경 내용·수정 날짜·저작권을
-소스와 CHANGES.md에 기록하고 LGPL을 유지합니다. 앱의 어댑터를 수정하려면
-`maeumnarae/services/data_management/memory_xlsb.py`를 수정합니다. 원본 버전과의 바이트 일치를 강제하지 않습니다.
-
-```sh
-python -m pip install --no-deps --no-build-isolation --force-reinstall ./build/pyxlsb-local
-python -c "import pyxlsb; print(pyxlsb.__version__, pyxlsb.__file__)"
-python packaging/prepare_pyxlsb_sources.py
-python -m unittest discover -s tests -v
-```
-
-설치 명령의 `--no-deps`는 수정본 설치 중 다른 패키지를 바꾸지 않도록 합니다.
-이후 `pip install -r requirements/build.txt`나 공식 pyxlsb 재설치를 실행하면 수정본을
-덮어쓸 수 있으므로 실행하지 마세요. 빌드 스크립트 자체는 pip 설치를 수행하지 않습니다.
-수정으로 의도적인 동작 변경이 생겼다면 기존 회귀 기대값과 차이를 검토하세요.
-테스트 성공을 강제하는 빌드 잠금은 없습니다.
-
-## 4. 수정본 빌드 및 실행
+## 3. 앱 빌드 및 실행
 
 ```sh
 python scripts/build_desktop.py
 ```
 
-빌드 전 사용된 라이브러리·파생 소스 ZIP을 새로 생성하고, 앱 소스와 환경을 기록합니다.
+빌드 전 앱 소스와 환경을 기록합니다.
 빌드 도중 소스나 환경이 바뀌면 대응 자료가 잘못 생성되지 않도록 중단합니다.
 
 개발자의 서명 키를 사용하지 않는 로컬 빌드를 지원합니다. macOS spec은 개인 서명 ID를
@@ -129,7 +94,7 @@ Windows 릴리스 검증 시에는 이전 설치의 `_internal`에 임시 파일
 함께 제공하세요. 오래된 타깃/버전 파일을 섞지 마세요. 소스 ZIP과 설치 파일을 게시하기
 전에 실제 설치본의 XLSB 가져오기와 소스 저장 버튼을 확인해야 합니다.
 
-## 5. 소스 자료만 생성 / 현재 검증 범위
+## 4. 소스 자료만 생성 / 현재 검증 범위
 
 ```sh
 python scripts/build_desktop.py --sources-only
@@ -141,13 +106,12 @@ python scripts/build_desktop.py --sources-only
 정상 빌드 경로는 `paired-build`와 바이너리 해시를 기록하지만, 이것도 GUI·OS별 설치 검증
 완료를 의미하지 않습니다. 수동으로 spec만 실행하면 전체 릴리스 자료는 생성되지 않습니다.
 
-이 단계의 자동 검증은 소스 패키징, 자료 누락/민감 파일 제외, 수정본 설치 경로와
-파일 대응을 다룹니다. 모든 OS에서 수정본 앱을 빌드·설치·사용하는 최종 검증은 별도입니다.
+울산형 XLSB 회귀 검사는 `python -m unittest discover -s tests -p test_calamine_xlsb.py`로 실행합니다.
 
-## 6. 빌드된 실행 파일에서 데이터·고지 검증
+## 5. 빌드된 실행 파일에서 데이터·고지 검증
 
 실행 파일에 다음 인자를 전달하면 GUI·서버·사용자 DB를 열지 않고 실제 번들 모듈로
-합성 XLSB를 읽고 동봉 원본/사용 소스와 라이선스 접근을 검사합니다.
+합성 XLSB를 읽고 리더 버전, 동봉 고지, certifi 원본 해시를 검사합니다.
 
 ```sh
 ./dist/마음나래.app/Contents/MacOS/maeumnarae --verify-distribution tests/fixtures/legacy_import/synthetic.xlsb --verification-report build/distribution-check.json
@@ -155,16 +119,6 @@ python scripts/build_desktop.py --sources-only
 
 Windows/Linux는 앞서 안내한 해당 실행 파일 경로로 바꿉니다.
 성공 시 종료 코드 0, 실패 시 1이며 JSON에 결과를 기록합니다.
-`frozen: true`, 실제 pyxlsb 버전, 행 번호, 날짜 변환, 소스 해시와 이관 지문을 확인합니다.
+`frozen: true`, 실제 python-calamine 버전, 행 번호, 날짜 변환, 소스 해시와 이관 지문을 확인합니다.
 기본 합성 자료의 지문은 `tests/fixtures/legacy_import/baseline.json`과 같아야 합니다.
 이 검사는 화면 조작·설치 프로그램·서명/공증 확인을 대신하지 않습니다.
-
-릴리스 해시와 frozen 실행 결과를 함께 대조하려면:
-
-```sh
-python packaging/check_release.py dist/release/maeumnarae-1.1.0-darwin-arm64-release.json --frozen-report build/distribution-check.json
-```
-
-파일명은 실제 버전·OS·CPU에 맞게 바꿉니다. 이 명령은 소스/바이너리 해시,
-환경에 기록된 pyxlsb 버전, 실제 실행 버전, 기존 이관 지문 및 실행 파일의 동봉 소스와
-릴리스 소스의 일치를 확인합니다. `gui: not_checked`는 별도 화면 확인이 필요하다는 뜻입니다.

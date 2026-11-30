@@ -105,10 +105,9 @@ def write_release(root: Path, version: str, files: dict[str, bytes], env: dict,
     }
     payload = dict(files)
     payload['release/build-environment.json'] = (json.dumps(info, ensure_ascii=False, indent=2) + '\n').encode()
-    # Never overwrite an intentionally modified local pyxlsb during dependency setup.
-    pins = [f'{name}=={value}' for name, value in env['packages'].items() if name != 'pyxlsb']
+    pins = [f'{name}=={value}' for name, value in env['packages'].items()]
     payload['release/requirements-rebuild.txt'] = (
-        '# Exact observed Python environment for this OS/CPU; install local pyxlsb LAST.\n'
+        '# Exact observed Python environment for this OS/CPU.\n'
         + '\n'.join(pins) + '\n').encode()
     source_zip = output / (basename + '-sources.zip')
     with ZipFile(source_zip, 'w') as archive:

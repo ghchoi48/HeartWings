@@ -1,11 +1,11 @@
-"""앱의 XLSB 읽기 계약. 구현 교체 지점은 이 모듈의 지연 import 두 곳이다.
+"""앱의 XLSB 읽기 계약. 울산형 이관에 필요한 저장값과 원본 좌표를 제공한다.
 
 매크로/수식은 실행하지 않고 저장된 값만 읽는다. 구현은 크기 제한을 검사하고
 컨텍스트 종료 시 스트림을 닫아야 한다. 라이브러리 객체를 외부에 반환하지 않는다.
 """
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from typing import Iterator, Protocol
 
 MAX_BYTES = 10 * 1024 * 1024
@@ -32,7 +32,7 @@ class WorkbookReader(Protocol):
 
 @contextmanager
 def open_workbook(content: bytes) -> Iterator[WorkbookReader]:
-    from maeumnarae.services.data_management.memory_xlsb import open_reader
+    from maeumnarae.services.data_management.calamine_xlsb import open_reader
 
     try:
         with open_reader(content) as reader:
@@ -45,6 +45,8 @@ def open_workbook(content: bytes) -> Iterator[WorkbookReader]:
 
 def serial_date(value: int | float) -> date:
     """기존 1900 날짜 체계의 변환 결과를 유지한다. 입력 검증은 호출자가 담당한다."""
-    from maeumnarae.services.data_management.memory_xlsb import serial_date as convert
-
-    return convert(value)
+    whole = int(value)
+    # Excel serials 60 and 61 both mapped to March 1 in the original importer.
+    days = whole - (whole >= 61) if whole else 1
+    seconds = round((value % 1) * 86400)
+    return date(1899, 12, 31) + timedelta(days=days, seconds=seconds)

@@ -1,7 +1,14 @@
 # Python 전이 의존성 고지 점검
 
 확인일: 2026-10-29. 대상: macOS arm64 검증용 `maeumnarae-macos.zip`.
-이 산출물은 수정 pyxlsb를 사용한 검증용 빌드이며 정식 배포본이 아닙니다.
+
+## 울산형 XLSB 리더 변경
+
+아래 macOS 아카이브의 인벤토리는 당시 산출물에 대응합니다. 리더 변경 후 Windows x64 검증 빌드에서는
+PYZ의 `python_calamine`, 번들의 `python_calamine/_python_calamine.cp314-win_amd64.pyd`,
+배포판 메타데이터의 버전 0.10.0을 확인했습니다. 실행 파일의 `--verify-distribution`으로
+합성 XLSB의 인적사항 7행, 상담대장 6행과 기존 이관 지문을 대조했습니다.
+각 플랫폼 wheel의 구성 목록과 고지는 [서드파티 고지](THIRD_PARTY_NOTICES.md#python-calamine-0100)에 있습니다.
 
 ## 포함 여부와 버전 근거
 
@@ -10,7 +17,7 @@
 이유만으로 포함 판정을 하지 않았습니다. 버전은 대응 릴리스 JSON과 대조했습니다.
 원본 실행 파일은 실행하거나 수정하지 않고 압축 파일로 읽었습니다.
 
-- 식별된 Python 배포 패키지: **69개**
+- 당시 식별된 Python 배포 패키지: **69개** (현재 목록에는 68개 수록)
 - 기존 고지에 추가한 패키지: **54개**
 - 추가 보존한 원문 파일: **89개** (LICENSE, NOTICE, AUTHORS 및 필요한 소스 내 고지)
 - 각 모듈·파일의 포함 근거와 실행 파일 ZIP 해시: [PYTHON_BUNDLE_INVENTORY.json](PYTHON_BUNDLE_INVENTORY.json)
@@ -40,7 +47,6 @@ NOTICE는 aiofiles, propcache, yarl 및 setuptools의 2개 파일을 함께 수�
 ## 재검증
 
 빌드에 사용한 Python 환경에서 다음 명령을 실행합니다. PyInstaller가 필요합니다.
-현재 검증용 pyxlsb의 로컬 버전 접미사는 기준 원본 1.0.10과 구분하여 기록합니다.
 
 ```sh
 python packaging/audit_python_notices.py \
