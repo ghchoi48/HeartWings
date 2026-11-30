@@ -2,10 +2,19 @@ const seoul = new Intl.DateTimeFormat("sv-SE", {
   timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit",
 });
 
-function eventContent({ event, timeText }) {
+function eventContent({ event, timeText, isPast }) {
   const label = document.createElement("span");
+  if (!event.allDay) label.className = "app-calendar-timed-label";
+  if (!event.allDay && event.end) {
+    label.dataset.endTime = event.end.getTime();
+    label.classList.toggle("app-calendar-past-text", event.end.getTime() <= Date.now());
+  } else {
+    label.classList.toggle("app-calendar-past-text", isPast);
+  }
   label.textContent = [timeText, event.title].filter(Boolean).join(" ");
-  for (const [icon, description] of event.extendedProps.icons || []) {
+  const { icons = [], isCounselingEvent } = event.extendedProps;
+  if (isCounselingEvent && event.title && icons.length) label.append("\u00a0\u00a0");
+  for (const [icon, description] of icons) {
     const node = document.createElement("span");
     node.className = "material-icons";
     node.style.cssText = "font-size:1em;vertical-align:middle";
@@ -32,6 +41,9 @@ export default {
       events: this.events, nowIndicator: !this.compact, dayMaxEvents: 4,
       selectable: !this.compact, selectMinDistance: 6,
       colorScheme: this.scheme(), eventContent,
+      dayCellClass: "app-calendar-date", dayLaneClass: "app-calendar-date", listDayHeaderClass: "app-calendar-date",
+      dayCellTopClass: this.compact ? "app-calendar-widget-day" : "",
+      listDayHeaderDidMount: ({ el }) => this.markDate(el),
       dayCellTopContent: info => this.dayLabel(info),
       dateClick: info => this.$emit("pick", info.dateStr.slice(0, 10)),
       select: info => {
@@ -41,9 +53,18 @@ export default {
       eventClick: info => this.$emit("open", info.event.id),
       eventAllow: (drop, event) => !this.pendingMove && drop.allDay === event.allDay,
       eventDrop: info => this.move(info), eventResize: info => this.move(info),
-      datesSet: () => this.reportPeriod(),
+      datesSet: () => {
+        this.markSelectedDay();
+        this.reportPeriod();
+      },
     });
     this.calendar.render();
+    if (!this.compact) this.pastEventTimer = setInterval(() => {
+      const now = Date.now();
+      for (const label of this.$el.querySelectorAll("[data-end-time]")) {
+        label.classList.toggle("app-calendar-past-text", Number(label.dataset.endTime) <= now);
+      }
+    }, 60000);
     this.themeObserver = new MutationObserver(() => {
       if (this.calendar.getOption("colorScheme") !== this.scheme())
         this.calendar.setOption("colorScheme", this.scheme());
@@ -51,6 +72,7 @@ export default {
     this.themeObserver.observe(document.body, { attributes: true, attributeFilter: ["class"] });
   },
   beforeUnmount() {
+    clearInterval(this.pastEventTimer);
     this.themeObserver.disconnect();
     this.calendar.destroy();
     this.calendar = null;
@@ -66,12 +88,23 @@ export default {
     hidden(value, previous) {
       if (String(value) !== String(previous)) this.calendar.setOption("hiddenDays", value);
     },
-    selected: "refreshLabels",
+    selected() {
+      this.markSelectedDay();
+      this.refreshLabels();
+    },
     markers(value, previous) {
       if (JSON.stringify(value) !== JSON.stringify(previous)) this.refreshLabels();
     },
   },
   methods: {
+    markDate(cell) {
+      cell.toggleAttribute("data-app-selected-day", cell.dataset.date === this.selected);
+    },
+    markSelectedDay() {
+      for (const cell of this.$el.querySelectorAll(".app-calendar-date")) {
+        this.markDate(cell);
+      }
+    },
     scheme() { return document.body.classList.contains("body--dark") ? "dark" : "light"; },
     navigate() {
       if (this.calendar.view.type !== this.view) this.calendar.changeView(this.view, this.anchor);
@@ -98,7 +131,6 @@ export default {
       button.type = "button";
       button.setAttribute("aria-label", day);
       button.setAttribute("aria-pressed", String(day === this.selected));
-      if (day === this.selected) button.className = "app-primary-soft rounded";
       button.style.padding = "0 4px";
       if (marker?.holiday || info.dow === 0) button.style.color = "#dc4545";
       else if (info.dow === 6) button.style.color = "#4686d8";
@@ -107,7 +139,7 @@ export default {
       button.onclick = e => { if (!e.detail) this.$emit("pick", day); };
       if (this.compact) {
         const dots = document.createElement("span");
-        dots.style.cssText = "display:flex;justify-content:center;gap:2px;height:6px";
+        dots.className = "app-calendar-widget-dots";
         for (const [color, past] of marker?.dots || []) {
           const dot = document.createElement("i");
           dot.style.cssText = "width:5px;height:5px;border-radius:50%";

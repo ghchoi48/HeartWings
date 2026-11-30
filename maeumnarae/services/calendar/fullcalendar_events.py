@@ -53,7 +53,7 @@ def calendar_event(entry, hide_names=False):
         'contrastColor': contrasting_text_color(entry.color),
         'editable': entry.source == 'custom' or entry.status == 'scheduled' and entry.source in
                     ('counseling', 'group', 'consultation', 'special_education'),
-        'extendedProps': {'icons': event_icons(entry)},
+        'extendedProps': {'icons': event_icons(entry), 'isCounselingEvent': entry.source in JOURNAL_ICONS},
     }
 
 

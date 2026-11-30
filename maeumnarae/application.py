@@ -50,6 +50,42 @@ def register_page(path: Path, *, native_window: bool = False) -> None:
         first_run = not path.exists()
         ui.colors(primary=DEFAULT_PRIMARY, secondary='#64748b')
         ui.add_css('''
+            /* Breezy 7.1.5 uses fixed pixel sizes for its calendar typography. */
+            .fc-breezy-n5m, .fc-breezy-1Po { font-size: calc(18px); }
+            .fc-breezy-vQz { font-size: calc(13px); }
+            .fc-breezy-9ZS { font-size: calc(20px); }
+            .fc-breezy-9yp { font-size: calc(16px); }
+            .fc-breezy-a3B { font-size: calc(14px); }
+            .app-calendar-timed-label::before {
+                content: "";
+                display: inline-block;
+                width: 8px;
+                height: 8px;
+                margin-inline-end: 4px;
+                vertical-align: middle;
+                border-radius: 50%;
+                background-color: var(--fc-event-color);
+            }
+            .app-calendar-past-text { color: color-mix(in srgb, currentColor 65%, transparent); }
+            .app-calendar-widget-day { padding-block: 4px 6px; }
+            .app-calendar-widget-day button {
+                position: relative;
+                display: grid;
+                place-items: center;
+                height: 100%;
+            }
+            .app-calendar-widget-dots {
+                position: absolute;
+                top: calc(100% + 3px);
+                left: 50%;
+                transform: translateX(-50%);
+                display: flex;
+                gap: 2px;
+            }
+            [data-app-selected-day] {
+                outline: 2px solid var(--app-primary-accent, var(--q-primary));
+                outline-offset: -2px;
+            }
             html, body { overflow: hidden; }
             .q-page-container { height: 100dvh; overflow: hidden; }
             .q-page {

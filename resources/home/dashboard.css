@@ -11,9 +11,12 @@
 .home-drag-handle:focus-visible { outline: 2px solid var(--q-primary); }
 @container widget (max-width: 319px) or (max-height: 239px) {
     .home-secondary, .weather-caption, .q-editor__toolbars-container,
-    .timetable-detail, .journal-detail, .todo-detail { display: none !important; }
+    .journal-detail, .todo-detail { display: none !important; }
 }
 .timetable-week { display: none; }
+@container widget (max-width: 220px) {
+    .home-widget .timetable-detail { flex-direction: column; align-items: flex-start; gap: 0; }
+}
 @container widget (min-width: 560px) and (min-height: 360px) {
     .timetable-week { display: table; }
     .timetable-detail { display: none; }

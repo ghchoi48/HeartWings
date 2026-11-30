@@ -8,6 +8,7 @@ from nicegui import run, ui
 from maeumnarae.views.calendar.calendar_event_editor import open_event_editor
 from maeumnarae.views.calendar.calendar_loading import calendar_refresh_button, set_calendar_refreshing
 from maeumnarae.views.calendar.fullcalendar import FullCalendar
+from maeumnarae.services.calendar.calendar_dates import visible_days
 from maeumnarae.services.calendar.fullcalendar_events import (
     calendar_event, calendar_moment, event_icons, event_key, event_name, inclusive_days,
 )
@@ -64,6 +65,8 @@ class CalendarView:
         self.calendars = []
         self.entries = {}
         self.visible_range = None
+        self.loaded_range = None
+        self.pending_load = None
         self.holiday_days = {}
         self.editor_open = False
         self.loaded_revision = None
@@ -212,20 +215,14 @@ class CalendarView:
         day = self.visible_day(self.anchor)
         if day != self.anchor:
             self.anchor = self.selected = day
-            self.navigate()
-        else:
-            self.render_grid()
+            self.visible_range = None
+        self.render_grid()
 
     def navigate(self):
-        if (self.grid.props.get('anchor') == str(self.anchor)
-                and self.grid.props.get('view') == self.grid.views[self.mode.value]):
-            self.render_grid()
-            return
-        self.count_request += 1
-        self.visible_range = None
-        self.entries.clear()
-        self.holiday_days = {}
-        self.render_grid()
+        if (self.grid.props.get('anchor') != str(self.anchor)
+                or self.grid.props.get('view') != self.grid.views[self.mode.value]):
+            self.visible_range = None
+        self.grid.navigate(self.anchor, self.selected, self.mode.value)
 
     async def period_changed(self, event):
         args = event.args
@@ -235,6 +232,15 @@ class CalendarView:
         self.heading.text = args['title']
         unit = {'month': '달', 'day': '날'}.get(self.mode.value, '주')
         self.previous_button.text, self.next_button.text = f'이전 {unit}', f'다음 {unit}'
+        first, last = self.visible_range
+        revision = self.repository.database.write_revision
+        if self.pending_load:
+            start, end, pending_revision, request = self.pending_load
+            if request == self.count_request and pending_revision == revision and start <= first and last <= end:
+                return
+        elif (self.loaded_range and self.loaded_revision == revision
+              and self.loaded_range[0] <= first and last <= self.loaded_range[1]):
+            return
         await self.reload()
 
     async def reload(self, *, force=False) -> None:
@@ -246,8 +252,11 @@ class CalendarView:
         request = self.count_request
         self.refreshing = True
         set_calendar_refreshing(self.refresh_button, True)
-        first, last = self.visible_range
+        month = visible_days(self.anchor, 'month')
+        first = min(month[0], self.visible_range[0])
+        last = max(month[-1], self.visible_range[1])
         revision = self.repository.database.write_revision
+        self.pending_load = (first, last, revision, request)
 
         def current():
             return (request == self.count_request and self.is_active()
@@ -263,6 +272,8 @@ class CalendarView:
                     if isinstance(element, ui.checkbox):
                         element.enable()
             self.holiday_days = holiday_days
+            self.loaded_range = (first, last)
+            self.loaded_revision = revision
             self.entries = {event_key(e): e for e in events}
             self.render_grid()
             self.grid.props('aria-busy=false')
@@ -294,7 +305,6 @@ class CalendarView:
             remote, message = await run.io_bound(refresh)
             if not current():
                 return
-            self.loaded_revision = revision
             display(local + remote)
             if message:
                 ui.notify(message, type='warning')
@@ -303,6 +313,7 @@ class CalendarView:
                 ui.notify(str(error), type='negative')
         finally:
             if request == self.count_request:
+                self.pending_load = None
                 self.refreshing = False
                 set_calendar_refreshing(self.refresh_button, False)
 

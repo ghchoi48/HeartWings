@@ -1,5 +1,5 @@
 """홈 월 달력과 선택일 일정."""
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from nicegui import run, ui
 
@@ -163,7 +163,8 @@ class CalendarWidget(BuiltinWidget):
     def render(self):
         if self.body.is_deleted:
             return
-        self.today_date = datetime.now(KST).date()
+        now = datetime.now(KST)
+        self.today_date = now.date()
         self.heading.text = f'{self.anchor:%Y년 %m월}'
         markers = {}
         for day in set(self.events) | set(self.holidays):
@@ -171,26 +172,28 @@ class CalendarWidget(BuiltinWidget):
                                  for e in self.events.get(day, []))
             markers[str(day)] = {'dots': list(dots)[:3], 'holiday': day in self.holidays}
         self.month.configure(self.anchor, self.selected, markers=markers)
+        entries = sorted(self.events.get(self.selected, []), key=lambda e: (not e.all_day, e.starts_at, e.source, e.id))
+        agenda = [(e, e.starts_at + timedelta(minutes=e.duration_minutes) <= now) for e in entries]
         snapshot = (self.selected, self.today_date, self.holidays.get(self.selected),
-                    [e.model_dump() for e in self.events.get(self.selected, [])])
+                    [(e.model_dump(), ended) for e, ended in agenda])
         if self._agenda_snapshot != snapshot:
             self._agenda_region.clear()
             with self._agenda_region:
-                self.render_agenda()
+                self.render_agenda(agenda)
             self._agenda_snapshot = snapshot
 
-    def render_agenda(self):
+    def render_agenda(self, agenda):
         ui.label(f'{self.selected:%m월 %d일}').classes('font-semibold')
         if self.selected in self.holidays:
             ui.label(self.holidays[self.selected]).classes('text-sm text-red-600 dark:text-red-400')
-        entries = sorted(self.events.get(self.selected, []), key=lambda e: (not e.all_day, e.starts_at, e.source, e.id))
-        if not entries:
+        if not agenda:
             ui.label('일정이 없습니다').classes('text-sm')
-        for entry in entries:
+        for entry, ended in agenda:
             with ui.button(on_click=lambda entry=entry: self.open_event(entry)).props('flat no-caps align=left').classes(
-                    'w-full min-w-0' + (' opacity-60' if event_dates(entry)[1] < self.today_date else '')
+                    'w-full min-w-0'
             ).style('color:var(--app-calendar-timed-text, #000000) !important'):
-                with ui.row().classes('w-full items-center gap-1 flex-nowrap'):
+                with ui.row().classes('w-full items-center gap-1 flex-nowrap' +
+                                      (' app-calendar-past-text' if ended else '')):
                     ui.element('span').classes('w-2 h-2 rounded-full shrink-0').style(f'background:{entry.color}')
                     ui.label(event_caption(entry)).classes('truncate min-w-0').tooltip(event_name(entry))
                     render_event_icons(entry)
