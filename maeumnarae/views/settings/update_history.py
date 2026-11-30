@@ -3,7 +3,7 @@
 from nicegui import run, ui
 
 from maeumnarae.core.program_info import GITHUB_URL, PROGRAM_VERSION
-from maeumnarae.services.system.updates import fetch_release_history, version_numbers
+from maeumnarae.services.system.updates import fetch_release_history, parse_version
 
 
 async def show_update_history() -> None:
@@ -33,7 +33,7 @@ async def show_update_history() -> None:
                 if not releases:
                     ui.label('이 페이지에 등록된 정식 업데이트 내역이 없습니다.').classes('text-sm text-slate-500')
                 for release in releases:
-                    current = version_numbers(release.version) == version_numbers(PROGRAM_VERSION)
+                    current = parse_version(release.version) == parse_version(PROGRAM_VERSION)
                     heading = f'{release.version}' + (' · 현재 설치 버전' if current else '')
                     with ui.expansion(heading, icon='history', value=False).classes('w-full'):
                         ui.label(release.notes).classes('w-full whitespace-pre-wrap break-words text-sm')
