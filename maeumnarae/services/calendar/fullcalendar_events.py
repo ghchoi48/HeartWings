@@ -1,4 +1,5 @@
 """FullCalendar에 전달하는 표시 정보와 한국 시간 범위."""
+from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
 from maeumnarae.core.models import CalendarEvent
@@ -15,10 +16,33 @@ JOURNAL_ICONS = {
 }
 
 
-def event_name(entry: CalendarEvent, *, hide_names: bool = False) -> str:
+@dataclass(frozen=True, slots=True)
+class CalendarEventSummary:
+    id: int
+    calendar_id: int
+    source: str
+    title: str
+    starts_at: datetime
+    duration_minutes: int
+    all_day: bool
+    color: str
+    status: str | None
+    owner_id: int | None
+
+    @classmethod
+    def from_event(cls, entry: CalendarEvent):
+        return cls(id=entry.id, calendar_id=entry.calendar_id, source=entry.source,
+                   title=event_name(entry), starts_at=entry.starts_at, duration_minutes=entry.duration_minutes,
+                   all_day=entry.all_day, color=entry.color, status=entry.status,
+                   owner_id=entry.owner_id if entry.source in ('group', 'consultation') else None)
+
+
+def event_name(entry: CalendarEvent | CalendarEventSummary, *, hide_names: bool = False) -> str:
     """큰 캘린더와 홈 위젯에서 같은 일정 이름을 표시한다."""
     if hide_names and entry.source in JOURNAL_ICONS:
         return ''
+    if isinstance(entry, CalendarEventSummary):
+        return entry.title
     if entry.source == 'special_education':
         return entry.student_name
     if entry.source == 'custom':

@@ -5,6 +5,7 @@ from maeumnarae.core.database import DatabaseError
 from maeumnarae.services.calendar.calendar_dates import shift_month, visible_days
 from maeumnarae.services.calendar.google_calendar import load_google_events
 from maeumnarae.services.calendar.school_calendar import load_school_events
+from maeumnarae.services.reports.reporting import KST
 
 
 def month_periods(anchor):
@@ -46,9 +47,26 @@ class CalendarWindow:
 
     def read(self, period, *, force=False):
         calendars, local, holidays = self.repository.local_period(*period, force=force)
-        google, _ = load_google_events(self.database, calendars, *period, cache_only=True)
-        school, _ = load_school_events(self.database, calendars, *period, cache_only=True)
-        return calendars, local, holidays, google + school
+        remote, _ = self.linked_summaries(calendars, *period, cache_only=True)
+        return calendars, local, holidays, remote
+
+    def linked_summaries(self, calendars, first, last, *, force=False, cache_only=False):
+        summaries, messages = [], []
+        for load in (load_google_events, load_school_events):
+            events, message = load(self.database, calendars, first, last, force, cache_only=cache_only, summary_only=True)
+            summaries.extend(events)
+            if message:
+                messages.append(message)
+        return summaries, ' · '.join(messages)
+
+    def event_detail(self, entry):
+        if entry.source == 'custom':
+            return self.repository.custom_event(entry.calendar_id, entry.id)
+        loaders = {'google_ics': load_google_events, 'neis': load_school_events}
+        calendars = [c for c in self.repository.list() if c.visible and c.id == entry.calendar_id]
+        day = entry.starts_at.astimezone(KST).date()
+        events, _ = loaders[entry.source](self.database, calendars, day, day, cache_only=True)
+        return next((event for event in events if event.id == entry.id), None)
 
     async def _prepare(self):
         try:
@@ -70,11 +88,11 @@ class CalendarWindow:
                 calendars = snapshot[0]
                 start, end = min(missing)[0], max(missing)[1]
                 if any(c.visible and c.source == 'google_ics' for c in calendars):
-                    await run.io_bound(load_google_events, self.database, calendars, start, end)
+                    await run.io_bound(load_google_events, self.database, calendars, start, end, summary_only=True)
                 if self.periods != target or self.database.is_locked:
                     continue
                 if any(c.visible and c.source == 'neis' for c in calendars):
-                    await run.io_bound(load_school_events, self.database, calendars, start, end)
+                    await run.io_bound(load_school_events, self.database, calendars, start, end, summary_only=True)
                 for period in target:
                     if self.periods != target or self.database.is_locked:
                         break

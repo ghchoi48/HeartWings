@@ -3,18 +3,20 @@ import json
 from datetime import timedelta
 
 from maeumnarae.core.models import CalendarEvent
+from maeumnarae.services.calendar.fullcalendar_events import CalendarEventSummary
 
 
 class SchoolCalendarRepository:
     def __init__(self, database):
         self.database = database
 
-    def get(self, office, school, start, end):
+    def get(self, office, school, start, end, *, summary_only=False):
         with self.database.session() as connection:
             rows = connection.execute('''SELECT day, events, fetched_at FROM school_calendar_cache
                 WHERE office_code=? AND school_code=? AND day BETWEEN ? AND ? ORDER BY day''',
                 (office, school, start.isoformat(), end.isoformat())).fetchall()
-        events = [CalendarEvent.model_validate(event) for row in rows for event in json.loads(row['events'])]
+        records = (CalendarEvent.model_validate(event) for row in rows for event in json.loads(row['events']))
+        events = [CalendarEventSummary.from_event(event) for event in records] if summary_only else list(records)
         # Empty days count as successfully fetched, too.
         checked = min((row['fetched_at'] for row in rows), default=None)
         if len(rows) != (end - start).days + 1:

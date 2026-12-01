@@ -6,6 +6,7 @@ from threading import Lock
 
 from maeumnarae.core.database import Database, DatabaseError, DatabaseOpenError, NotFoundError
 from maeumnarae.services.calendar.calendar_holidays import HOLIDAY_CALENDAR_ID, HOLIDAY_COLOR, korean_holidays
+from maeumnarae.services.calendar.fullcalendar_events import CalendarEventSummary
 from maeumnarae.core.models import Calendar, CalendarInput, CalendarEvent, CalendarEventInput
 from maeumnarae.repositories.shared._support import now_text, utc_text, values
 from maeumnarae.services.reports.reporting import KST
@@ -44,7 +45,8 @@ class CalendarRepository:
                 key = (self.database.shared_write_revision, first, last)
                 calendars = self.list(connection=connection)
                 ids = [c.id for c in calendars if c.visible and c.source != 'holidays']
-                events = self.events(first, last, ids, connection=connection)
+                events = [CalendarEventSummary.from_event(event) for event in
+                          self.events(first, last, ids, connection=connection, include_details=False)]
             holidays = korean_holidays(first, last) if any(c.visible and c.source == 'holidays' for c in calendars) else {}
             result = calendars, events, holidays
             self._periods[key] = result
@@ -109,16 +111,30 @@ class CalendarRepository:
             if not cursor.rowcount:
                 raise NotFoundError('캘린더를 찾을 수 없습니다.')
 
-    def events(self, start: date, end: date, calendar_ids: list[int], status=None, *, connection=None) -> list[CalendarEvent]:
+    def custom_event(self, calendar_id, event_id):
+        with self.database.session() as connection:
+            row = connection.execute('''SELECT e.id, e.calendar_id, e.title, e.starts_at, e.duration_minutes,
+                    e.all_day, e.location, e.content, e.author, c.name AS calendar_name, c.source, c.color
+                FROM calendar_events e JOIN calendars c ON c.id=e.calendar_id
+                WHERE e.id=? AND c.id=? AND c.visible=1 AND c.source='custom' ''',
+                (event_id, calendar_id)).fetchone()
+            return CalendarEvent.model_validate(dict(row)) if row else None
+
+    def events(self, start: date, end: date, calendar_ids: list[int], status=None, *,
+               connection=None, include_details=True) -> list[CalendarEvent]:
         params = ReportingRepository._params(start, end, status)
         if not calendar_ids:
             return []
         slots = ','.join(f':calendar_{i}' for i in range(len(calendar_ids)))
         params.update({f'calendar_{i}': value for i, value in enumerate(calendar_ids)})
+        author = 'e.author' if include_details else "''"
+        location = 'e.location' if include_details else "''"
+        content = 'e.content' if include_details else "''"
         with self.database.session() if connection is None else nullcontext(connection) as connection:
             rows = connection.execute(f'''SELECT e.id AS id, e.calendar_id AS calendar_id, e.title, e.starts_at,
                     e.duration_minutes, NULL AS status, c.source, c.name AS calendar_name, c.color,
-                    '' AS student_name, e.author, '' AS display_name, NULL AS owner_id, e.location, e.content, e.all_day
+                    '' AS student_name, {author} AS author, '' AS display_name, NULL AS owner_id,
+                    {location} AS location, {content} AS content, e.all_day
                 FROM calendar_events e JOIN calendars c ON c.id=e.calendar_id
                 WHERE c.id IN ({slots}) AND e.starts_at<:end
                     AND julianday(e.starts_at) + e.duration_minutes / 1440.0 > julianday(:start)
@@ -126,7 +142,7 @@ class CalendarRepository:
                 UNION ALL
                 SELECT e.id, c.id AS calendar_id, e.title, e.starts_at,
                     e.duration_minutes, e.status, c.source, '상담 일정' AS calendar_name, c.color,
-                    s.name AS student_name, e.author, s.name AS display_name, s.id AS owner_id, '' AS location, '' AS content, 0 AS all_day
+                    s.name AS student_name, {author}, s.name AS display_name, s.id AS owner_id, '' AS location, '' AS content, 0 AS all_day
                 FROM counseling e JOIN students s ON s.id=e.student_id
                     JOIN calendars c ON c.source='counseling'
                 WHERE c.id IN ({slots}) AND e.starts_at<:end
@@ -135,7 +151,7 @@ class CalendarRepository:
                 UNION ALL
                 SELECT e.id, c.id, e.title, e.starts_at, e.duration_minutes,
                     e.status, 'group' AS source, '상담 일정', c.color,
-                    '', e.author, g.name, g.id, '', '', 0
+                    '', {author}, g.name, g.id, '', '', 0
                 FROM group_counseling_logs e JOIN counseling_groups g ON g.id=e.group_id
                     JOIN calendars c ON c.source='counseling'
                 WHERE c.id IN ({slots}) AND e.starts_at<:end
@@ -144,7 +160,7 @@ class CalendarRepository:
                 UNION ALL
                 SELECT e.id, c.id, e.title, e.starts_at, e.duration_minutes,
                     e.status, 'consultation' AS source, '상담 일정', c.color,
-                    '', e.author, t.name, t.id, '', '', 0
+                    '', {author}, t.name, t.id, '', '', 0
                 FROM consultations e JOIN teachers t ON t.id=e.teacher_id
                     JOIN calendars c ON c.source='counseling'
                 WHERE c.id IN ({slots}) AND e.starts_at<:end
@@ -153,7 +169,7 @@ class CalendarRepository:
                 UNION ALL
                 SELECT e.id, c.id, e.title, e.starts_at, e.duration_minutes,
                     e.status, 'special_education' AS source, '상담 일정', c.color,
-                    s.name, e.author, s.name, s.id, '', '', 0
+                    s.name, {author}, s.name, s.id, '', '', 0
                 FROM special_education_logs e JOIN students s ON s.id=e.student_id
                     JOIN calendars c ON c.source='counseling'
                 WHERE c.id IN ({slots}) AND e.starts_at<:end
@@ -163,7 +179,7 @@ class CalendarRepository:
             events = [CalendarEvent.model_validate(dict(row)) for row in rows]
             if status is None:
                 education_rows = connection.execute(f'''SELECT e.id, e.title, e.event_date, e.event_time,
-                    e.duration_minutes, e.location, e.author, c.id AS calendar_id, c.color
+                    e.duration_minutes, {location} AS location, {author} AS author, c.id AS calendar_id, c.color
                     FROM education_events e JOIN calendars c ON c.source='counseling'
                     WHERE c.id IN ({slots}) AND e.event_date BETWEEN :education_start AND :education_end''',
                     {**params, 'education_start': (start - timedelta(days=1)).isoformat(),

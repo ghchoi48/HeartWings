@@ -13,6 +13,7 @@ import icalendar
 import recurring_ical_events
 
 from maeumnarae.core.models import CalendarEvent
+from maeumnarae.services.calendar.fullcalendar_events import CalendarEventSummary
 from maeumnarae.repositories.calendar.google_calendar_repo import GoogleCalendarRepository, validate_url
 from maeumnarae.services.reports.reporting import KST
 from maeumnarae.services.system.http import HttpStatusError, ResponseLimitError, get_bytes
@@ -72,7 +73,7 @@ def _download(url):
         raise GoogleCalendarError('구글 캘린더에 연결하지 못했습니다. 인터넷과 비공개 주소를 확인하고 새로고침해 주세요.') from None
 
 
-def events_from_ics(raw, row, start: date, end: date):
+def events_from_ics(raw, row, start: date, end: date, *, summary_only=False):
     try:
         calendar = parse_calendar(raw)
         zone = ZoneInfo(str(calendar.get('X-WR-TIMEZONE', 'Asia/Seoul')))
@@ -105,13 +106,16 @@ def events_from_ics(raw, row, start: date, end: date):
                 continue
             identity = f"{event.get('UID')}|{event.decoded('RECURRENCE-ID', dt)}"
             entry_id = int.from_bytes(sha256(identity.encode()).digest()[:8], 'big')
-            result[identity] = CalendarEvent(
+            fields = dict(
                 id=entry_id, calendar_id=-(row['id'] + 2), source='google_ics',
-                calendar_name=row['name'], color=row['color'],
+                color=row['color'], all_day=all_day,
                 title=str(event.get('SUMMARY') or '(제목 없음)')[:200],
-                starts_at=first, duration_minutes=max(1, ceil((stop - first).total_seconds() / 60)),
-                all_day=all_day, location=str(event.get('LOCATION', ''))[:200],
-                content=str(event.get('DESCRIPTION', ''))[:20000])
+                starts_at=first, duration_minutes=max(1, ceil((stop - first).total_seconds() / 60)))
+            if summary_only:
+                result[identity] = CalendarEventSummary(**fields, status=None, owner_id=None)
+            else:
+                result[identity] = CalendarEvent(**fields, calendar_name=row['name'],
+                    location=str(event.get('LOCATION', ''))[:200], content=str(event.get('DESCRIPTION', ''))[:20000])
         return sorted(result.values(), key=lambda e: (e.starts_at, e.id))
     except GoogleCalendarError:
         raise
@@ -119,7 +123,7 @@ def events_from_ics(raw, row, start: date, end: date):
         raise GoogleCalendarError('캘린더 일정 형식을 읽지 못했습니다. 비공개 주소를 확인하고 새로고침해 주세요.') from None
 
 
-def load_google_events(database, calendars, start, end, force=False, *, cache_only=False):
+def load_google_events(database, calendars, start, end, force=False, *, cache_only=False, summary_only=False):
     repository = GoogleCalendarRepository(database)
     ids = {-c.id - 2 for c in calendars if c.source == 'google_ics' and c.visible}
     requested_at = datetime.now(timezone.utc)
@@ -138,7 +142,7 @@ def load_google_events(database, calendars, start, end, force=False, *, cache_on
             if not cache_only and (due or (force and checked < requested_at)):
                 try:
                     raw = download(row['url'])
-                    events_from_ics(raw, row, start, end)
+                    events_from_ics(raw, row, start, end, summary_only=summary_only)
                     repository.store_result(row, datetime.now(timezone.utc).isoformat(), ics=raw)
                 except GoogleCalendarError as error:
                     repository.store_result(row, datetime.now(timezone.utc).isoformat(), error=str(error))
@@ -148,7 +152,7 @@ def load_google_events(database, calendars, start, end, force=False, *, cache_on
                 row = current
             if row['ics'] is not None:
                 try:
-                    result.extend(events_from_ics(row['ics'], row, start, end))
+                    result.extend(events_from_ics(row['ics'], row, start, end, summary_only=summary_only))
                 except GoogleCalendarError as error:
                     messages.append(f"{row['name']}: {error}")
             if row['error']:

@@ -23,8 +23,8 @@ from maeumnarae.services.calendar.calendar_holidays import HOLIDAY_COLOR
 from maeumnarae.core.models import CalendarInput, CalendarEvent
 from maeumnarae.services.reports.reporting import KST
 from maeumnarae.repositories.calendar.calendar_repo import CalendarRepository
-from maeumnarae.services.calendar.school_calendar import load_school_events, SOURCE_URL
-from maeumnarae.services.calendar.google_calendar import load_google_events, REFRESH_SECONDS
+from maeumnarae.services.calendar.school_calendar import SOURCE_URL
+from maeumnarae.services.calendar.google_calendar import REFRESH_SECONDS
 from maeumnarae.repositories.calendar.google_calendar_repo import GoogleCalendarRepository
 from maeumnarae.views.calendar.google_calendar_editor import edit_google_calendar, show_google_event
 
@@ -295,12 +295,6 @@ class CalendarView:
                     and self.visible_range[1] <= last
                     and not self.grid.is_deleted and not self.repository.database.is_locked)
 
-        def linked_events(calendars, *, force=False):
-            database = self.repository.database
-            google, google_message = load_google_events(database, calendars, first, last, force)
-            school, school_message = load_school_events(database, calendars, first, last, force)
-            return google + school, ' · '.join(m for m in (school_message, google_message) if m)
-
         try:
             # Skip superseded periods before opening another encrypted connection.
             snapshot = None if force else self.window.get((first, last))
@@ -317,7 +311,7 @@ class CalendarView:
             self.loaded_revision = revision
             self.grid.props('aria-busy=false')
 
-            remote, message = await run.io_bound(linked_events, calendars, force=force)
+            remote, message = await run.io_bound(self.window.linked_summaries, calendars, first, last, force=force)
             if not current():
                 return
             if remote != cached_remote:
@@ -399,6 +393,19 @@ class CalendarView:
             await self.reload()
 
     async def open_event(self, entry):
+        if entry.source in ('custom', 'google_ics', 'neis'):
+            key = event_key(entry)
+            try:
+                entry = await run.io_bound(self.window.event_detail, entry)
+            except DatabaseError as error:
+                ui.notify(str(error), type='negative')
+                return
+            if self.grid.is_deleted or not self.is_active() or self.repository.database.is_locked:
+                return
+            if entry is None or key not in self.entries:
+                ui.notify('일정이 변경되었거나 삭제되었습니다.', type='warning')
+                await self.reload()
+                return
         if entry.source == 'google_ics':
             show_google_event(entry)
         elif entry.source == 'neis':

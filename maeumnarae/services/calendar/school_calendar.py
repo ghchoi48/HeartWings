@@ -6,6 +6,7 @@ from threading import Lock
 from weakref import WeakKeyDictionary
 
 from maeumnarae.core.models import CalendarEvent
+from maeumnarae.services.calendar.fullcalendar_events import CalendarEventSummary
 from maeumnarae.repositories.calendar.school_calendar_repo import SchoolCalendarRepository
 from maeumnarae.repositories.settings.school_settings_repo import SchoolSettingsRepository
 from maeumnarae.services.school.neis import NeisError, fetch_school_schedule, text_lines
@@ -23,7 +24,7 @@ _locks = WeakKeyDictionary()
 _guard = Lock()
 
 
-def load_school_events(database, calendars, start, end, force=False, *, cache_only=False):
+def load_school_events(database, calendars, start, end, force=False, *, cache_only=False, summary_only=False):
     """Render the last good snapshot immediately, then refresh without losing it on errors."""
     if not any(c.source == 'neis' and c.visible for c in calendars):
         return [], ''
@@ -34,7 +35,8 @@ def load_school_events(database, calendars, start, end, force=False, *, cache_on
     # Reading cached data never waits for the remote request lock.
     with nullcontext() if cache_only else lock:
         settings = SchoolSettingsRepository(database).get()
-        events, checked = repository.get(settings.neis_office_code, settings.neis_school_code, start, end)
+        events, checked = repository.get(settings.neis_office_code, settings.neis_school_code, start, end,
+                                         summary_only=summary_only)
         if cache_only:
             return events, ''
         checked = datetime.fromisoformat(checked) if checked else None
@@ -47,6 +49,8 @@ def load_school_events(database, calendars, start, end, force=False, *, cache_on
             refreshed = events_from_rows(rows)
             if not repository.store(settings, start, end, refreshed, datetime.now(timezone.utc).isoformat()):
                 return [], ''
+            if summary_only:
+                refreshed = [CalendarEventSummary.from_event(event) for event in refreshed]
             return refreshed, '' if refreshed else '해당 기간에 등록된 나이스 학사일정이 없습니다.'
         except NeisError as error:
             message = str(error)
