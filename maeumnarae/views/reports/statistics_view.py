@@ -37,7 +37,6 @@ class StatisticsView:
         today = datetime.now(KST).date()
         with ui.column().classes('w-full max-w-7xl mx-auto gap-5 p-4 md:p-8'):
             ui.label('상담 통계').classes('text-3xl font-bold text-slate-800')
-            ui.label('완료 상담의 학생 수·시간·유형별 현황을 살펴보세요.').classes('text-slate-500')
             with ui.card().classes('w-full rounded-2xl shadow-sm p-5'):
                 with ui.row().classes('w-full items-end'):
                     self.start = ui.date_input('통계 시작일', value=str(today.replace(day=1))).props('outlined')

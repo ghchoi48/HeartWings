@@ -150,7 +150,6 @@ class SpecialEducationView(CounselingView):
         """학생 검색, 선택 학생의 상담 목록을 구성한다."""
         with ui.column().classes('w-full gap-5 p-4 md:p-8'):
             ui.label('특별교육').classes('text-3xl font-bold text-slate-800')
-            ui.label('학생을 선택하고 교육 내용을 기록하세요.').classes('text-slate-500')
             with ui.element('div').classes('w-full grid grid-cols-1 lg:grid-cols-[3fr_7fr] items-start gap-6'):
                 self.student_list = StudentList(self.students, on_select=self.select_student)
                 self.student_list.build(special_education_filter=True)

@@ -29,7 +29,7 @@ function eventContent({ event, timeText, isPast }) {
 }
 
 export default {
-  template: '<div @dblclick="doubleClick" @wheel="wheel"></div>',
+  template: '<div class="app-calendar" @dblclick="doubleClick" @wheel="wheel"></div>',
   props: {
     compact: Boolean, anchor: String, selected: String, view: String,
     events: Array, hidden: Array, markers: Object,
@@ -200,7 +200,8 @@ export default {
       button.setAttribute("aria-label", day);
       button.setAttribute("aria-pressed", String(day === this.localSelected));
       button.style.padding = "0 4px";
-      if (marker?.holiday || info.dow === 0) button.style.color = "#dc4545";
+      if (info.isToday) button.style.color = "var(--app-primary-text)";
+      else if (marker?.holiday || info.dow === 0) button.style.color = "#dc4545";
       else if (info.dow === 6) button.style.color = "#4686d8";
       button.textContent = info.dayNumberText;
       // Pointer clicks are handled by FullCalendar's dateClick; keyboard activation is native.

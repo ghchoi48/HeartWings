@@ -54,7 +54,6 @@ class HomeView:
         with ui.column().classes('w-full mx-auto gap-6 p-4 md:p-8'):
             with ui.row().classes('w-full items-center justify-between gap-4'):
                 with ui.column().classes('gap-1'):
-                    ui.label('홈').classes('text-sm font-semibold text-primary')
                     ui.label('오늘도, 마음을 잇는 시간').classes('text-3xl font-bold text-slate-800')
                     self.greeting = ui.label(f'선생님, {self.welcome_message}').classes('text-slate-500')
                 self.edit_button = ui.button('위젯 편집', icon='dashboard_customize', on_click=self.toggle_edit)

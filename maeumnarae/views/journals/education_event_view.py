@@ -64,7 +64,6 @@ class EducationEventView:
     def build(self):
         with ui.column().classes('w-full gap-5 p-4 md:p-8'):
             ui.label('교육/행사').classes('text-3xl font-bold text-slate-800')
-            ui.label('목록에서 교육/행사를 선택하여 바로 작성하거나 수정하세요.').classes('text-slate-500')
             with ui.element('div').classes('w-full grid grid-cols-1 lg:grid-cols-[2fr_3fr] items-start gap-6'):
                 with ui.card().classes('w-full min-w-0 rounded-2xl shadow-sm p-5'):
                     with ui.row().classes('w-full items-center justify-between'):

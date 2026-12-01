@@ -58,11 +58,8 @@ class StudentView:
 
     def build(self) -> None:
         """화면을 생성한다. 인스턴스 하나를 여러 클라이언트에서 공유하지 않는다."""
-        with ui.column().classes('w-full gap-6 p-4 md:p-8'):
-            with ui.row().classes('w-full items-center justify-between'):
-                with ui.column().classes('gap-1'):
-                    ui.label('학생 관리').classes('text-3xl font-bold text-slate-800')
-                    ui.label('학생의 이야기를 차근차근 이어갑니다.').classes('text-slate-500')
+        with ui.column().classes('w-full gap-5 p-4 md:p-8'):
+            ui.label('학생 관리').classes('text-3xl font-bold text-slate-800')
             with ui.element('div').classes('w-full grid grid-cols-1 lg:grid-cols-[3fr_7fr] items-stretch gap-6'):
                 self.student_list = StudentList(self.students, on_select=self.load_profile, page_size=PAGE_SIZE)
                 self.student_list.build(autoload=False, on_add=lambda: self.open_editor())

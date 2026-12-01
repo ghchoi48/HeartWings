@@ -56,7 +56,6 @@ def build_settings(display: DisplaySettings | None = None,
     with ui.column().classes('w-full max-w-7xl mx-auto gap-6 p-4 md:p-8'):
         with ui.column().classes('gap-2'):
             ui.label('설정').classes('text-3xl font-bold text-slate-800')
-            ui.label('화면부터 데이터 관리까지, 마음나래의 사용 환경을 설정하세요.').classes('text-slate-500')
         with ui.tabs().props('align=left outside-arrows mobile-arrows').classes('w-full') as tabs:
             ui.tab('general', label='일반', icon='tune')
             ui.tab('display', label='화면', icon='palette')

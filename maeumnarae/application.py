@@ -50,6 +50,11 @@ def register_page(path: Path, *, native_window: bool = False) -> None:
         first_run = not path.exists()
         ui.colors(primary=DEFAULT_PRIMARY, secondary='#64748b')
         ui.add_css('''
+            .app-calendar {
+                --fc-breezy-primary: var(--q-primary);
+                --fc-breezy-primary-over: var(--q-primary);
+                --fc-breezy-primary-foreground: var(--app-primary-text);
+            }
             /* Breezy 7.1.5 uses fixed pixel sizes for its calendar typography. */
             .fc-breezy-n5m, .fc-breezy-1Po { font-size: calc(18px); }
             .fc-breezy-vQz { font-size: calc(13px); }
@@ -222,7 +227,6 @@ def register_page(path: Path, *, native_window: bool = False) -> None:
                     ui.label('학생들의 이야기를 안전하게').classes('text-xl font-bold')
                     ui.label('상담 DB 비밀번호를 입력해 주세요.').classes('text-slate-500')
                     password = ui.input('DB 비밀번호', password=True, password_toggle_button=True).props('outlined').classes('w-full')
-                    message = ui.label().classes('text-red-700 text-sm')
                     busy = False
 
                     async def unlock():
@@ -231,14 +235,13 @@ def register_page(path: Path, *, native_window: bool = False) -> None:
                             return
                         secret = password.value or ''
                         if not secret:
-                            message.text = '비밀번호를 입력해 주세요.'
+                            ui.notify('비밀번호를 입력해 주세요.', type='warning')
                             return
                         if not path.exists():
                             ui.navigate.to('/')
                             return
                         busy = True
-                        button.disable()
-                        message.text = 'DB를 확인하는 중입니다…'
+                        button.props('loading')
                         try:
                             def open_database():
                                 database = Database(secret, path)
@@ -248,11 +251,12 @@ def register_page(path: Path, *, native_window: bool = False) -> None:
                                 return database, step, settings
                             database, step, settings = await run.io_bound(open_database)
                         except (DatabaseError, ValueError) as error:
-                            message.text = str(error)
+                            ui.notify(str(error), type='negative')
                             password.value = ''
-                            button.enable()
-                            busy = False
                             return
+                        finally:
+                            button.props(remove='loading')
+                            busy = False
                         password.value = ''
                         if step and step != 'complete':
                             root.clear()

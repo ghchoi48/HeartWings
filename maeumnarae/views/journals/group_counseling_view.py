@@ -43,7 +43,6 @@ class GroupCounselingView:
     def build(self) -> None:
         with ui.column().classes('w-full gap-5 p-4 md:p-8'):
             ui.label('집단 상담').classes('text-3xl font-bold text-slate-800')
-            ui.label('집단을 선택하고 상세 정보와 상담 일지를 관리하세요.').classes('text-slate-500')
             with ui.element('div').classes('w-full grid grid-cols-1 lg:grid-cols-[3fr_7fr] items-start gap-6'):
                 with ui.card().classes('w-full min-w-0 rounded-2xl shadow-sm p-5'):
                     with ui.row().classes('w-full items-center justify-between'):
