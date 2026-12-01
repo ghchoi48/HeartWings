@@ -1,5 +1,6 @@
 """Encrypted Google ICS subscriptions; secret URLs never enter display models."""
 import re
+from contextlib import nullcontext
 from urllib.parse import urlsplit
 
 from maeumnarae.core.database import NotFoundError
@@ -33,8 +34,8 @@ class GoogleCalendarRepository:
             row = connection.execute('SELECT * FROM google_calendar_subscriptions WHERE id=?', (subscription_id,)).fetchone()
             return dict(row) if row else None
 
-    def calendars(self):
-        with self.database.session() as connection:
+    def calendars(self, *, connection=None):
+        with self.database.session() if connection is None else nullcontext(connection) as connection:
             rows = connection.execute('SELECT id, name, color, visible FROM google_calendar_subscriptions ORDER BY id')
             return [Calendar(id=-(r['id'] + 2), name=r['name'], color=r['color'],
                              source='google_ics', visible=bool(r['visible'])) for r in rows]

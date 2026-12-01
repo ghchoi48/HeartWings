@@ -11,10 +11,8 @@ class FullCalendar(Element, component='fullcalendar.js'):
         self._props.update(compact=compact, anchor=str(anchor), selected=str(anchor),
                            view=self.views['month'], events=[], hidden=[], markers={})
 
-    def navigate(self, anchor, selected, mode):
-        self._props.update(anchor=str(anchor), selected=str(selected), view=self.views[mode])
-        self.update()
+    def navigate(self, anchor, selected, mode, **options):
+        self.props.update(anchor=str(anchor), selected=str(selected), view=self.views[mode], **options)
 
     def configure(self, anchor, selected, mode='month', hidden=(), events=(), markers=None):
-        self._props.update(hidden=list(hidden), events=list(events), markers=markers or {})
-        self.navigate(anchor, selected, mode)
+        self.navigate(anchor, selected, mode, hidden=list(hidden), events=list(events), markers=markers or {})

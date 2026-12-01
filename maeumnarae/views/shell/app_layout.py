@@ -2,6 +2,7 @@
 
 from nicegui import run, ui
 from collections.abc import Awaitable, Callable
+from datetime import datetime
 
 from maeumnarae.core.database import DatabaseError
 from maeumnarae.repositories.journals.counseling_repo import CounselingRepository
@@ -14,6 +15,9 @@ from maeumnarae.views.journals.group_counseling_view import GroupCounselingView
 from maeumnarae.repositories.journals.group_counseling_repo import GroupCounselingRepository
 from maeumnarae.repositories.reports.reporting_repo import ReportingRepository
 from maeumnarae.views.calendar.calendar_view import CalendarView
+from maeumnarae.repositories.calendar.calendar_repo import CalendarRepository
+from maeumnarae.services.calendar.calendar_dates import visible_days
+from maeumnarae.services.reports.reporting import KST
 from maeumnarae.views.reports.statistics_view import StatisticsView
 from maeumnarae.views.journals.special_education_view import SpecialEducationView
 from maeumnarae.views.journals.consultation_view import ConsultationView
@@ -50,6 +54,7 @@ class AppLayout:
         self.counseling_view: CounselingView | None = None
         self.group_view: GroupCounselingView | None = None
         self.calendar_view: CalendarView | None = None
+        self.calendar_repository = CalendarRepository(reporting.database)
         self.statistics_view: StatisticsView | None = None
         self.consultation_view: ConsultationView | None = None
         self.special_education_view: SpecialEducationView | None = None
@@ -85,6 +90,9 @@ class AppLayout:
                 ).props(f'flat align=left aria-label="{title}"').classes('w-full rounded-lg')
                 with self.buttons[page]:
                     ui.label(title).classes('sidebar-label')
+                if page == 'calendar':
+                    self.buttons[page].on('pointerenter', self.prepare_calendar, args=[])
+                    self.buttons[page].on('focus', self.prepare_calendar, args=[])
                 if page in ('students', 'consultation'):
                     ui.separator()
         with header:
@@ -118,6 +126,16 @@ class AppLayout:
         self.navigate('home')
         with content:
             ui.timer(0.5, self.refresh_students)
+
+    async def prepare_calendar(self) -> None:
+        if self.calendar_view is not None or self.reporting.database.is_locked:
+            return
+        days = visible_days(datetime.now(KST).date(), 'month')
+        try:
+            await run.io_bound(self.calendar_repository.local_period, days[0], days[-1])
+        except DatabaseError:
+            # Opening the calendar retries the read and displays any persistent error.
+            return
 
     async def lock_database(self) -> None:
         invalidate_prints(self.panels['home'].client)
@@ -224,7 +242,7 @@ class AppLayout:
                 self.special_education_view.build()
         if page == 'calendar' and self.calendar_view is None:
             with self.panels['calendar']:
-                self.calendar_view = CalendarView(self.reporting, self.open_schedule, self.open_linked_schedule,
+                self.calendar_view = CalendarView(self.calendar_repository, self.open_schedule, self.open_linked_schedule,
                                                   is_active=lambda: self.active_page == 'calendar')
                 self.calendar_view.build()
         elif page == 'calendar' and self.calendar_view is not None:

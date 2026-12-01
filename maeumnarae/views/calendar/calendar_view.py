@@ -1,5 +1,6 @@
 """캘린더 목록과 FullCalendar 일정 화면."""
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from datetime import date, datetime, timedelta
 
@@ -16,11 +17,10 @@ from maeumnarae.services.calendar.fullcalendar_events import (
 from pydantic import ValidationError
 
 from maeumnarae.core.database import DatabaseError
-from maeumnarae.services.calendar.calendar_holidays import HOLIDAY_COLOR, korean_holidays
+from maeumnarae.services.calendar.calendar_holidays import HOLIDAY_COLOR
 from maeumnarae.core.models import CalendarInput, CalendarEvent
 from maeumnarae.services.reports.reporting import KST
 from maeumnarae.repositories.calendar.calendar_repo import CalendarRepository
-from maeumnarae.repositories.reports.reporting_repo import ReportingRepository
 from maeumnarae.services.calendar.school_calendar import load_school_events, SOURCE_URL
 from maeumnarae.services.calendar.google_calendar import load_google_events, REFRESH_SECONDS
 from maeumnarae.repositories.calendar.google_calendar_repo import GoogleCalendarRepository
@@ -53,20 +53,23 @@ def show_school_event(entry):
 
 
 class CalendarView:
-    def __init__(self, repository: ReportingRepository, on_open: Callable[[int], Awaitable[None]],
+    def __init__(self, calendar_repository: CalendarRepository, on_open: Callable[[int], Awaitable[None]],
                  on_open_linked: Callable[[CalendarEvent], Awaitable[None]] | None = None, *, is_active=None):
-        self.repository = CalendarRepository(repository.database)
+        self.repository = calendar_repository
         self.on_open = on_open
         self.on_open_linked = on_open_linked
         self.is_active = is_active or (lambda: True)
         self.anchor = datetime.now(KST).date()
         self.selected = self.anchor
         self.count_request = 0
+        self.navigation_epoch = 0
+        self.navigation_sequence = 0
         self.calendars = []
         self.entries = {}
         self.visible_range = None
         self.loaded_range = None
         self.pending_load = None
+        self.local_read_lock = asyncio.Lock()
         self.holiday_days = {}
         self.editor_open = False
         self.loaded_revision = None
@@ -78,9 +81,9 @@ class CalendarView:
         with ui.column().classes('w-full gap-5 p-4 md:p-8'):
             with ui.card().classes('w-full min-w-0 rounded-2xl p-5 shadow-sm'):
                 with ui.row().classes('w-full items-center gap-2'):
-                    self.previous_button = ui.button('이전 달', icon='chevron_left', on_click=lambda: self.shift(-1)).props('flat dense')
+                    self.previous_button = ui.button('이전 달', icon='chevron_left').props('flat dense')
                     self.heading = ui.label().classes('text-xl font-bold')
-                    self.next_button = ui.button('다음 달', icon='chevron_right', on_click=lambda: self.shift(1)).props('flat dense')
+                    self.next_button = ui.button('다음 달', icon='chevron_right').props('flat dense')
                     ui.button('오늘', on_click=self.today).props('outline')
                     self.refresh_button = calendar_refresh_button(on_click=self.force_reload)
                     ui.space()
@@ -105,13 +108,25 @@ class CalendarView:
                     self.add_event = ui.button('일정 추가', icon='add', on_click=lambda: self.open_event_editor())
                     self.add_event.disable()
                 self.grid = FullCalendar(self.anchor)
-                self.grid.on('previous', lambda: self.shift(-1))
-                self.grid.on('next', lambda: self.shift(1))
+                self.grid.props.update(headingId=self.heading.id, epoch=0, sequence=0)
+                for button, step in ((self.previous_button, -1), (self.next_button, 1)):
+                    button.on('click', js_handler=f'() => runMethod({self.grid.id}, "shift", [{step}])')
+                self.grid.on('limit', lambda: ui.notify('이동 가능한 날짜 범위를 벗어났습니다.', type='warning'))
                 self.grid.on('period', self.period_changed)
-                self.grid.on('pick', self.pick)
+                self.grid.on('pick', lambda event: self.select_day(date.fromisoformat(event.args)))
                 self.grid.on('create', self.create)
                 self.grid.on('open', self.open_from_calendar)
                 self.grid.on('reschedule', self.reschedule)
+        month = visible_days(self.anchor, 'month')
+        self.visible_range = (month[0], month[-1])
+        revision = self.repository.database.shared_write_revision
+        prepared = self.repository.prepared_period(*self.visible_range)
+        if prepared is not None:
+            self.display_period(*prepared)
+            if not any(c.visible and c.source in ('google_ics', 'neis') for c in self.calendars):
+                self.loaded_range = self.visible_range
+                self.loaded_revision = revision
+        ui.timer(0, self.load_visible_range, once=True)
         ui.timer(0.5, self.refresh_if_changed)
         ui.timer(REFRESH_SECONDS, self.refresh_google)
 
@@ -180,7 +195,7 @@ class CalendarView:
 
     async def refresh_if_changed(self) -> None:
         """다른 화면에서 커밋한 변경을 반영하고 편집 중에는 갱신을 미룬다."""
-        if not self.is_active() or self.grid.is_deleted or self.repository.database.is_locked or self.refreshing or self.editor_open or self.moving_event or self.loaded_revision == self.repository.database.write_revision:
+        if not self.is_active() or self.grid.is_deleted or self.repository.database.is_locked or self.refreshing or self.editor_open or self.moving_event or self.loaded_revision == self.repository.database.shared_write_revision:
             return
         await self.reload()
 
@@ -188,60 +203,60 @@ class CalendarView:
         self.anchor = self.selected = self.visible_day(datetime.now(KST).date())
         self.navigate()
 
-    async def shift(self, direction: int) -> None:
-        """월/주 단위로 이동한다."""
-        try:
-            if self.mode.value != 'month':
-                day = self.anchor + timedelta(days=direction * (1 if self.mode.value == 'day' else 7))
-            else:
-                month = self.anchor.year * 12 + self.anchor.month - 1 + direction
-                year, index = divmod(month, 12)
-                day = date(year, index + 1, 1)
-            day = self.visible_day(day, direction)
-            if not 2 <= day.year <= 9998:
-                raise ValueError
-        except (ValueError, OverflowError):
-            ui.notify('이동 가능한 날짜 범위를 벗어났습니다.', type='warning')
-            return
-        self.anchor = self.selected = day
-        self.navigate()
-
-    def visible_day(self, day, direction=1):
+    def visible_day(self, day):
         if self.mode.value == 'day':
             while ((day.weekday() == 5 and self.hide_saturday.value)
                    or (day.weekday() == 6 and self.hide_sunday.value)):
-                day += timedelta(days=direction)
+                day += timedelta(days=1)
         return day
 
     def weekend_changed(self):
+        controls = ((6, self.hide_saturday), (0, self.hide_sunday))
+        hidden = [day for day, control in controls if control.value]
         day = self.visible_day(self.anchor)
-        if day != self.anchor:
+        if day == self.anchor:
+            self.grid.props['hidden'] = hidden
+        else:
             self.anchor = self.selected = day
-            self.visible_range = None
-        self.render_grid()
+            self.navigate(hidden=hidden)
 
-    def navigate(self):
+    def navigate(self, **options):
+        self.navigation_epoch += 1
+        self.navigation_sequence = 0
         if (self.grid.props.get('anchor') != str(self.anchor)
                 or self.grid.props.get('view') != self.grid.views[self.mode.value]):
             self.visible_range = None
-        self.grid.navigate(self.anchor, self.selected, self.mode.value)
+        self.grid.navigate(self.anchor, self.selected, self.mode.value, epoch=self.navigation_epoch, sequence=0, **options)
 
     async def period_changed(self, event):
         args = event.args
-        if args['anchor'] != self.anchor.isoformat() or args['view'] != self.grid.views[self.mode.value]:
+        if (args['epoch'] != self.navigation_epoch or args['sequence'] < self.navigation_sequence
+                or args['view'] != self.grid.views[self.mode.value]):
             return
-        self.visible_range = inclusive_days(args['start'], args['end'])
-        self.heading.text = args['title']
+        anchor = date.fromisoformat(args['anchor'])
+        if not 2 <= anchor.year <= 9998:
+            return
+        period = inclusive_days(args['start'], args['end'])
+        if args['sequence'] > self.navigation_sequence:
+            self.navigation_sequence = args['sequence']
+            self.anchor = self.selected = anchor
+            self.grid.navigate(anchor, anchor, self.mode.value, sequence=self.navigation_sequence)
+        self.visible_range = period
         unit = {'month': '달', 'day': '날'}.get(self.mode.value, '주')
         self.previous_button.text, self.next_button.text = f'이전 {unit}', f'다음 {unit}'
+        await self.load_visible_range()
+
+    async def load_visible_range(self):
+        if self.visible_range is None:
+            return
         first, last = self.visible_range
-        revision = self.repository.database.write_revision
+        revision = self.repository.database.shared_write_revision
         if self.pending_load:
             start, end, pending_revision, request = self.pending_load
             if request == self.count_request and pending_revision == revision and start <= first and last <= end:
                 return
-        elif (self.loaded_range and self.loaded_revision == revision
-              and self.loaded_range[0] <= first and last <= self.loaded_range[1]):
+        if (self.loaded_range and self.loaded_revision == revision
+                and self.loaded_range[0] <= first and last <= self.loaded_range[1]):
             return
         await self.reload()
 
@@ -257,57 +272,44 @@ class CalendarView:
         month = visible_days(self.anchor, 'month')
         first = min(month[0], self.visible_range[0])
         last = max(month[-1], self.visible_range[1])
-        revision = self.repository.database.write_revision
+        revision = self.repository.database.shared_write_revision
         self.pending_load = (first, last, revision, request)
 
         def current():
             return (request == self.count_request and self.is_active()
+                    and self.visible_range is not None and first <= self.visible_range[0]
+                    and self.visible_range[1] <= last
                     and not self.grid.is_deleted and not self.repository.database.is_locked)
 
-        def display(events):
-            if self.calendars != calendars or not self.calendar_list.default_slot.children:
-                self.calendars = calendars
-                self.render_calendars()
-            else:
-                # A visibility save may have disabled these controls.
-                for element in self.calendar_list.descendants():
-                    if isinstance(element, ui.checkbox):
-                        element.enable()
-            self.holiday_days = holiday_days
-            self.loaded_range = (first, last)
-            self.loaded_revision = revision
-            self.entries = {event_key(e): e for e in events}
-            self.render_grid()
-            self.grid.props('aria-busy=false')
+        def linked_events(calendars, *, cache_only=False, force=False):
+            database = self.repository.database
+            google, google_message = load_google_events(database, calendars, first, last, force, cache_only=cache_only)
+            school, school_message = load_school_events(database, calendars, first, last, force, cache_only=cache_only)
+            return google + school, ' · '.join(m for m in (school_message, google_message) if m)
+
+        def cached():
+            calendars, local, holidays = self.repository.local_period(first, last, force=force)
+            remote, _ = linked_events(calendars, cache_only=True)
+            return calendars, local, holidays, remote
 
         try:
-            def cached():
-                calendars = self.repository.list()
-                ids = [item.id for item in calendars if item.visible and item.source != 'holidays']
-                local = self.repository.events(first, last, ids)
-                holidays = korean_holidays(first, last)
-                google, message = load_google_events(
-                    self.repository.database, calendars, first, last, cache_only=True)
-                school, _ = load_school_events(
-                    self.repository.database, calendars, first, last, cache_only=True)
-                return calendars, local, holidays, google + school, message
-
-            calendars, local, holiday_days, google, message = await run.io_bound(cached)
+            # Skip superseded periods before opening another encrypted connection.
+            async with self.local_read_lock:
+                if not current():
+                    return
+                calendars, local, holiday_days, cached_remote = await run.io_bound(cached)
             if not current():
                 return
-            display(local + google)
+            self.display_period(calendars, local + cached_remote, holiday_days)
+            self.loaded_range = (first, last)
+            self.loaded_revision = revision
+            self.grid.props('aria-busy=false')
 
-            def refresh():
-                google, google_message = load_google_events(
-                    self.repository.database, calendars, first, last, force)
-                school, school_message = load_school_events(
-                    self.repository.database, calendars, first, last, force)
-                return google + school, ' · '.join(m for m in (school_message, google_message) if m)
-
-            remote, message = await run.io_bound(refresh)
+            remote, message = await run.io_bound(linked_events, calendars, force=force)
             if not current():
                 return
-            display(local + remote)
+            if remote != cached_remote:
+                self.display_period(calendars, local + remote, holiday_days)
             if message:
                 ui.notify(message, type='warning')
         except DatabaseError as error:
@@ -319,28 +321,39 @@ class CalendarView:
                 self.refreshing = False
                 set_calendar_refreshing(self.refresh_button, False)
 
+    def display_period(self, calendars, events, holidays):
+        if self.calendars != calendars or not self.calendar_list.default_slot.children:
+            self.calendars = calendars
+            self.render_calendars()
+        else:
+            # Saving visibility temporarily disables the calendar checkboxes.
+            for element in self.calendar_list.descendants():
+                if isinstance(element, ui.checkbox):
+                    element.enable()
+        self.holiday_days = holidays
+        self.entries = {event_key(event): event for event in events}
+        self.render_grid()
+
     def render_grid(self):
-        hidden = [day for day, control in ((6, self.hide_saturday), (0, self.hide_sunday)) if control.value]
         holidays = self.holiday_days if any(c.visible and c.source == 'holidays' for c in self.calendars) else {}
         events = [calendar_event(e, self.hide_names.value) for e in self.entries.values()]
         for day, title in holidays.items():
             events.append(dict(id=f'holiday:{day}', title=title, start=str(day), allDay=True,
                                color=HOLIDAY_COLOR, editable=False, interactive=False))
         markers = {str(day): {'holiday': True} for day in holidays}
-        self.grid.configure(self.anchor, self.selected, self.mode.value, hidden, events, markers)
+        self.grid.navigate(self.anchor, self.selected, self.mode.value, events=events, markers=markers)
 
-    async def pick(self, event):
-        self.selected = date.fromisoformat(event.args)
-        self.render_grid()
+    def select_day(self, day):
+        self.selected = day
+        self.grid.navigate(self.anchor, self.selected, self.mode.value)
 
     async def create(self, event):
         if self.editor_open or self.moving_event:
             return
         args = event.args
         start = calendar_moment(args['start'], args['allDay'])
-        self.selected = start.date()
         end = calendar_moment(args['end'], args['allDay']) if args.get('end') else None
-        self.render_grid()
+        self.select_day(start.date())
         await self.open_event_editor(initial_range=(start, end, args['allDay']) if end else None)
 
     async def open_from_calendar(self, event):

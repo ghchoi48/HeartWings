@@ -33,8 +33,16 @@ export default {
   props: {
     compact: Boolean, anchor: String, selected: String, view: String,
     events: Array, hidden: Array, markers: Object,
+    headingId: Number, epoch: Number, sequence: Number,
+  },
+  computed: {
+    position() { return [this.epoch, this.sequence, this.view, this.anchor, this.selected]; },
   },
   mounted() {
+    this.localAnchor = this.anchor;
+    this.localSelected = this.selected;
+    this.localEpoch = this.epoch;
+    this.localSequence = this.sequence;
     this.calendar = new FullCalendar.Calendar(this.$el, {
       initialDate: this.anchor, initialView: this.view, headerToolbar: false,
       timeZone: "Asia/Seoul", locale: "ko", firstDay: 0, fixedWeekCount: false,
@@ -79,7 +87,7 @@ export default {
     this.calendar = null;
   },
   watch: {
-    anchor: "navigate", view: "navigate",
+    position: "syncPosition",
     events(value, previous) {
       if (!this.compact && JSON.stringify(value) !== JSON.stringify(previous)) this.calendar.batchRendering(() => {
         this.calendar.removeAllEventSources();
@@ -88,10 +96,6 @@ export default {
     },
     hidden(value, previous) {
       if (String(value) !== String(previous)) this.calendar.setOption("hiddenDays", value);
-    },
-    selected() {
-      this.markSelectedDay();
-      this.refreshLabels();
     },
     markers(value, previous) {
       if (JSON.stringify(value) !== JSON.stringify(previous)) this.refreshLabels();
@@ -128,27 +132,57 @@ export default {
       this.wheelDistance += Math.abs(event.deltaY) * unit;
       if (this.wheelDistance >= 32) {
         this.wheelHandled = true;
-        this.$emit(direction > 0 ? "next" : "previous");
+        if (this.compact) this.$emit(direction > 0 ? "next" : "previous");
+        else this.shift(direction);
       }
+    },
+    shift(direction) {
+      const day = new Date(this.localAnchor + "T00:00:00Z");
+      const view = this.calendar.view.type;
+      if (view === "dayGridMonth") day.setUTCMonth(day.getUTCMonth() + direction, 1);
+      else if (view === "timeGridDay") {
+        do { day.setUTCDate(day.getUTCDate() + direction); } while (this.hidden.includes(day.getUTCDay()));
+      } else day.setUTCDate(day.getUTCDate() + 7 * direction);
+      if (day.getUTCFullYear() < 2 || day.getUTCFullYear() > 9998) {
+        this.$emit("limit");
+        return;
+      }
+      this.localSequence++;
+      this.localAnchor = this.localSelected = day.toISOString().slice(0, 10);
+      this.calendar.gotoDate(this.localAnchor);
+      this.reportPeriod();
     },
     markDate(cell) {
-      cell.toggleAttribute("data-app-selected-day", cell.dataset.date === this.selected);
+      cell.toggleAttribute("data-app-selected-day", cell.dataset.date === this.localSelected);
     },
     markSelectedDay() {
-      for (const cell of this.$el.querySelectorAll(".app-calendar-date")) {
-        this.markDate(cell);
-      }
+      const day = this.localSelected;
+      const cells = this.$el.querySelectorAll(`.app-calendar-date[data-app-selected-day], .app-calendar-date[data-date="${day}"]`);
+      for (const cell of cells) this.markDate(cell);
+      const buttons = this.$el.querySelectorAll(`button[aria-pressed="true"], button[aria-label="${day}"]`);
+      for (const button of buttons) button.setAttribute("aria-pressed", String(button.getAttribute("aria-label") === day));
     },
     scheme() { return document.body.classList.contains("body--dark") ? "dark" : "light"; },
-    navigate() {
+    syncPosition() {
+      // A server navigation starts a new epoch. Within it, ignore acknowledgments
+      // for earlier clicks while the browser is already displaying a later period.
+      if (this.epoch === this.localEpoch && this.sequence < this.localSequence) return;
+      const moved = this.localAnchor !== this.anchor;
+      this.localEpoch = this.epoch;
+      this.localSequence = this.sequence;
+      this.localAnchor = this.anchor;
+      this.localSelected = this.selected;
       if (this.calendar.view.type !== this.view) this.calendar.changeView(this.view, this.anchor);
-      else this.calendar.gotoDate(this.anchor);
+      else if (moved) this.calendar.gotoDate(this.anchor);
+      this.markSelectedDay();
       this.reportPeriod();
     },
     reportPeriod() {
       if (this.compact || !this.calendar) return;
       const view = this.calendar.view;
-      const period = {view: view.type, title: view.title, anchor: this.anchor,
+      const heading = getHtmlElement(this.headingId);
+      if (heading && heading.textContent !== view.title) heading.textContent = view.title;
+      const period = {view: view.type, anchor: this.localAnchor, epoch: this.localEpoch, sequence: this.localSequence,
         start: seoul.format(view.activeStart), end: seoul.format(view.activeEnd)};
       const key = JSON.stringify(period);
       if (key === this.lastPeriod) return;
@@ -164,7 +198,7 @@ export default {
       const button = document.createElement("button");
       button.type = "button";
       button.setAttribute("aria-label", day);
-      button.setAttribute("aria-pressed", String(day === this.selected));
+      button.setAttribute("aria-pressed", String(day === this.localSelected));
       button.style.padding = "0 4px";
       if (marker?.holiday || info.dow === 0) button.style.color = "#dc4545";
       else if (info.dow === 6) button.style.color = "#4686d8";

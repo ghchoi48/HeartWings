@@ -1,8 +1,11 @@
 """캘린더 설정과 사용자 일정, 상담·자문·특별교육·교육/행사 일정의 통합 조회."""
+from collections import OrderedDict
+from contextlib import nullcontext
 from datetime import date, datetime, time, timedelta
+from threading import Lock
 
-from maeumnarae.core.database import Database, DatabaseError, NotFoundError
-from maeumnarae.services.calendar.calendar_holidays import HOLIDAY_CALENDAR_ID, HOLIDAY_COLOR
+from maeumnarae.core.database import Database, DatabaseError, DatabaseOpenError, NotFoundError
+from maeumnarae.services.calendar.calendar_holidays import HOLIDAY_CALENDAR_ID, HOLIDAY_COLOR, korean_holidays
 from maeumnarae.core.models import Calendar, CalendarInput, CalendarEvent, CalendarEventInput
 from maeumnarae.repositories.shared._support import now_text, utc_text, values
 from maeumnarae.services.reports.reporting import KST
@@ -14,19 +17,56 @@ from maeumnarae.services.calendar.school_calendar import NEIS_CALENDAR_ID, NEIS_
 class CalendarRepository:
     def __init__(self, database: Database):
         self.database = database
+        self._periods = OrderedDict()
+        self._period_lock = Lock()
 
-    def list(self) -> list[Calendar]:
-        with self.database.session() as connection:
+    def prepared_period(self, first, last):
+        """UI-thread lookup; an in-flight read must never block the initial grid."""
+        if not self._period_lock.acquire(blocking=False):
+            return None
+        try:
+            if not self.database.is_locked:
+                return self._periods.get((self.database.shared_write_revision, first, last))
+        finally:
+            self._period_lock.release()
+
+    def local_period(self, first: date, last: date, *, force=False):
+        """Read or reuse the local calendars and events for a full-calendar period."""
+        with self._period_lock:
+            if self.database.is_locked:
+                self._periods.clear()
+                raise DatabaseOpenError('DB가 잠겨 있습니다.')
+            key = (self.database.shared_write_revision, first, last)
+            if not force and key in self._periods:
+                self._periods.move_to_end(key)
+                return self._periods[key]
+            with self.database.session() as connection:
+                key = (self.database.shared_write_revision, first, last)
+                calendars = self.list(connection=connection)
+                ids = [c.id for c in calendars if c.visible and c.source != 'holidays']
+                events = self.events(first, last, ids, connection=connection)
+            holidays = korean_holidays(first, last) if any(c.visible and c.source == 'holidays' for c in calendars) else {}
+            result = calendars, events, holidays
+            self._periods[key] = result
+            self._periods.move_to_end(key)
+            if len(self._periods) > 3:
+                self._periods.popitem(last=False)
+            return result
+
+    def list(self, *, connection=None) -> list[Calendar]:
+        with self.database.session() if connection is None else nullcontext(connection) as connection:
             calendars = [Calendar.model_validate(dict(row)) for row in connection.execute(
                 "SELECT * FROM calendars ORDER BY CASE source WHEN 'counseling' THEN 0 ELSE 1 END, id")]
             calendars = [item.model_copy(update={'name': '상담 일정'}) if item.source == 'counseling' else item
                          for item in calendars]
             visible = connection.execute("SELECT visible FROM calendar_preferences WHERE name='holidays'").fetchone()['visible']
             neis = connection.execute("SELECT visible FROM calendar_preferences WHERE name='neis'").fetchone()
-            return calendars + GoogleCalendarRepository(self.database).calendars() + [Calendar(id=HOLIDAY_CALENDAR_ID, name='대한민국 공휴일', color=HOLIDAY_COLOR,
-                                         source='holidays', visible=bool(visible)),
-                                Calendar(id=NEIS_CALENDAR_ID, name=NEIS_NAME, color=NEIS_COLOR,
-                                         source='neis', visible=bool(neis['visible']) if neis else False)]
+            calendars.extend(GoogleCalendarRepository(self.database).calendars(connection=connection))
+            calendars.append(Calendar(id=HOLIDAY_CALENDAR_ID, name='대한민국 공휴일', color=HOLIDAY_COLOR,
+                                      source='holidays', visible=bool(visible)))
+            calendars.append(Calendar(id=NEIS_CALENDAR_ID, name=NEIS_NAME, color=NEIS_COLOR,
+                                      source='neis', visible=bool(neis['visible']) if neis else False))
+            return calendars
 
     def create(self, value: CalendarInput) -> Calendar:
         data = values(CalendarInput.model_validate(value.model_dump()))
@@ -69,13 +109,13 @@ class CalendarRepository:
             if not cursor.rowcount:
                 raise NotFoundError('캘린더를 찾을 수 없습니다.')
 
-    def events(self, start: date, end: date, calendar_ids: list[int], status=None) -> list[CalendarEvent]:
+    def events(self, start: date, end: date, calendar_ids: list[int], status=None, *, connection=None) -> list[CalendarEvent]:
         params = ReportingRepository._params(start, end, status)
         if not calendar_ids:
             return []
         slots = ','.join(f':calendar_{i}' for i in range(len(calendar_ids)))
         params.update({f'calendar_{i}': value for i, value in enumerate(calendar_ids)})
-        with self.database.session() as connection:
+        with self.database.session() if connection is None else nullcontext(connection) as connection:
             rows = connection.execute(f'''SELECT e.id AS id, e.calendar_id AS calendar_id, e.title, e.starts_at,
                     e.duration_minutes, NULL AS status, c.source, c.name AS calendar_name, c.color,
                     '' AS student_name, e.author, '' AS display_name, NULL AS owner_id, e.location, e.content, e.all_day

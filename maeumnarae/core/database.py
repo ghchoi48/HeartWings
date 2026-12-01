@@ -496,6 +496,7 @@ class _DatabaseState:
         self.lock = RLock()
         self.generation = 0
         self.topic_revisions = {}
+        self.write_revision = 0
 
 
 _states: WeakValueDictionary[str, _DatabaseState] = WeakValueDictionary()
@@ -570,6 +571,11 @@ class Database:
         # Read monotonic counters without waiting for SQLCipher I/O on the UI loop.
         return tuple(self._state.topic_revisions.get(topic, 0) for topic in topics)
 
+    @property
+    def shared_write_revision(self):
+        """Committed changes across unlocked clients using this database."""
+        return self._state.write_revision
+
     def lock(self) -> None:
         """진행 중인 트랜잭션 완료 후 키 참조를 해제하고 이후 DB 접근을 차단한다."""
         with self._session_lock:
@@ -629,6 +635,7 @@ class Database:
             connection.commit()
             if write and connection.total_changes:
                 self.write_revision += 1
+                self._state.write_revision += 1
         except self.driver.IntegrityError:
             connection.rollback()
             raise ConflictError('같은 학년도·학년·반에 중복 번호가 있거나 연결된 학생/상담 기록 조건에 맞지 않습니다.') from None
