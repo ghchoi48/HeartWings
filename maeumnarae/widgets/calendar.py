@@ -64,6 +64,8 @@ class CalendarWidget(BuiltinWidget):
         self.body = ui.column().classes('w-full gap-2')
         with self.body:
             self.month = FullCalendar(self.anchor, compact=True)
+            self.month.on('previous', lambda: self.shift(-1))
+            self.month.on('next', lambda: self.shift(1))
             self.month.on('pick', lambda event: self.choose(date.fromisoformat(event.args)))
             self._agenda_region = ui.column().classes('calendar-agenda w-full gap-2')
         self._agenda_snapshot = None

@@ -105,6 +105,8 @@ class CalendarView:
                     self.add_event = ui.button('일정 추가', icon='add', on_click=lambda: self.open_event_editor())
                     self.add_event.disable()
                 self.grid = FullCalendar(self.anchor)
+                self.grid.on('previous', lambda: self.shift(-1))
+                self.grid.on('next', lambda: self.shift(1))
                 self.grid.on('period', self.period_changed)
                 self.grid.on('pick', self.pick)
                 self.grid.on('create', self.create)

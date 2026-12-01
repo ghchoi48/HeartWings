@@ -29,7 +29,7 @@ function eventContent({ event, timeText, isPast }) {
 }
 
 export default {
-  template: '<div @dblclick="doubleClick"></div>',
+  template: '<div @dblclick="doubleClick" @wheel="wheel"></div>',
   props: {
     compact: Boolean, anchor: String, selected: String, view: String,
     events: Array, hidden: Array, markers: Object,
@@ -98,6 +98,39 @@ export default {
     },
   },
   methods: {
+    wheel(event) {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey ||
+          !event.deltaY || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+      const direction = Math.sign(event.deltaY);
+      const now = performance.now();
+      if (this.wheelDirection !== direction || now - this.lastWheelTime > 160) {
+        this.wheelHandled = false;
+        this.wheelDistance = 0;
+        this.wheelScrolling = false;
+      }
+      this.wheelDirection = direction;
+      this.lastWheelTime = now;
+      // A gesture that starts inside a scrollable timetable should finish there.
+      if (!this.wheelHandled) {
+        for (let el = event.target; el && el !== this.$el; el = el.parentElement) {
+          if (el.scrollHeight <= el.clientHeight + 1) continue;
+          const remaining = direction > 0 ? el.scrollHeight - el.clientHeight - el.scrollTop : el.scrollTop;
+          if (remaining > 1 && /^(auto|scroll)$/.test(getComputedStyle(el).overflowY)) {
+            this.wheelScrolling = true;
+            break;
+          }
+        }
+      }
+      if (this.wheelScrolling) return;
+      event.preventDefault();
+      if (this.wheelHandled) return;
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? this.$el.clientHeight : 1;
+      this.wheelDistance += Math.abs(event.deltaY) * unit;
+      if (this.wheelDistance >= 32) {
+        this.wheelHandled = true;
+        this.$emit(direction > 0 ? "next" : "previous");
+      }
+    },
     markDate(cell) {
       cell.toggleAttribute("data-app-selected-day", cell.dataset.date === this.selected);
     },
