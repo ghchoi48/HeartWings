@@ -405,48 +405,52 @@ class TranscriptView:
                 color = 'green-2' if counselor else speaker_colors[key]
                 with ui.chat_message(name=role, stamp=timestamp(row['start']), sent=counselor).props(
                         f'bg-color={color} text-color=grey-10').classes('w-full') as bubble:
-                    text = ui.label(row['text'] or '내용을 입력하세요.').classes(
-                        'whitespace-pre-wrap break-words cursor-text min-h-6').props(
-                            'tabindex=0 role=button aria-label="발화 내용 편집"')
+                    with ui.column().classes('gap-1 min-w-0'):
+                        text = ui.label(row['text'] or '내용을 입력하세요.').classes(
+                            'whitespace-pre-wrap break-words cursor-text min-h-6').props(
+                                'tabindex=0 role=button aria-label="발화 내용 편집"')
 
-                    def edit_text(event, segment=row, label=text):
-                        segment['text'] = event.value
-                        label.set_text(event.value or '내용을 입력하세요.')
+                        def edit_text(event, segment=row, label=text):
+                            segment['text'] = event.value
+                            label.set_text(event.value or '내용을 입력하세요.')
 
-                    editor = ui.textarea(value=row['text'], on_change=edit_text).props(
-                        'autogrow outlined aria-label="발화 내용"').classes('w-full min-w-48')
-                    editor.set_visibility(False)
-                    editor.on('click.stop', js_handler='() => {}')
+                        editor = ui.textarea(value=row['text'], on_change=edit_text).props(
+                            'autogrow outlined aria-label="발화 내용"').classes('w-full min-w-48')
+                        editor.set_visibility(False)
+                        editor.on('click.stop', js_handler='() => {}')
 
-                    def begin_edit(label=text, field=editor):
-                        if field.visible:
-                            return
-                        label.set_visibility(False)
-                        field.set_visibility(True)
-                        field.run_method('focus')
+                        def begin_edit(label=text, field=editor):
+                            if field.visible:
+                                return
+                            label.set_visibility(False)
+                            field.set_visibility(True)
+                            field.run_method('focus')
 
-                    def finish_edit(label=text, field=editor):
-                        field.set_visibility(False)
-                        label.set_visibility(True)
+                        def finish_edit(label=text, field=editor):
+                            field.set_visibility(False)
+                            label.set_visibility(True)
 
-                    bubble.on('click', begin_edit)
-                    text.on('keydown.enter.stop.prevent', begin_edit)
-                    editor.on('blur', finish_edit)
-                    editor.on('keydown.escape.stop', finish_edit)
-                    with ui.row().classes('items-center gap-1').on('click.stop', js_handler='() => {}'):
-                        if player:
-                            def play(start=row['start']):
-                                player.seek(start)
-                                player.play()
-                            ui.button(icon='play_arrow', on_click=play).props(
-                                'flat round dense size=sm aria-label="이 발화 재생"')
-                        if row['overlap']:
-                            ui.label('겹침 검토').classes('text-xs')
-                        with ui.button(icon='record_voice_over').props(
-                                'flat round dense size=sm aria-label="화자 변경"'):
-                            with ui.menu():
-                                ui.select({k: v for k, v in draft.roles.items()}, value=key,
-                                          label='화자', on_change=lambda e, r=row: change_speaker(r, e.value)).classes('w-48')
+                        bubble.on('click', begin_edit)
+                        text.on('keydown.enter.stop.prevent', begin_edit)
+                        editor.on('blur', finish_edit)
+                        editor.on('keydown.escape.stop', finish_edit)
+                        with ui.row().classes('items-center gap-1').on('click.stop', js_handler='() => {}'):
+                            if player:
+                                def play(start=row['start']):
+                                    player.seek(start)
+                                    player.play()
+                                ui.button(icon='play_arrow', on_click=play).props(
+                                    'flat round dense size=sm aria-label="이 발화 재생"')
+                    with bubble.add_slot('label'):
+                        with ui.row().classes('items-center justify-center gap-1').on(
+                                'click.stop', js_handler='() => {}'):
+                            if row['overlap']:
+                                ui.label('겹침 검토').classes('text-xs')
+                            with ui.button(icon='record_voice_over').props(
+                                    'flat round dense size=sm aria-label="화자 변경"'):
+                                with ui.menu():
+                                    ui.select({k: v for k, v in draft.roles.items()}, value=key,
+                                              label='화자', on_change=lambda e, r=row: change_speaker(r, e.value)).classes('w-48')
 
         with self.review:
             ui.label(draft.filename).classes('font-semibold')
