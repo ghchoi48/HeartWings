@@ -11,6 +11,7 @@ from maeumnarae.views.calendar.calendar_loading import calendar_refresh_button, 
 from maeumnarae.views.calendar.fullcalendar import FullCalendar
 from maeumnarae.views.calendar.month_picker import month_picker
 from maeumnarae.services.calendar.calendar_dates import visible_days
+from maeumnarae.services.calendar.calendar_window import CalendarWindow
 from maeumnarae.services.calendar.fullcalendar_events import (
     calendar_event, calendar_moment, event_icons, event_key, event_name, inclusive_days,
 )
@@ -55,8 +56,9 @@ def show_school_event(entry):
 
 class CalendarView:
     def __init__(self, calendar_repository: CalendarRepository, on_open: Callable[[int], Awaitable[None]],
-                 on_open_linked: Callable[[CalendarEvent], Awaitable[None]] | None = None, *, is_active=None):
+                 on_open_linked: Callable[[CalendarEvent], Awaitable[None]] | None = None, *, window=None, is_active=None):
         self.repository = calendar_repository
+        self.window = window or CalendarWindow(calendar_repository)
         self.on_open = on_open
         self.on_open_linked = on_open_linked
         self.is_active = is_active or (lambda: True)
@@ -121,7 +123,12 @@ class CalendarView:
         month = visible_days(self.anchor, 'month')
         self.visible_range = (month[0], month[-1])
         revision = self.repository.database.shared_write_revision
-        prepared = self.repository.prepared_period(*self.visible_range)
+        snapshot = self.window.get(self.visible_range)
+        if snapshot:
+            calendars, local, holidays, remote = snapshot
+            prepared = calendars, local + remote, holidays
+        else:
+            prepared = self.repository.prepared_period(*self.visible_range)
         if prepared is not None:
             self.display_period(*prepared)
             if not any(c.visible and c.source in ('google_ics', 'neis') for c in self.calendars):
@@ -254,6 +261,7 @@ class CalendarView:
     async def load_visible_range(self):
         if self.visible_range is None:
             return
+        self.window.prepare(self.anchor)
         first, last = self.visible_range
         revision = self.repository.database.shared_write_revision
         if self.pending_load:
@@ -279,6 +287,7 @@ class CalendarView:
         last = max(month[-1], self.visible_range[1])
         revision = self.repository.database.shared_write_revision
         self.pending_load = (first, last, revision, request)
+        self.window.prepare(self.anchor)
 
         def current():
             return (request == self.count_request and self.is_active()
@@ -286,23 +295,21 @@ class CalendarView:
                     and self.visible_range[1] <= last
                     and not self.grid.is_deleted and not self.repository.database.is_locked)
 
-        def linked_events(calendars, *, cache_only=False, force=False):
+        def linked_events(calendars, *, force=False):
             database = self.repository.database
-            google, google_message = load_google_events(database, calendars, first, last, force, cache_only=cache_only)
-            school, school_message = load_school_events(database, calendars, first, last, force, cache_only=cache_only)
+            google, google_message = load_google_events(database, calendars, first, last, force)
+            school, school_message = load_school_events(database, calendars, first, last, force)
             return google + school, ' · '.join(m for m in (school_message, google_message) if m)
-
-        def cached():
-            calendars, local, holidays = self.repository.local_period(first, last, force=force)
-            remote, _ = linked_events(calendars, cache_only=True)
-            return calendars, local, holidays, remote
 
         try:
             # Skip superseded periods before opening another encrypted connection.
-            async with self.local_read_lock:
-                if not current():
-                    return
-                calendars, local, holiday_days, cached_remote = await run.io_bound(cached)
+            snapshot = None if force else self.window.get((first, last))
+            if snapshot is None:
+                async with self.local_read_lock:
+                    if not current():
+                        return
+                    snapshot = await run.io_bound(self.window.read, (first, last), force=force)
+            calendars, local, holiday_days, cached_remote = snapshot
             if not current():
                 return
             self.display_period(calendars, local + cached_remote, holiday_days)
