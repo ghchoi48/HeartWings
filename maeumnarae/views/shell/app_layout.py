@@ -11,6 +11,7 @@ from maeumnarae.views.home.home_view import HomeView
 from maeumnarae.repositories.home.home_repo import HomeRepository
 from maeumnarae.views.students.student_view import StudentView
 from maeumnarae.views.journals.counseling_view import CounselingView
+from maeumnarae.views.journals.transcript_view import TranscriptView
 from maeumnarae.views.journals.group_counseling_view import GroupCounselingView
 from maeumnarae.repositories.journals.group_counseling_repo import GroupCounselingRepository
 from maeumnarae.repositories.reports.reporting_repo import ReportingRepository
@@ -43,6 +44,7 @@ class AppLayout:
                  on_school_change: Callable[[SchoolSettings], None] | None = None):
         self.students = students
         self.counseling = counseling
+        self.transcripts = TranscriptView(students.database)
         self.reporting = reporting
         self.on_lock = on_lock
         self.display = display
@@ -77,6 +79,7 @@ class AppLayout:
                                       ('special_education', '특별교육', 'menu_book'),
                                       ('consultation', '자문', 'forum'),
                                       ('calendar', '캘린더', 'calendar_month'),
+                                      ('transcripts', '녹음 축어록', 'graphic_eq'),
                                       ('statistics', '통계', 'bar_chart'),
                                       ('settings', '설정', 'settings')]:
                 if page == 'settings':
@@ -120,10 +123,14 @@ class AppLayout:
                 build_settings(self.display, self.school, self.students.database, self.on_school_change,
                                self.refresh_roster, auto_lock=self.auto_lock)
             self.panels['calendar'] = ui.column().classes('w-full')
+            self.panels['transcripts'] = ui.column().classes('w-full')
+            with self.panels['transcripts']:
+                self.transcripts.build()
             self.panels['statistics'] = ui.column().classes('w-full')
         self.navigate('home')
         with content:
             content.client.on_delete(self.calendar_window.stop)
+            content.client.on_delete(self.clear_transcripts)
             ui.timer(0, self.prepare_calendar, once=True)
             ui.timer(0.5, self.refresh_students)
 
@@ -131,6 +138,7 @@ class AppLayout:
         self.calendar_window.prepare(self.calendar_view.anchor if self.calendar_view else datetime.now(KST).date())
 
     async def lock_database(self) -> None:
+        self.clear_transcripts()
         self.calendar_window.stop()
         invalidate_prints(self.panels['home'].client)
         if self.on_lock is not None:
@@ -138,6 +146,11 @@ class AppLayout:
         else:
             await run.io_bound(self.students.database.lock)
             ui.navigate.to('/')
+
+    def clear_transcripts(self):
+        self.transcripts.close()
+        if self.counseling_view:
+            self.counseling_view.pending_transcripts.clear()
 
     async def refresh_roster(self, kind: str) -> None:
         if kind == 'legacy':
@@ -213,6 +226,7 @@ class AppLayout:
                 self.counseling_view = CounselingView(
                     self.students, self.counseling, self.refresh_student_timeline,
                     self.psychological_test_view.select_student)
+                self.counseling_view.transcripts = self.transcripts
                 counseling_heading.bind_text_from(
                     self.counseling_view, 'selected',
                     backward=lambda student: (

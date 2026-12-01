@@ -1,0 +1,172 @@
+"""Local CPU transcription. Only model installation uses the network."""
+import hashlib
+import io
+import json
+from pathlib import Path
+import re
+import sys
+from tempfile import NamedTemporaryFile
+
+from maeumnarae.core.database import default_database_path
+
+RATE = 16000
+MAX_SECONDS = 2 * 60 * 60
+MAX_AUDIO_BYTES = 128 * 1024 * 1024
+ASR = 'https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365baeacb507f821a0c8120fcee3d484dba7a07/'
+SEG = 'https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0/resolve/9403a6902bb58e3d5ae8c7e77c3422de279db2e0/'
+EMBED = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx'
+MODELS = {
+    'sensevoice.onnx': (ASR + 'model.int8.onnx', 239233841, 'c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51'),
+    'tokens.txt': (ASR + 'tokens.txt', 315894, 'f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc'),
+    'segmentation.onnx': (SEG + 'model.onnx', 5992913, '220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079'),
+    'campplus.onnx': (EMBED, 28281139, 'e6af4d4c444f3dab01d991bb9b7d5af98eb979e329f6c8880a19d5553561ed25'),
+}
+
+
+def model_directory():
+    return default_database_path().parent.parent / 'models' / 'speech-v1'
+
+
+def valid_model(path, size, digest):
+    if not path.is_file() or path.stat().st_size != size:
+        return False
+    with path.open('rb') as source:
+        return hashlib.file_digest(source, 'sha256').hexdigest() == digest
+
+
+def install_models(directory):
+    import httpx
+
+    directory.mkdir(parents=True, exist_ok=True)
+    with httpx.Client(follow_redirects=True, timeout=60) as client:
+        for name, (url, size, digest) in MODELS.items():
+            target = directory / name
+            if valid_model(target, size, digest):
+                continue
+            with NamedTemporaryFile(dir=directory, delete=False) as stream:
+                temporary = Path(stream.name)
+            try:
+                with client.stream('GET', url) as response, temporary.open('wb') as output:
+                    response.raise_for_status()
+                    for chunk in response.iter_bytes(1024 * 1024):
+                        output.write(chunk)
+                        if output.tell() > size:
+                            raise ValueError('모델 파일 크기가 일치하지 않습니다.')
+                if not valid_model(temporary, size, digest):
+                    raise ValueError('모델 무결성 검증에 실패했습니다.')
+                temporary.replace(target)
+            finally:
+                temporary.unlink(missing_ok=True)
+
+
+def decode(content):
+    import av
+    import numpy as np
+
+    chunks = []
+    count = 0
+    with av.open(io.BytesIO(content), options={'protocol_whitelist': 'file,pipe'},
+                 format=None) as container:
+        if not set(container.format.name.split(',')) & {'wav', 'mp3', 'mov', 'm4a'}:
+            raise ValueError('WAV, MP3 또는 M4A 파일을 선택해 주세요.')
+        converter = av.AudioResampler(format='flt', layout='mono', rate=RATE)
+        def append(frames):
+            nonlocal count
+            for frame in frames:
+                count += frame.samples
+                if count > MAX_SECONDS * RATE:
+                    raise ValueError('2시간 이하 녹음을 선택해 주세요.')
+                chunks.append(frame.to_ndarray().reshape(-1))
+        for frame in container.decode(audio=0):
+            append(converter.resample(frame))
+        append(converter.resample(None))
+    if not chunks:
+        raise ValueError('음성이 없는 파일입니다.')
+    return np.concatenate(chunks)
+
+
+def windows(samples, start, end):
+    """Split long turns at the quietest 20 ms near the end of each window."""
+    import numpy as np
+
+    while end - start > RATE * 25:
+        search = start + RATE * 20
+        blocks = samples[search:start + RATE * 25].reshape(-1, RATE // 50)
+        cut = search + int(np.argmin(np.mean(blocks * blocks, axis=1))) * (RATE // 50)
+        yield start, cut
+        start = cut
+    if end > start:
+        yield start, end
+
+
+def transcribe(content, speakers, directory, progress):
+    import sherpa_onnx as engine
+
+    if not 1 <= speakers <= 12:
+        raise ValueError('화자 수는 1~12명입니다.')
+    for name, (_, size, digest) in MODELS.items():
+        if not valid_model(directory / name, size, digest):
+            raise ValueError('설정 → AI에서 음성 모델을 설치하거나 복구해 주세요.')
+    progress('음원 읽기')
+    samples = decode(content)
+    progress('화자 분리')
+    config = engine.OfflineSpeakerDiarizationConfig(
+        segmentation=engine.OfflineSpeakerSegmentationModelConfig(
+            pyannote=engine.OfflineSpeakerSegmentationPyannoteModelConfig(model=str(directory / 'segmentation.onnx'))),
+        embedding=engine.SpeakerEmbeddingExtractorConfig(model=str(directory / 'campplus.onnx')),
+        clustering=engine.FastClusteringConfig(num_clusters=speakers),
+        min_duration_on=0.15, min_duration_off=0.3)
+    diarizer = engine.OfflineSpeakerDiarization(config)
+    def diarization_progress(done, total):
+        progress('화자 분리', done / max(1, total))
+        return 0
+    turns = diarizer.process(samples, callback=diarization_progress).sort_by_start_time()
+    recognizer = engine.OfflineRecognizer.from_sense_voice(
+        model=str(directory / 'sensevoice.onnx'), tokens=str(directory / 'tokens.txt'),
+        language='ko', use_itn=True, num_threads=2)
+    segments = []
+    labels = {}
+    previous_end = 0
+    for index, turn in enumerate(turns):
+        progress(f'텍스트 변환 {index + 1}/{len(turns)}', index / len(turns))
+        speaker = labels.setdefault(turn.speaker, str(len(labels) + 1))
+        for a, b in windows(samples, max(0, round(turn.start * RATE)), min(len(samples), round(turn.end * RATE))):
+            stream = recognizer.create_stream()
+            stream.accept_waveform(RATE, samples[a:b])
+            recognizer.decode_stream(stream)
+            text = re.sub(r'<\|[^|]*\|>', '', stream.result.text).strip()
+            overlap = a < previous_end or (index + 1 < len(turns) and turns[index + 1].start * RATE < b)
+            segments.append(dict(start=a / RATE, end=b / RATE, speaker=speaker, text=text, overlap=bool(overlap)))
+        previous_end = max(previous_end, round(turn.end * RATE))
+        progress(f'텍스트 변환 {index + 1}/{len(turns)}', (index + 1) / len(turns))
+    if not segments:
+        raise ValueError('말소리를 찾을 수 없습니다.')
+    return segments
+
+
+def worker():
+    if sys.platform == 'win32' and sys.stdout is None:
+        import ctypes
+        import msvcrt
+        import os
+        get_handle = ctypes.windll.kernel32.GetStdHandle
+        get_handle.restype = ctypes.c_void_p
+        sys.stdout = os.fdopen(msvcrt.open_osfhandle(get_handle(-11), os.O_WRONLY), 'w', encoding='utf-8')
+        sys.stdin = os.fdopen(msvcrt.open_osfhandle(get_handle(-10), os.O_RDONLY | os.O_BINARY), 'r', encoding='utf-8')
+    def send(**event):
+        # ensure_ascii keeps the pipe independent of the Windows console encoding.
+        print(json.dumps(event), flush=True)
+    try:
+        content = sys.stdin.buffer.read(MAX_AUDIO_BYTES + 1)
+        if len(content) > MAX_AUDIO_BYTES:
+            raise ValueError('128MB 이하 녹음을 선택해 주세요.')
+        rows = transcribe(content, int(sys.argv[-1]), model_directory(),
+                          lambda value, fraction=None: send(progress=value, fraction=fraction))
+        send(segments=rows)
+    except ImportError:
+        send(error='음성 변환 구성 요소가 없습니다. 앱을 다시 설치해 주세요.')
+    except ValueError as error:
+        send(error=str(error) if type(error) is ValueError else '녹음 파일을 읽을 수 없습니다.')
+    except Exception:
+        send(error='변환에 실패했습니다. 녹음 형식과 모델 설치 상태를 확인해 주세요.')
+

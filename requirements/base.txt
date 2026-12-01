@@ -17,3 +17,6 @@ python-calamine==0.10.0
 reportlab>=4.4,<5
 Pillow>=10,<13
 pypdfium2==5.15.1
+sherpa-onnx==2.0.3
+numpy>=2,<3
+av==19.0.2

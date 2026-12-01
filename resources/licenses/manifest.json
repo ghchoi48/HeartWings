@@ -10119,6 +10119,30 @@
       "text_file": "libraries/pypdfium2.txt",
       "license_origin": "pypdfium2-5.15.1.dist-info/licenses",
       "note": "Installed distribution license texts, including PDFium and bundled third-party components."
+    },
+    {
+      "name": "sherpa-onnx",
+      "version": "2.0.3",
+      "license": "Apache-2.0",
+      "source": "https://github.com/k2-fsa/sherpa-onnx",
+      "text_file": "python/sherpa-onnx/LICENSE.txt",
+      "license_sha256": "2d31f4b664b7324e5da226ce85522d5593aafc2aa469909a44651c02d0abf81a"
+    },
+    {
+      "name": "av",
+      "version": "19.0.2",
+      "license": "BSD-3-Clause",
+      "source": "https://github.com/PyAV-Org/PyAV",
+      "text_file": "python/av/LICENSE.txt",
+      "license_sha256": "83e3d25776b22cf86c1dfb144ea55859fe0898720825bd65ffe19192580d2e1c"
+    },
+    {
+      "name": "numpy",
+      "version": "2.5.5",
+      "license": "BSD-3-Clause and bundled notices",
+      "source": "https://numpy.org",
+      "text_file": "python/numpy/LICENSE.txt",
+      "license_sha256": "1c1239246a6cae8266614043f75529c57cdabeb9bdf5630cd4c6f6cef5ea4c51"
     }
   ],
   "fonts": [

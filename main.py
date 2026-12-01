@@ -2,6 +2,11 @@
 
 import sys
 
+if __name__ == '__main__' and sys.argv[1:2] == ['--transcribe']:
+    from maeumnarae.services.transcription import worker
+    worker()
+    raise SystemExit(0)
+
 # 배포 검증은 GUI/DB/서버를 시작하지 않고 실제 번들의 모듈·리소스를 사용한다.
 if __name__ == '__main__' and '--verify-distribution' in sys.argv:
     from maeumnarae.core.distribution_check import main as verify_distribution
