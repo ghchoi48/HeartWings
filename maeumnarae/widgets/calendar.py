@@ -5,6 +5,7 @@ from nicegui import run, ui
 
 from maeumnarae.widgets.base import BuiltinWidget
 from maeumnarae.views.calendar.fullcalendar import FullCalendar
+from maeumnarae.views.calendar.month_picker import month_picker
 from maeumnarae.core.database import DatabaseError
 from maeumnarae.repositories.calendar.calendar_repo import CalendarRepository
 from maeumnarae.services.calendar.calendar_dates import visible_days, event_dates, events_by_date, shift_month
@@ -55,7 +56,7 @@ class CalendarWidget(BuiltinWidget):
     def build(self):
         with ui.row().classes('w-full items-center gap-1'):
             ui.button(icon='chevron_left', on_click=lambda: self.shift(-1)).props('flat round dense aria-label="이전 달"')
-            self.heading = ui.label().classes('font-bold')
+            self.heading = month_picker(lambda: self.anchor, self.choose)
             ui.button(icon='chevron_right', on_click=lambda: self.shift(1)).props('flat round dense aria-label="다음 달"')
             ui.button('오늘', on_click=self.today).props('flat dense')
             ui.space()

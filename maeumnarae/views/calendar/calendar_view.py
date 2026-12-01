@@ -9,6 +9,7 @@ from nicegui import run, ui
 from maeumnarae.views.calendar.calendar_event_editor import open_event_editor
 from maeumnarae.views.calendar.calendar_loading import calendar_refresh_button, set_calendar_refreshing
 from maeumnarae.views.calendar.fullcalendar import FullCalendar
+from maeumnarae.views.calendar.month_picker import month_picker
 from maeumnarae.services.calendar.calendar_dates import visible_days
 from maeumnarae.services.calendar.fullcalendar_events import (
     calendar_event, calendar_moment, event_icons, event_key, event_name, inclusive_days,
@@ -82,8 +83,8 @@ class CalendarView:
             with ui.card().classes('w-full min-w-0 rounded-2xl p-5 shadow-sm'):
                 with ui.row().classes('w-full items-center gap-2'):
                     self.previous_button = ui.button('이전 달', icon='chevron_left').props('flat dense')
-                    self.heading = ui.label().classes('text-xl font-bold')
-                    self.next_button = ui.button('다음 달', icon='chevron_right').props('flat dense')
+                    self.heading = month_picker(lambda: self.anchor, self.go_to_month, heading_classes='text-xl font-bold')
+                    self.next_button = ui.button('다음 달').props('flat dense icon-right=chevron_right')
                     ui.button('오늘', on_click=self.today).props('outline')
                     self.refresh_button = calendar_refresh_button(on_click=self.force_reload)
                     ui.space()
@@ -201,6 +202,10 @@ class CalendarView:
 
     async def today(self) -> None:
         self.anchor = self.selected = self.visible_day(datetime.now(KST).date())
+        self.navigate()
+
+    def go_to_month(self, day: date) -> None:
+        self.anchor = self.selected = self.visible_day(day)
         self.navigate()
 
     def visible_day(self, day):
