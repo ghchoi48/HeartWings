@@ -2,6 +2,7 @@
 
 from collections.abc import Awaitable, Callable
 from datetime import date, datetime, timedelta, timezone
+from functools import partial
 
 from maeumnarae.views.journals.journal_pagination import PAGE_SIZE, load_page
 
@@ -19,6 +20,7 @@ from pydantic import ValidationError
 from maeumnarae.core.database import DatabaseError
 from maeumnarae.core.models import Counseling, CounselingInput, Student, CounselingCase, CounselingCaseInput, GUARDIAN_COUNSELING_AREAS
 from maeumnarae.repositories.journals.case_repo import CaseRepository
+from maeumnarae.repositories.shared._support import utc_text
 from maeumnarae.repositories.journals.counseling_repo import CounselingRepository
 from maeumnarae.repositories.students.student_repo import StudentRepository
 from maeumnarae.views.journals.counseling_content import clean_html, editor_html
@@ -96,13 +98,15 @@ class CounselingView:
         self.editor_fields = {}
         self.editor_original = {}
         self.editor_attachments = None
+        self.transcripts = None
+        self.pending_transcripts = []
 
     @property
     def editor_open(self) -> bool:
         return self.report_open or self.editor_saving or self.editor_dirty()
 
     def editor_dirty(self) -> bool:
-        return bool(self.editor_attachments and self.editor_attachments.pending) or self.editor_original != {key: field.value for key, field in self.editor_fields.items()}
+        return bool(self.pending_transcripts or (self.editor_attachments and self.editor_attachments.pending)) or self.editor_original != {key: field.value for key, field in self.editor_fields.items()}
 
     async def confirm_editor_discard(self) -> bool:
         if self.editor_saving or self.report_open:
@@ -122,6 +126,7 @@ class CounselingView:
                 confirm.delete()
 
     def clear_editor(self) -> None:
+        self.pending_transcripts.clear()
         self.journal_selection.select(None)
         self.editor_request += 1
         self.editor_fields = {}
@@ -450,12 +455,58 @@ class CounselingView:
                 ui.notify('상담 일지를 찾을 수 없습니다. 목록을 새로고침해 주세요.', type='warning')
                 return
         self.journal_selection.select(entry.id if entry else None)
+        self.pending_transcripts.clear()
         self.editor_container.clear()
         with self.editor_container:
             _, fields, message, save_button = self.build_editor(student, entry)
         self.editor_fields = fields
         self.editor_attachments = save_button.attachments
         self.editor_original = {key: field.value for key, field in fields.items()}
+
+        if self.transcripts:
+            def queue_draft(draft):
+                if self.editor_request != request or self.editor_saving:
+                    raise DatabaseError('상담 일지가 변경되었습니다. 다시 열어 주세요.')
+                self.pending_transcripts.append(draft)
+                pending.text = f'저장 대기 중인 축어록 {len(self.pending_transcripts)}개'
+
+            async def open_transcript():
+                if entry is None:
+                    await self.transcripts.open(on_draft=queue_draft)
+                else:
+                    await self.transcripts.open(entry.id, utc_text(entry.created_at))
+
+            async def show_saved():
+                if entry is None:
+                    return
+                owner, created = entry.id, utc_text(entry.created_at)
+                try:
+                    rows = await run.io_bound(self.transcripts.repo.list, owner)
+                except DatabaseError as error:
+                    ui.notify(str(error))
+                    return
+                if request != self.editor_request:
+                    return
+                if not rows:
+                    ui.notify('저장된 축어록이 없습니다.')
+                    return
+                with ui.dialog() as chooser, ui.card():
+                    ui.label('저장된 축어록')
+                    for key, name in rows:
+                        ui.button(name, on_click=lambda k=key: chooser.submit(k))
+                    ui.button('닫기', on_click=chooser.close)
+                try:
+                    key = await chooser
+                finally:
+                    chooser.delete()
+                if key and request == self.editor_request:
+                    await self.transcripts.open(owner, created, key=key)
+
+            with self.editor_container, ui.row().classes('items-center'):
+                ui.button('녹음에서 축어록 만들기', icon='graphic_eq', on_click=open_transcript).props('outline')
+                saved_transcripts = ui.button('저장된 축어록', on_click=show_saved).props('flat')
+                saved_transcripts.set_visibility(entry is not None)
+                pending = ui.label()
 
         async def save() -> None:
             nonlocal entry
@@ -478,12 +529,17 @@ class CounselingView:
             message.text = '저장 중입니다…'
             try:
                 if entry is None:
-                    entry = await save_button.attachments.save_record(self.counseling.create, value)
+                    create = partial(self.counseling.create, transcripts=tuple(self.pending_transcripts))
+                    entry = await save_button.attachments.save_record(create, value)
                 else:
                     entry = await save_button.attachments.save_record(self.counseling.update, entry.id, value)
             except DatabaseError as error:
                 message.text = str(error)
             else:
+                self.pending_transcripts.clear()
+                if self.transcripts:
+                    pending.text = ''
+                    saved_transcripts.set_visibility(True)
                 self.journal_selection.select(entry.id)
                 self.editor_original = {key: field.value for key, field in fields.items()}
                 message.text = ''

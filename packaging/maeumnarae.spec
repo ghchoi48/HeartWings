@@ -23,6 +23,9 @@ datas += copy_metadata('sqlcipher3') + copy_metadata('python-calamine')
 datas += collect_data_files('pypdfium2') + collect_data_files('pypdfium2_raw')
 datas += copy_metadata('pypdfium2')
 binaries = collect_dynamic_libs('sqlcipher3') + collect_dynamic_libs('pypdfium2_raw')
+binaries += collect_dynamic_libs('sherpa_onnx')
+for package in ('sherpa-onnx', 'sherpa-onnx-core', 'av', 'numpy'):
+    datas += copy_metadata(package)
 hidden = ['sqlcipher3.dbapi2', 'sqlcipher3._sqlite3', 'webview', 'webview.dom',
           'nicegui.native.native_mode', 'multiprocessing', 'uvicorn.logging']
 if sys.platform == 'darwin':

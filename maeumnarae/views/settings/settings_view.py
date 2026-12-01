@@ -1,4 +1,4 @@
-"""일반, 화면, 시스템, DB, 내보내기, 프로그램 정보 탭으로 구성한 설정 화면."""
+"""일반, 화면, AI, 시스템, DB, 내보내기, 프로그램 정보 설정."""
 
 from collections.abc import Callable
 from pathlib import Path
@@ -17,6 +17,7 @@ from maeumnarae.views.shell.auto_lock import AutoLock
 from maeumnarae.views.settings.password_settings_view import build_password_settings
 from maeumnarae.views.settings.school_settings_view import build_school_settings
 from maeumnarae.views.settings.about_view import build_about
+from maeumnarae.views.settings.ai_settings_view import build_ai_settings
 from maeumnarae.views.settings.database_settings_view import build_database_settings
 from maeumnarae.views.settings.export_settings_view import build_export_settings
 from maeumnarae.views.shared.settings_card import settings_card
@@ -59,6 +60,7 @@ def build_settings(display: DisplaySettings | None = None,
         with ui.tabs().props('align=left outside-arrows mobile-arrows').classes('w-full') as tabs:
             ui.tab('general', label='일반', icon='tune')
             ui.tab('display', label='화면', icon='palette')
+            ui.tab('ai', label='AI', icon='smart_toy')
             ui.tab('system', label='시스템', icon='settings')
             ui.tab('db', label='DB', icon='storage')
             ui.tab('export', label='내보내기', icon='file_download')
@@ -74,6 +76,8 @@ def build_settings(display: DisplaySettings | None = None,
                 with settings_card('화면 설정', 'palette',
                                    '보기 편한 화면으로 맞춤 설정하세요.', '즉시 적용'):
                     display.build_controls()
+            with ui.tab_panel('ai').classes('p-0'):
+                build_ai_settings()
             with ui.tab_panel('system').classes('p-0'):
                 with settings_card('설치 및 데이터 폴더', 'folder_open',
                                    '마음나래 설치 폴더와 현재 DB가 저장된 데이터 폴더를 엽니다.'):

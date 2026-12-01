@@ -105,6 +105,9 @@ def _extract(connection, kind):
     for table in sorted(_tables(kind)):
         columns = _columns(table, kind)
         names = ','.join(f'"{c}"' for c in columns)
+        if table == 'transcript_audio':
+            result[table] = []
+            continue
         result[table] = ([list(row) for row in connection.execute(
             f'SELECT {names} FROM "{table}"' + _where(table, kind))] if table in tables else None)
     return result
@@ -172,6 +175,11 @@ def _insert(connection, table, values):
     return cursor.lastrowid
 
 
+def _copy_audio(source, destination):
+    destination.executemany('INSERT INTO transcript_audio VALUES (?,?,?)', source.execute(
+        'SELECT transcript_id,part,content FROM transcript_audio ORDER BY transcript_id,part'))
+
+
 def _apply(connection, data, kind):
     selected = _tables(kind)
     next_calendar = connection.execute('SELECT COALESCE(MAX(id),0)+1 FROM calendars').fetchone()[0]
@@ -221,9 +229,13 @@ def create_partial_backup(database: Database, kind: PartialBackupKind) -> bytes:
                 with backup.session(write=True) as connection:
                     connection.execute('CREATE TABLE partial_backup (format TEXT, version INTEGER, '
                                        'schema_version INTEGER, kind TEXT, created_at TEXT, payload TEXT)')
-                    connection.execute('INSERT INTO partial_backup VALUES (?,1,?,?,?,?)',
+                    connection.execute('INSERT INTO partial_backup VALUES (?,2,?,?,?,?)',
                                        (FORMAT, SCHEMA_VERSION, kind, datetime.now().astimezone().isoformat(),
                                         json.dumps(data, default=_encode, ensure_ascii=False)))
+                    if kind == 'counseling_school':
+                        connection.execute('CREATE TABLE transcript_audio (transcript_id INTEGER, part INTEGER, content BLOB)')
+                        with database.session() as source:
+                            _copy_audio(source, connection)
                 os.chmod(path, 0o600)
                 content = path.read_bytes()
                 if len(content) > MAX_BACKUP_BYTES:
@@ -247,20 +259,33 @@ def restore_partial_backup(database: Database, content: bytes, password: str, ki
                 connection.execute('PRAGMA query_only=ON')
                 objects = [tuple(row) for row in connection.execute(
                     "SELECT type,name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'")]
-                if objects != [('table', 'partial_backup')]:
+                allowed = {('table', 'partial_backup'), ('table', 'transcript_audio')}
+                if ('table', 'partial_backup') not in objects or set(objects) - allowed:
                     raise DatabaseError('전용 부분 백업 파일을 선택해 주세요.')
                 if [row[0] for row in connection.execute('PRAGMA integrity_check')] != ['ok']:
                     raise DatabaseError('부분 백업 파일이 손상되었습니다.')
                 rows = connection.execute('SELECT format,version,schema_version,kind,created_at,payload FROM partial_backup').fetchall()
-                if len(rows) != 1 or tuple(rows[0][:4]) != (FORMAT, 1, SCHEMA_VERSION, kind):
+                if len(rows) != 1 or tuple(rows[0][:4]) not in {
+                        (FORMAT, 1, 5, kind), (FORMAT, 2, 6, kind), (FORMAT, 2, 7, kind), (FORMAT, 2, SCHEMA_VERSION, kind)}:
                     raise DatabaseError('백업 종류 또는 버전이 맞지 않습니다.')
+                has_audio = rows[0][1] == 2 and kind == 'counseling_school'
+                if has_audio != (('table', 'transcript_audio') in objects):
+                    raise DatabaseError('녹음 백업 구조가 올바르지 않습니다.')
                 data = json.loads(rows[0][5], object_hook=_decode)
+                if rows[0][2] == 6 and kind == 'counseling_school':
+                    for transcript in data.get('transcripts', []):
+                        transcript.append(transcript[2])
+                if rows[0][1] == 1 and kind == 'counseling_school':
+                    data.update(transcripts=[], transcript_audio=[])
             _validate(data, kind)
             # 업로드 DDL을 실행하지 않고 앱 스키마의 암호화 임시 DB로 제약 조건을 검증한다.
             staging = Database(password, Path(directory) / 'validated.db')
             staging.initialize()
             with staging.session(write=True) as connection:
                 _apply(connection, data, kind)
+                if has_audio:
+                    with source.session() as original:
+                        _copy_audio(original, connection)
             with database._session_lock:
                 with database.session() as connection:
                     _check_schema(connection)
@@ -270,6 +295,9 @@ def restore_partial_backup(database: Database, content: bytes, password: str, ki
                 _snapshot(database, recovery)
                 with database.session(write=True) as connection:
                     _apply(connection, data, kind)
+                    if has_audio:
+                        with staging.session() as validated:
+                            _copy_audio(validated, connection)
                 database._state.generation += 1
                 database._password = None
                 return recovery

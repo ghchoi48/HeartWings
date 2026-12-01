@@ -25,6 +25,7 @@
 !/tests/
 /tests/*
 !/tests/test_calamine_xlsb.py
+!/tests/test_transcripts.py
 !/tests/fixtures/
 /tests/fixtures/*
 !/tests/fixtures/legacy_import/

@@ -10,7 +10,19 @@ from threading import Lock, RLock
 from weakref import WeakValueDictionary
 from maeumnarae.core.models import SchoolSettings, current_school_year
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 8
+TRANSCRIPT_SCHEMA = (
+    """CREATE TABLE transcripts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        counseling_id INTEGER REFERENCES counseling(id) ON DELETE SET NULL,
+        filename TEXT NOT NULL, roles TEXT NOT NULL, segments TEXT NOT NULL,
+        revision INTEGER NOT NULL DEFAULT 1, title TEXT NOT NULL DEFAULT '')""",
+    """CREATE INDEX transcripts_by_counseling ON transcripts(counseling_id)""",
+    """CREATE TABLE transcript_audio (
+        transcript_id INTEGER NOT NULL REFERENCES transcripts(id) ON DELETE CASCADE,
+        part INTEGER NOT NULL, content BLOB NOT NULL,
+        PRIMARY KEY (transcript_id, part))""",
+)
 LEGACY_IMPORT_SCHEMAS = {
     'legacy_imports': '''CREATE TABLE IF NOT EXISTS legacy_imports (
         fingerprint TEXT PRIMARY KEY, imported_at TEXT NOT NULL)''',
@@ -76,6 +88,7 @@ def default_database_path() -> Path:
 
 # 신규 DB는 현재 스키마 버전의 구조를 직접 생성한다.
 SCHEMA = (
+    *TRANSCRIPT_SCHEMA,
     WIDGET_SCHEMA,
     """CREATE TABLE counseling (
         id INTEGER PRIMARY KEY,
@@ -709,15 +722,29 @@ class Database:
             if version == SCHEMA_VERSION:
                 connection.execute(SCHOOL_CALENDAR_SCHEMA)
                 return
-            if version in (1, 2, 3, 4):
+            if version in (6, 7):
+                if version == 6:
+                    connection.execute("ALTER TABLE transcripts ADD COLUMN title TEXT NOT NULL DEFAULT ''")
+                    connection.execute('UPDATE transcripts SET title=filename')
+                connection.execute('CREATE TEMP TABLE transcript_copy AS SELECT * FROM transcripts')
+                connection.execute('DROP TABLE transcripts')
+                connection.execute(TRANSCRIPT_SCHEMA[0])
+                connection.execute(TRANSCRIPT_SCHEMA[1])
+                connection.execute('INSERT INTO transcripts SELECT * FROM transcript_copy')
+                connection.execute('DROP TABLE transcript_copy')
+                connection.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')
+                return
+            if version in (1, 2, 3, 4, 5):
                 if version == 1:
                     self._migrate_v1_to_v2(connection)
                 if version <= 2:
                     self._migrate_v2_to_v3(connection)
                 if version <= 3:
                     self._migrate_v3_to_v4(connection)
-                else:
+                elif version == 4:
                     self._migrate_v4_to_v5(connection)
+                for statement in TRANSCRIPT_SCHEMA:
+                    connection.execute(statement)
                 connection.execute(SCHOOL_CALENDAR_SCHEMA)
                 if connection.execute('PRAGMA foreign_key_check').fetchone():
                     raise DatabaseError('DB 업그레이드 중 연결 관계의 무결성 검사에 실패했습니다.')
