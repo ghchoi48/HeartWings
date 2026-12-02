@@ -8,6 +8,7 @@ from queue import Empty, SimpleQueue
 import secrets
 import subprocess
 import sys
+from time import monotonic
 
 from fastapi import Request
 from nicegui import app, ui, run
@@ -158,7 +159,7 @@ class TranscriptView:
             with ui.dialog().props('persistent') as self.dialog, ui.card().classes('w-full max-w-xl p-6 gap-4'):
                 ui.label('새 축어록').classes('text-2xl font-bold')
                 self.title_input = ui.input('축어록 제목').props('outlined maxlength=200').classes('w-full')
-                ui.label('처음 사용한다면 설정 → AI에서 음성 모델을 설치해 주세요.')
+                ui.label('음성 모델이 없으면 변환을 시작할 때 자동으로 다운로드합니다. 녹음은 이 기기에서 처리합니다.')
                 self.count = ui.select(list(range(1, 13)), value=2, label='예상 화자 수').props('outlined').classes('w-48 max-w-full')
                 self.upload = SecureUpload(label='녹음 선택 (WAV · MP3 · M4A, 최대 128MB · 2시간)',
                                            max_file_size=MAX_AUDIO_BYTES, on_upload=self.receive,
@@ -250,6 +251,14 @@ class TranscriptView:
             self.status = ui.label('모델 확인 중…').props('role=status aria-live=polite')
             self.progress_bar = ui.linear_progress(value=0).classes('w-full').props('indeterminate')
             self.progress_text = ui.label('처리 준비 중')
+            started_at = monotonic()
+            elapsed_label = ui.label('경과 시간 0:00:00').classes('tabular-nums')
+
+            def update_elapsed():
+                elapsed = timedelta(seconds=int(monotonic() - started_at))
+                elapsed_label.set_text(f'경과 시간 {elapsed}')
+
+            elapsed_timer = ui.timer(1, update_elapsed)
             self.finish_button = ui.button('파일 유지하고 다시 시도', on_click=self.retry).props('outline')
             self.finish_button.set_visibility(False)
             ui.button('작업 취소', on_click=self.dismiss).props('flat')
@@ -285,6 +294,9 @@ class TranscriptView:
             if self.ticket == ticket:
                 self.status.text = '변환 작업을 완료하지 못했습니다.'
         finally:
+            if not elapsed_timer.is_deleted:
+                elapsed_timer.cancel()
+                update_elapsed()
             if self.ticket == ticket:
                 self.busy = False
                 self.process = None
@@ -403,12 +415,16 @@ class TranscriptView:
                 role = draft.roles[key]
                 counselor = role in {'상담자', '상담교사', '상담사'}
                 color = 'green-2' if counselor else speaker_colors[key]
-                with ui.chat_message(name=role, stamp=timestamp(row['start']), sent=counselor).props(
+                stamp = timestamp(row['start'])
+                with ui.chat_message(stamp=stamp, sent=counselor).props(
                         f'bg-color={color} text-color=grey-10').classes('w-full') as bubble:
                     with ui.column().classes('gap-1 min-w-0'):
-                        text = ui.label(row['text'] or '내용을 입력하세요.').classes(
-                            'whitespace-pre-wrap break-words cursor-text min-h-6').props(
-                                'tabindex=0 role=button aria-label="발화 내용 편집"')
+                        if row['overlap']:
+                            ui.label('겹침 검토').classes('text-xs')
+                        with ui.element('div').classes('max-w-full'):
+                            text = ui.label(row['text'] or '내용을 입력하세요.').classes(
+                                'inline whitespace-pre-wrap break-words cursor-text').props(
+                                    'tabindex=0 role=button aria-label="발화 내용 편집"')
 
                         def edit_text(event, segment=row, label=text):
                             segment['text'] = event.value
@@ -430,27 +446,26 @@ class TranscriptView:
                             field.set_visibility(False)
                             label.set_visibility(True)
 
-                        bubble.on('click', begin_edit)
+                        text.on('click', begin_edit)
                         text.on('keydown.enter.stop.prevent', begin_edit)
                         editor.on('blur', finish_edit)
                         editor.on('keydown.escape.stop', finish_edit)
-                        with ui.row().classes('items-center gap-1').on('click.stop', js_handler='() => {}'):
-                            if player:
-                                def play(start=row['start']):
-                                    player.seek(start)
-                                    player.play()
-                                ui.button(icon='play_arrow', on_click=play).props(
-                                    'flat round dense size=sm aria-label="이 발화 재생"')
-                    with bubble.add_slot('label'):
-                        with ui.row().classes('items-center justify-center gap-1').on(
-                                'click.stop', js_handler='() => {}'):
-                            if row['overlap']:
-                                ui.label('겹침 검토').classes('text-xs')
+                    with bubble.add_slot('name'):
+                        with ui.row().classes('items-center gap-1 flex-nowrap').classes('justify-end' if counselor else 'justify-start'):
                             with ui.button(icon='record_voice_over').props(
                                     'flat round dense size=sm aria-label="화자 변경"'):
                                 with ui.menu():
                                     ui.select({k: v for k, v in draft.roles.items()}, value=key,
                                               label='화자', on_change=lambda e, r=row: change_speaker(r, e.value)).classes('w-48')
+                            ui.label(role)
+                    if player:
+                        with bubble.add_slot('stamp'):
+                            def play(start=row['start']):
+                                player.seek(start)
+                                player.play()
+
+                            ui.button(stamp, icon='play_arrow', on_click=play).props(
+                                f'flat dense no-caps size=sm aria-label="{stamp}부터 재생"')
 
         with self.review:
             ui.label(draft.filename).classes('font-semibold')
