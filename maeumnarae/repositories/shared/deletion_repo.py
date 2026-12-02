@@ -5,6 +5,7 @@ from maeumnarae.core.database import Database, NotFoundError
 
 # 테이블 이름은 사용자 입력이 아닌 이 허용 목록에서만 선택한다.
 TARGETS = {
+    'transcript': ('transcripts', '축어록', '저장된 녹음도 함께 삭제됩니다.'),
     'student': ('students', '학생 정보', '학적·가족 정보, 개인 상담 사례와 일지, 특별교육, 심리검사 및 연결된 일정도 삭제됩니다. 집단 상담은 보존하고 참여 연결만 해제합니다.'),
     'teacher': ('teachers', '교사 정보', '이 교사의 자문 일지와 연결된 일정도 삭제됩니다.'),
     'case': ('counseling_cases', '상담 사례', '이 사례의 모든 상담 일지와 연결된 일정도 삭제됩니다.'),

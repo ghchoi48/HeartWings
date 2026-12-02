@@ -22,6 +22,37 @@ MODELS = {
     'segmentation.onnx': (SEG + 'model.onnx', 5992913, '220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079'),
     'campplus.onnx': (EMBED, 28281139, 'e6af4d4c444f3dab01d991bb9b7d5af98eb979e329f6c8880a19d5553561ed25'),
 }
+MODEL_CHOICES = {'sensevoice': 'SenseVoice', 'whisper-turbo': 'Whisper Large-v3 Turbo'}
+WHISPER = 'https://huggingface.co/csukuangfj/sherpa-onnx-whisper-turbo/resolve/2ca6ff69fc878651b770880507669577ac41c2ff/'
+WHISPER_MODELS = {
+    'turbo-encoder.int8.onnx': (WHISPER + 'turbo-encoder.int8.onnx', 674716297, 'b02dcdf54f348741e93fe732b67d933c8dcb6735655f710640143081db38878b'),
+    'turbo-decoder.int8.onnx': (WHISPER + 'turbo-decoder.int8.onnx', 361080764, '20accd02388482eb3a46bd615631adfdc85e1eb2c7db9ea3f02a40ffe6b81547'),
+    'turbo-tokens.txt': (WHISPER + 'turbo-tokens.txt', 816730, 'b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126'),
+    'segmentation.onnx': MODELS['segmentation.onnx'],
+    'campplus.onnx': MODELS['campplus.onnx'],
+}
+
+
+def selected_model():
+    try:
+        value = (model_directory() / 'selected-model.txt').read_text(encoding='utf-8').strip()
+    except (OSError, UnicodeError):
+        return 'sensevoice'
+    return value if value in MODEL_CHOICES else 'sensevoice'
+
+
+def select_model(model):
+    if model not in MODEL_CHOICES:
+        raise ValueError('지원하지 않는 음성 모델입니다.')
+    directory = model_directory()
+    directory.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(dir=directory, mode='w', encoding='utf-8', delete=False) as stream:
+        temporary = Path(stream.name)
+        stream.write(model)
+    try:
+        temporary.replace(directory / 'selected-model.txt')
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def model_directory():
@@ -35,12 +66,15 @@ def valid_model(path, size, digest):
         return hashlib.file_digest(source, 'sha256').hexdigest() == digest
 
 
-def install_models(directory, progress=None):
+def install_models(directory, progress=None, model='sensevoice'):
     import httpx
 
+    if model not in MODEL_CHOICES:
+        raise ValueError('지원하지 않는 음성 모델입니다.')
+    files = WHISPER_MODELS if model == 'whisper-turbo' else MODELS
     directory.mkdir(parents=True, exist_ok=True)
     with httpx.Client(verify=ssl_context(), follow_redirects=True, timeout=60) as client:
-        for name, (url, size, digest) in MODELS.items():
+        for name, (url, size, digest) in files.items():
             target = directory / name
             if valid_model(target, size, digest):
                 continue
@@ -105,14 +139,14 @@ def windows(samples, start, end):
         yield start, end
 
 
-def transcribe(content, speakers, directory, progress):
+def transcribe(content, speakers, directory, progress, model='sensevoice'):
     import httpx
     import sherpa_onnx as engine
 
     if not 1 <= speakers <= 12:
         raise ValueError('화자 수는 1~12명입니다.')
     try:
-        install_models(directory, progress)
+        install_models(directory, progress, model)
     except httpx.HTTPError as error:
         raise ValueError('음성 모델을 다운로드하지 못했습니다. 인터넷 연결을 확인하고 다시 시도해 주세요.') from error
     except OSError as error:
@@ -131,9 +165,16 @@ def transcribe(content, speakers, directory, progress):
         progress('화자 분리', done / max(1, total))
         return 0
     turns = diarizer.process(samples, callback=diarization_progress).sort_by_start_time()
-    recognizer = engine.OfflineRecognizer.from_sense_voice(
-        model=str(directory / 'sensevoice.onnx'), tokens=str(directory / 'tokens.txt'),
-        language='ko', use_itn=True, num_threads=2)
+    if model == 'whisper-turbo':
+        recognizer = engine.OfflineRecognizer.from_whisper(
+            encoder=str(directory / 'turbo-encoder.int8.onnx'),
+            decoder=str(directory / 'turbo-decoder.int8.onnx'),
+            tokens=str(directory / 'turbo-tokens.txt'),
+            language='ko', task='transcribe', num_threads=2)
+    else:
+        recognizer = engine.OfflineRecognizer.from_sense_voice(
+            model=str(directory / 'sensevoice.onnx'), tokens=str(directory / 'tokens.txt'),
+            language='ko', use_itn=True, num_threads=2)
     segments = []
     labels = {}
     previous_end = 0
@@ -171,7 +212,8 @@ def worker():
         if len(content) > MAX_AUDIO_BYTES:
             raise ValueError('128MB 이하 녹음을 선택해 주세요.')
         rows = transcribe(content, int(sys.argv[-1]), model_directory(),
-                          lambda value, fraction=None: send(progress=value, fraction=fraction))
+                          lambda value, fraction=None: send(progress=value, fraction=fraction),
+                          model=selected_model())
         send(segments=rows)
     except ImportError:
         send(error='음성 변환 구성 요소가 없습니다. 앱을 다시 설치해 주세요.')

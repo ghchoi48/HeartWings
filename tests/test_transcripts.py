@@ -8,12 +8,29 @@ from maeumnarae.core.models import CounselingInput, StudentInput
 from maeumnarae.repositories.journals.counseling_repo import CounselingRepository
 from maeumnarae.repositories.journals.transcript_repo import Transcript, TranscriptRepository, plain_text
 from maeumnarae.repositories.shared._support import utc_text
+from maeumnarae.repositories.shared.deletion_repo import DeletionRepository
 from maeumnarae.repositories.students.student_repo import StudentRepository
 from maeumnarae.services.data_management.partial_backup import create_partial_backup, restore_partial_backup
 from maeumnarae.services.data_management.database_maintenance import create_backup, restore_backup
 
 
 class TranscriptTests(unittest.TestCase):
+    def test_delete_transcript_removes_audio_and_preserves_counseling(self):
+        self.draft.audio = b'recorded audio'
+        entry = self.logs.create(self.value, transcripts=[self.draft])
+        key = self.repo.list(entry.id)[0][0]
+        other = self.repo.save(None, None, Transcript('other.wav', {}, []))
+        deletion = DeletionRepository(self.db)
+        deletion.delete('transcript', key)
+        with self.db.session() as connection:
+            self.assertEqual(connection.execute(
+                'SELECT count(*) FROM transcript_audio WHERE transcript_id=?', (key,)).fetchone()[0], 0)
+            self.assertIsNotNone(connection.execute(
+                'SELECT id FROM counseling WHERE id=?', (entry.id,)).fetchone())
+        self.assertEqual([row['id'] for row in self.repo.overview()], [other])
+        with self.assertRaises(NotFoundError):
+            deletion.delete('transcript', key)
+
     def setUp(self):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
