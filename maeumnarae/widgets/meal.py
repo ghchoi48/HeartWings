@@ -8,7 +8,7 @@ from maeumnarae.widgets.base import BuiltinWidget
 
 from maeumnarae.core.database import DatabaseError
 from maeumnarae.repositories.settings.school_settings_repo import SchoolSettingsRepository
-from maeumnarae.services.school.neis import MEALS, SOURCE_URL, NeisError, fetch_meals, fetch_meal_week, text_lines
+from maeumnarae.services.school.neis import MEALS, SOURCE_URL, NeisError, fetch_meals, text_lines
 
 
 class Meal(BuiltinWidget):
@@ -27,12 +27,6 @@ class Meal(BuiltinWidget):
         self.day = datetime.now(timezone(timedelta(hours=9))).date()
         self.meal = '2'
         self.generation = 0
-        self.large = False
-
-    def set_large(self, large):
-        if self.large != large:
-            self.large = large
-            self.generation += 1
 
     def build_header_actions(self):
         ui.button(icon='refresh', on_click=self.reload).props(
@@ -75,10 +69,8 @@ class Meal(BuiltinWidget):
             settings = await run.io_bound(self.school.get)
             if generation != self.generation or self.results.is_deleted:
                 return
-            start = day - timedelta(days=day.weekday()) if self.large else day
-            operation = fetch_meal_week if self.large else fetch_meals
-            rows = await self.context.fetch(operation, settings.neis_office_code,
-                                            settings.neis_school_code, start, meal, settings.neis_api_key)
+            rows = await self.context.fetch(fetch_meals, settings.neis_office_code,
+                                            settings.neis_school_code, day, meal, settings.neis_api_key)
         except (DatabaseError, NeisError) as error:
             if generation != self.generation or self.results.is_deleted:
                 return
@@ -93,8 +85,6 @@ class Meal(BuiltinWidget):
             if not rows:
                 ui.label(f'{day:%m월 %d일} {MEALS[meal]} 급식 정보가 없습니다.').classes('text-sm text-slate-500')
             for row in rows:
-                if self.large:
-                    ui.label(datetime.strptime(row["MLSV_YMD"], "%Y%m%d").strftime("%m월 %d일")).classes("font-bold")
                 ui.label(row.get('SCHUL_NM') or settings.school_name).classes('text-sm text-primary font-semibold')
                 for dish in text_lines(row.get('DDISH_NM', '')):
                     ui.label(dish).classes('text-sm text-slate-700 break-words')
