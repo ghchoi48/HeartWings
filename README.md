@@ -1,139 +1,98 @@
-# 마음나래 · HeartWings
+﻿# 마음나래 · HeartWings
 
-**학교 상담의 기록부터 일정과 통계까지, 한곳에서 관리하는 상담 업무 도구입니다.**
+마음나래는 학생별 상담 기록과 일정, 통계를 관리하는 학교 상담용 데스크톱 앱입니다. 화면은 Python과 NiceGUI로 구성하고, 상담 기록과 첨부파일은 사용자 컴퓨터의 SQLCipher 데이터베이스(DB)에 저장합니다. 소스에서 바로 실행해 화면과 기능을 수정한 뒤, PyInstaller로 내 운영체제에서 쓸 실행 파일을 만들 수 있습니다.
 
-마음나래는 전문상담교사의 학교 상담 업무를 돕는 Python 기반 데스크톱 애플리케이션입니다. 학생별 상담 이력, 집단 상담, 교사 자문, 심리검사 등 다양한 기록을 모으고, 캘린더와 통계로 상담 활동을 살펴볼 수 있습니다. 상담 데이터는 사용자의 컴퓨터에 SQLCipher로 암호화하여 저장합니다.
+완성된 앱의 다운로드와 사용법은 [마음나래 홈페이지](https://ghchoi48.github.io/HeartWings/)에서 볼 수 있습니다.
 
-프로그램 관련 문의는 ghchoi48@aiep.gbe.kr로 메일을 보내주시거나 본 Github 저장소의 Issues 탭을 이용해주시기 바랍니다.
+## 1. 개발 환경 준비하기
 
-[프로젝트 홈페이지](https://ghchoi48.github.io/HeartWings/) · [시작하기](#시작하기) · [주요 기능](#주요-기능) · [빌드 안내](#빌드)
+Git과 Python 3.14를 준비하고 저장소를 내려받습니다. 이후 명령은 모두 저장소 최상위 폴더에서 실행합니다.
 
-## 주요 기능
-
-| 기능                       | 설명                                                                                                                                |
-| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| 학생 관리                  | 학생 인적사항, 학년도별 학적, 상담 타임라인 관리                                                                                    |
-| 상담 기록                  | 개인·집단 상담, 교사 자문, 심리검사, 특별교육, 교육·행사 일지 작성                                                                  |
-| 일지 편집                  | 서식 있는 본문 편집 및 저장 전 파일 첨부. 새 일지 저장 시 함께 저장하며 작성 취소 시 임시 첨부파일 폐기                             |
-| 일정 관리                  | 상담 일정과 사용자 일정을 월간·주간 캘린더에서 확인, NEIS 학사일정 연동, 비공개 ics 주소를 이용한 구글 캘린더 연동                  |
-| 통계                       | 기간별 상담 실적 집계, 통계 보고서                                                                                                  |
-| 명부 및 기존 자료 가져오기 | 학생·교사 XLSX 명부 일괄 등록, 울산형 상담기록관리 XLSB 자료 이관                                                                   |
-| 맞춤 홈 화면               | 시계, 메모, 할 일, 급식, 날씨, 교사 검색, 미작성 일지 건수, 학교 시정표 위젯 배치                                                   |
-| 데이터 관리                | DB 잠금·자동 잠금, 비밀번호 변경, 암호화 백업 및 복원, 일지 PDF 내보내기, NEIS 업로드용 xlsx 내보내기, 내부결재용 상담대장 내보내기 |
-
-## 시작하기
-
-### 소스에서 실행
-
-저장소를 내려받고 프로젝트 폴더에서 가상환경을 만듭니다. 기존 실행 검증 환경은 **macOS Apple Silicon, Python 3.14**이며, OS별 준비 사항은 [빌드 안내](#빌드)를 참고하세요.
-
-```bash
+```sh
 git clone https://github.com/ghchoi48/HeartWings.git
 cd HeartWings
-python -m venv .venv
 ```
 
-가상환경을 활성화합니다.
+**Windows PowerShell**에서는 Tcl/Tk가 포함된 x64 Python으로 가상환경을 만듭니다. 데스크톱 창을 열려면 WebView2 Runtime이 필요합니다.
 
-```bash
-# macOS / Linux
+```powershell
+py -3.14 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+```
+
+**macOS · Linux**에서는 다음과 같이 가상환경을 만듭니다. Linux에서 데스크톱 창을 사용하려면 GTK 3, PyGObject, WebKit2GTK가 필요합니다.
+
+```sh
+python3.14 -m venv .venv
 source .venv/bin/activate
 ```
 
-```powershell
-# Windows PowerShell
-.venv\Scripts\Activate.ps1
-```
+가상환경에서 실행에 필요한 패키지를 설치합니다. `requirements/desktop.txt`에는 공통 패키지 목록인 `requirements/base.txt`와 데스크톱 창을 띄우는 pywebview가 포함되어 있습니다.
 
-의존성을 설치하고 앱을 실행합니다.
-
-```bash
+```sh
 python -m pip install -r requirements/desktop.txt
-python main.py
 ```
 
-`python` 명령을 찾을 수 없는 macOS/Linux 환경에서는 가상환경 생성 시 `python3`를 사용하세요.
+설치 중 `sqlcipher3` 컴파일 오류가 발생하면 현재 Python 버전·운영체제·CPU에 맞는 wheel이 있는지 확인하세요. 소스에서 컴파일하려면 SQLCipher 헤더와 라이브러리, C 컴파일러가 필요합니다. [운영체제별 빌드 환경](BUILDING.md)
 
-SQLCipher 드라이버 설치에는 OS·Python·CPU에 맞는 wheel이 필요합니다. wheel이 없으면 SQLCipher와 네이티브 컴파일 환경을 준비해야 합니다. Windows 데스크톱 실행에는 WebView2 Runtime, Linux에는 GTK/WebKit 관련 패키지가 필요합니다.
+## 2. 개발용 DB로 실행하기
 
-### 처음 실행할 때
+다음 명령은 저장소 안의 `dev.db`를 사용합니다. 처음 열면 4글자 이상의 DB 비밀번호와 학교 정보를 입력하세요. 가상의 학생과 상담 일지를 하나 등록해 두면 코드를 바꾼 뒤 같은 기록으로 동작을 확인할 수 있습니다.
 
-1. 첫 화면에서 사용할 **4글자 이상의 DB 비밀번호와 학교 정보**를 입력합니다.
-2. 학생을 등록하거나 XLSX 명부를 가져옵니다. 기존 상담기록관리 자료는 설정의 기존 자료 가져오기 기능으로 가져올 수 있습니다.
-3. 상담 일지를 작성하고 캘린더와 통계에서 기록을 확인합니다.
-4. **설정 → DB**에서 암호화 백업을 내려받을 수 있습니다.
-
-### 실행 옵션
-
-기본 실행은 데스크톱 창입니다. 브라우저에서 열거나 별도의 DB 파일을 지정할 수도 있습니다.
-
-```bash
-# 브라우저 모드: http://127.0.0.1:8080
-python main.py --browser --port 8080
-
-# 별도의 DB 파일 사용
-python main.py --db ./data/maeumnarae.db
+```sh
+python main.py --browser --db ./dev.db
 ```
 
-두 모드 모두 로컬 주소 `127.0.0.1`에서 실행됩니다. DB는 앱을 처음 열 때 초기화되며, 명령행에서 초기화하거나 열기를 확인하려면 `python init_db.py`를 사용할 수 있습니다.
+브라우저 주소는 `http://127.0.0.1:8080`입니다. 소스에서 브라우저 모드로 실행하면 Python 파일을 저장할 때 앱이 자동으로 다시 로드됩니다. 포트를 바꾸려면 실행 명령에 `--port 8081`을 추가하세요.
 
-## 데이터 저장 방식
+데스크톱 창에서도 확인하려면 터미널에서 `Ctrl+C`로 앱을 종료하고 같은 DB로 다시 실행합니다.
 
-학생·상담 기록과 첨부파일은 로컬 암호화 DB에 저장합니다. 기본 DB 위치는 다음과 같습니다.
-
-| 운영체제 | 기본 위치                                                                               |
-| -------- | --------------------------------------------------------------------------------------- |
-| macOS    | `~/Library/Application Support/maeumnarae/data/maeumnarae.db`                           |
-| Windows  | `%LOCALAPPDATA%\maeumnarae\data\maeumnarae.db`                                          |
-| Linux    | `~/.local/share/maeumnarae/data/maeumnarae.db` (`XDG_DATA_HOME` 설정 시 해당 경로 사용) |
-
-비밀번호는 최소 4글자입니다. 업로드 파일은 서버 측 크기 제한 아래 메모리에서 처리하며 평문 임시파일로 저장하지 않습니다. 첨부파일은 파일당 20MB, 한 번에 10개까지, 명부·XLSB 이관 파일은 10MB, DB 복원 파일은 256MB까지 지원합니다. 동시에 한 업로드 요청만 처리합니다.
-
-급식·날씨·학교 정보 조회와 새 버전 확인에는 인터넷 연결을 사용합니다. 앱 실행 파일과 사용자 데이터는 별도 위치에 보관되며, DB 백업은 **설정 → DB**에서 관리합니다.
-
-**설정 → 일반 → 나이스 연동**에서 NEIS API 인증키와 학교 코드를 저장한 뒤, **캘린더 목록 → 학사일정 (NEIS)**을 체크하면 학교의 학사일정을 월간·주간 캘린더와 홈 캘린더에서 확인할 수 있습니다. 기본적으로 표시가 꺼져 있으며, 선택 여부는 DB에 저장됩니다. 일정은 읽기 전용으로 제공하고 새로고침으로 다시 조회합니다. 인증키 입력란 아래의 **인증키 용도 및 발급 방법**을 펼치면 [나이스 인증키 신청](https://open.neis.go.kr/portal/guide/actKeyPage.do) 안내를 볼 수 있습니다.
-
-## 빌드
-
-주요 기술은 **Python, NiceGUI, pywebview, SQLCipher**이며, 독립 실행 앱 패키징에는 **PyInstaller**를 사용합니다.
-
-```text
-HeartWings/
-├── main.py              # 앱 실행
-├── init_db.py           # DB 초기화·열기 확인
-├── maeumnarae/
-│   ├── core/            # DB, 모델, 설정 및 공통 기반
-│   ├── repositories/    # 데이터 조회·저장
-│   │   └── calendar/, journals/, reports/, students/, settings/, home/, data_management/, shared/
-│   ├── services/        # 외부 연동, 가져오기·내보내기, 백업
-│   │   └── calendar/, reports/, students/, data_management/, school/, system/
-│   ├── views/           # 화면 구성
-│   │   └── shell/, home/, calendar/, journals/, reports/, students/, settings/, data_management/, shared/
-│   └── widgets/         # 홈 위젯
-├── resources/           # 아이콘, 글꼴, 서식 및 라이선스
-├── requirements/        # 실행·빌드 의존성
-├── packaging/           # 번들 설정
-└── scripts/             # 앱·리소스 빌드 도구
+```sh
+python main.py --db ./dev.db
 ```
 
-대상 운영체제와 CPU에 맞는 Python 환경에서 빌드합니다.
+`--db`를 생략하면 설치본과 같은 사용자 데이터 폴더의 기본 DB를 엽니다. 수정본을 시험할 때는 개발용 DB 경로를 계속 지정하세요.
 
-```bash
+## 3. 코드 수정하고 확인하기
+
+첫 수정으로 홈 화면의 메모 안내 문구를 바꿔 보세요. 브라우저 모드에서 홈에 메모 위젯을 추가하고, [memo.py](maeumnarae/widgets/memo.py)의 `rich_text_editor`에 전달하는 `placeholder` 값을 수정합니다. 파일을 저장한 뒤 빈 메모에 새 문구가 표시되는지 확인하세요.
+
+| 바꾸려는 부분 | 먼저 열어 볼 곳 |
+| --- | --- |
+| 학생 목록, 상담 일지, 캘린더 화면 | [views/](maeumnarae/views/) 아래의 `students/`, `journals/`, `calendar/` |
+| 홈 위젯의 내용과 배치 | [widgets/](maeumnarae/widgets/)와 [views/home/](maeumnarae/views/home/) |
+| 학생·일지의 조회 및 저장 | [repositories/](maeumnarae/repositories/) 아래의 기능별 모듈 |
+| 명부 가져오기, PDF 내보내기, 학교 정보 연동 | [services/](maeumnarae/services/) 아래의 `students/`, `reports/`, `school/` |
+| 암호화 DB 초기화와 앱 실행 옵션 | [database.py](maeumnarae/core/database.py)와 [application.py](maeumnarae/application.py) |
+
+울산형 상담기록 XLSB 가져오기 코드를 수정했다면 다음 회귀 테스트로 저장소에 포함된 합성 자료의 변환 결과를 확인할 수 있습니다.
+
+```sh
+python -m unittest discover -s tests -p test_calamine_xlsb.py
+```
+
+## 4. 수정본 빌드하기
+
+실행할 컴퓨터와 같은 운영체제·CPU 환경에서 빌드합니다. Windows 설치 프로그램을 만들려면 Inno Setup 6.3 이상을 설치하고, `ISCC.exe`를 PATH에 추가하거나 `ISCC_PATH`에 실행 파일의 전체 경로를 지정하세요.
+
+```sh
 python -m pip install -r requirements/build.txt
+python -m pip install setuptools
 python scripts/build_desktop.py
 ```
 
-- **Windows:** x64 Python(Tcl/Tk 포함), Inno Setup 6.3 이상이 필요합니다. `ISCC.exe`를 PATH에 추가하거나 `ISCC_PATH`에 전체 경로를 지정할 수 있습니다. 설치 프로그램은 WebView2 Runtime이 없으면 다운로드하여 설치합니다.
-- **macOS:** 대상 CPU의 macOS에서 빌드합니다. 앱 빌드 후 macOS 기본 도구인 `hdiutil`로 DMG 생성과 검증까지 자동 진행합니다. DMG를 열고 마음나래 앱을 `Applications` 바로가기로 드래그해 설치합니다.
+빌드가 끝나면 아래 명령으로 같은 개발용 DB를 열어 수정한 기능을 확인하세요. Windows에서는 실행 파일과 함께 생성된 `dist/maeumnarae/` 폴더 전체가 필요합니다.
 
-Windows 설치 파일은 `dist/installer/maeumnarae-<버전>-windows-x64-setup.exe`, macOS 는`dist/maeumnarae-<버전>-macos-<CPU>.dmg`입니다.
+| 운영체제 | 저장소 최상위 폴더에서 빌드한 앱 실행 |
+| --- | --- |
+| Windows PowerShell | `& .\dist\maeumnarae\maeumnarae.exe --db .\dev.db` |
+| macOS | `./dist/마음나래.app/Contents/MacOS/maeumnarae --db ./dev.db` |
+| Linux | `./dist/maeumnarae/maeumnarae --db ./dev.db` |
 
-아이콘과 시작 화면은 저장소에 포함되어 있습니다. 이미지를 변경할 때는 `scripts/build_icons.py`, `scripts/build_splash.py`로 재생성할 수 있습니다. 글꼴 변환 절차와 라이선스는 `resources/fonts/`와 `resources/licenses/`에 있습니다.
+배포용 파일은 `dist/release/`에 생성됩니다. 수정본을 배포할 때는 해당 빌드의 설치 파일 또는 앱 압축 파일, 소스 ZIP, 해시를 기록한 `*-release.json`을 함께 제공하세요. 릴리스 소스로 같은 환경을 구성하는 방법과 패키지 검증 명령은 [빌드 안내](BUILDING.md)에 있습니다.
 
-## 라이선스
+## 라이선스와 문의
 
-마음나래는 [MIT 라이선스](LICENSE)로 배포됩니다. 포함된 라이브러리와 글꼴에는 각각의 라이선스가 적용되며, [서드파티 라이선스 안내](resources/licenses/README.md)와 앱의 프로그램 정보 화면에서 확인할 수 있습니다.
+마음나래 소스에는 [MIT 라이선스](LICENSE)가 적용됩니다. 수정본에 포함하는 라이브러리와 글꼴의 배포 조건은 [서드파티 라이선스 목록](resources/licenses/README.md)과 [고지 및 소스 안내](resources/licenses/THIRD_PARTY_NOTICES.md)에서 확인하세요.
 
-배포 구성요소의 고지 범위와 소스 제공 안내는 [서드파티 고지 및 소스 안내](resources/licenses/THIRD_PARTY_NOTICES.md)를 참고하세요.
-
-울산형 XLSB 읽기에는 python-calamine을 사용합니다. [서드파티 고지](resources/licenses/THIRD_PARTY_NOTICES.md)와 [빌드 안내](BUILDING.md)를 참고하세요.
+빌드 오류를 제보할 때는 운영체제·CPU, Python 버전, 실행한 명령과 오류 메시지를 함께 알려주세요. 문의는 ghchoi48@aiep.gbe.kr 또는 [GitHub Issues](https://github.com/ghchoi48/HeartWings/issues)로 받습니다.
