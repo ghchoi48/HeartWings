@@ -8,6 +8,7 @@ import sys
 from tempfile import NamedTemporaryFile
 
 from maeumnarae.core.database import default_database_path
+from maeumnarae.services.system.tls import ssl_context
 
 RATE = 16000
 MAX_SECONDS = 2 * 60 * 60
@@ -34,15 +35,18 @@ def valid_model(path, size, digest):
         return hashlib.file_digest(source, 'sha256').hexdigest() == digest
 
 
-def install_models(directory):
+def install_models(directory, progress=None):
     import httpx
 
     directory.mkdir(parents=True, exist_ok=True)
-    with httpx.Client(follow_redirects=True, timeout=60) as client:
+    with httpx.Client(verify=ssl_context(), follow_redirects=True, timeout=60) as client:
         for name, (url, size, digest) in MODELS.items():
             target = directory / name
             if valid_model(target, size, digest):
                 continue
+            stage = f'음성 모델 다운로드 중 · {name}'
+            if progress:
+                progress(stage, 0)
             with NamedTemporaryFile(dir=directory, delete=False) as stream:
                 temporary = Path(stream.name)
             try:
@@ -52,6 +56,8 @@ def install_models(directory):
                         output.write(chunk)
                         if output.tell() > size:
                             raise ValueError('모델 파일 크기가 일치하지 않습니다.')
+                        if progress:
+                            progress(stage, output.tell() / size)
                 if not valid_model(temporary, size, digest):
                     raise ValueError('모델 무결성 검증에 실패했습니다.')
                 temporary.replace(target)
@@ -100,13 +106,17 @@ def windows(samples, start, end):
 
 
 def transcribe(content, speakers, directory, progress):
+    import httpx
     import sherpa_onnx as engine
 
     if not 1 <= speakers <= 12:
         raise ValueError('화자 수는 1~12명입니다.')
-    for name, (_, size, digest) in MODELS.items():
-        if not valid_model(directory / name, size, digest):
-            raise ValueError('설정 → AI에서 음성 모델을 설치하거나 복구해 주세요.')
+    try:
+        install_models(directory, progress)
+    except httpx.HTTPError as error:
+        raise ValueError('음성 모델을 다운로드하지 못했습니다. 인터넷 연결을 확인하고 다시 시도해 주세요.') from error
+    except OSError as error:
+        raise ValueError('음성 모델을 준비하지 못했습니다. 저장 공간과 폴더 권한을 확인해 주세요.') from error
     progress('음원 읽기')
     samples = decode(content)
     progress('화자 분리')
