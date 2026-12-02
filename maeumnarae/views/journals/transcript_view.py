@@ -17,6 +17,7 @@ from starlette.responses import Response, StreamingResponse
 from maeumnarae.core.database import DatabaseError
 from maeumnarae.core.secure_upload import SecureUpload
 from maeumnarae.repositories.journals.transcript_repo import Transcript, TranscriptRepository, plain_text, timestamp
+from maeumnarae.repositories.shared.deletion_repo import DeletionRepository
 from maeumnarae.services.transcription import MAX_AUDIO_BYTES
 from maeumnarae.views.shared.search_fields import search_input
 
@@ -30,6 +31,7 @@ class TranscriptView:
         self.source = b''
         self.draft = None
         self.busy = False
+        self.deleting = False
         self.ticket = 0
         self.table = None
         self.progress_dialog = None
@@ -56,12 +58,19 @@ class TranscriptView:
                         ui.button('새 축어록', icon='add', on_click=lambda: self.open(inline=True))
                     self.table = ui.table(columns=[
                         dict(name=k, label=v, field=k, align='left', sortable=True)
-                        for k, v in [('title', '제목'), ('filename', '녹음 파일'), ('name', '학생'), ('day', '상담일')]
-                    ], rows=[], row_key='id', pagination=10).classes('w-full').props(
+                        for k, v in [('title', '제목'), ('name', '학생'), ('day', '상담일')]
+                    ] + [dict(name='actions', label='', field='id', align='right')], rows=[], row_key='id', pagination=10).classes('w-full').props(
                         'flat no-data-label="저장된 축어록이 없습니다" no-results-label="검색 결과가 없습니다"')
                     with self.table.add_slot('top'):
                         search_input('축어록 검색').props('outlined dense clearable').classes('w-full').bind_value(self.table, 'filter')
                     self.table.on('rowClick', self.select_row, js_handler='(event, row) => emit(row.id)')
+                    self.table.add_slot('body-cell-actions', '''
+                        <q-td :props="props">
+                            <q-btn flat dense color="negative" icon="delete_outline" label="삭제"
+                                   aria-label="축어록 삭제" @click.stop="$parent.$emit('delete_transcript', props.row.id)" />
+                        </q-td>
+                    ''')
+                    self.table.on('delete_transcript', self.delete_transcript)
                     self.list_status = ui.label().props('role=status')
                 with ui.card().classes('w-full min-w-0 rounded-2xl shadow-sm p-6 gap-4'):
                     ui.label('축어록 내용').classes('text-xl font-bold')
@@ -90,6 +99,41 @@ class TranscriptView:
         if self.draft and self.draft.id == row['id']:
             return
         await self.open(row['counseling_id'], row['created_at'], key=row['id'], inline=True)
+
+    async def delete_transcript(self, event):
+        if self.deleting:
+            return
+        if self.busy:
+            ui.notify('진행 중인 작업이 끝난 후 삭제해 주세요.', type='warning')
+            return
+        row = next((row for row in self.table.rows if row['id'] == event.args), None)
+        if row is None:
+            return
+        self.deleting = True
+        dialog = None
+        try:
+            with ui.dialog().props('persistent') as dialog, ui.card().classes('max-w-lg p-6'):
+                ui.label('축어록 삭제').classes('text-xl font-bold')
+                ui.label(f'“{row["title"] or row["filename"]}”을(를) 삭제할까요?').classes('break-words')
+                ui.label('축어록과 저장된 녹음이 함께 삭제되며, 되돌릴 수 없습니다.')
+                if self.draft and self.draft.id == row['id'] and self.has_unsaved_changes():
+                    ui.label('현재 편집 중인 내용도 함께 닫힙니다.')
+                with ui.row().classes('w-full justify-end'):
+                    ui.button('취소', on_click=lambda: dialog.submit(False)).props('flat')
+                    ui.button('삭제 확인', on_click=lambda: dialog.submit(True)).props('color=negative')
+            if not await dialog:
+                return
+            await run.io_bound(DeletionRepository(self.repo.database).delete, 'transcript', row['id'])
+            if self.draft and self.draft.id == row['id']:
+                self.close()
+            await self.reload()
+            ui.notify('축어록을 삭제했습니다.', type='positive')
+        except DatabaseError as error:
+            ui.notify(str(error), type='negative')
+        finally:
+            self.deleting = False
+            if dialog is not None and not dialog.is_deleted:
+                dialog.delete()
 
     def close(self):
         self.ticket += 1
@@ -132,6 +176,8 @@ class TranscriptView:
         return True
 
     async def open(self, owner=None, created_at=None, on_draft=None, key=None, inline=False):
+        if self.deleting:
+            return
         if (self.source or self.draft) and not await self.dismiss():
             return
         self.close()
@@ -188,7 +234,7 @@ class TranscriptView:
             with ui.row().classes('w-full items-center'):
                 ui.label(self.draft.title).classes('text-2xl font-bold break-words')
             self.status = ui.label().props('role=status')
-            self.review = ui.column().classes('w-full')
+            self.review = ui.column().classes('w-full min-w-0 max-w-full')
             with ui.column().classes('w-full') as self.actions:
                 self.target = None
                 options = {0: '연결 없음'}
@@ -395,6 +441,45 @@ class TranscriptView:
         return ui.audio(route).classes('w-full')
 
     def render(self):
+        ui.add_css('''
+            .transcript-bubble,
+            .transcript-bubble .q-message-container,
+            .transcript-bubble .q-message-container > div,
+            .transcript-bubble .q-message-text,
+            .transcript-bubble .q-message-text-content {
+                min-width: 0;
+                max-width: 100%;
+                box-sizing: border-box;
+                overflow-wrap: anywhere;
+            }
+            .transcript-bubble .q-message-text-content {
+                width: 100%;
+            }
+            .transcript-inline-editor,
+            .transcript-inline-editor .q-field__inner,
+            .transcript-inline-editor .q-field__control,
+            .transcript-inline-editor .q-field__control-container,
+            .transcript-inline-editor .q-field__native {
+                font: inherit;
+                letter-spacing: inherit;
+                color: inherit;
+                line-height: inherit;
+            }
+            .transcript-inline-editor .q-field__control,
+            .transcript-inline-editor .q-field__control-container {
+                min-height: 0;
+                height: auto;
+                padding: 0;
+            }
+            .transcript-inline-editor textarea.q-field__native {
+                min-height: 1lh;
+                padding: 0;
+                margin: 0;
+                resize: none;
+                white-space: pre-wrap;
+                overflow-wrap: anywhere;
+            }
+        ''')
         draft = self.draft
         colors = ['blue-1', 'orange-1', 'purple-1', 'teal-1', 'pink-1', 'amber-1',
                   'cyan-1', 'lime-1', 'indigo-1', 'red-1', 'brown-1', 'blue-grey-1']
@@ -417,34 +502,42 @@ class TranscriptView:
                 color = 'green-2' if counselor else speaker_colors[key]
                 stamp = timestamp(row['start'])
                 with ui.chat_message(stamp=stamp, sent=counselor).props(
-                        f'bg-color={color} text-color=grey-10').classes('w-full') as bubble:
-                    with ui.column().classes('gap-1 min-w-0'):
+                        f'bg-color={color} text-color=grey-10').classes('transcript-bubble w-full min-w-0 max-w-full') as bubble:
+                    with ui.column().classes('gap-1 min-w-0 max-w-full'):
                         if row['overlap']:
                             ui.label('겹침 검토').classes('text-xs')
-                        with ui.element('div').classes('max-w-full'):
+                        with ui.element('div').classes('grid max-w-full').style(
+                                'width: max-content; min-width: 1ch; grid-template-columns: minmax(0, 1fr)'):
                             text = ui.label(row['text'] or '내용을 입력하세요.').classes(
-                                'inline whitespace-pre-wrap break-words cursor-text').props(
+                                'col-start-1 row-start-1 whitespace-pre-wrap cursor-text').style(
+                                    'overflow-wrap: anywhere').props(
                                     'tabindex=0 role=button aria-label="발화 내용 편집"')
 
-                        def edit_text(event, segment=row, label=text):
-                            segment['text'] = event.value
-                            label.set_text(event.value or '내용을 입력하세요.')
+                            def edit_text(event, segment=row, label=text):
+                                segment['text'] = event.value
+                                label.set_text(event.value or ' ')
 
-                        editor = ui.textarea(value=row['text'], on_change=edit_text).props(
-                            'autogrow outlined aria-label="발화 내용"').classes('w-full min-w-48')
-                        editor.set_visibility(False)
-                        editor.on('click.stop', js_handler='() => {}')
+                            # The hidden label sizes the grid while the editor fills it.
+                            editor = ui.textarea(value=row['text'], on_change=edit_text).props(
+                                'autogrow borderless dense hide-bottom-space aria-label="발화 내용"').classes(
+                                    'transcript-inline-editor col-start-1 row-start-1 w-0 min-w-full max-w-full')
+                            editor.set_visibility(False)
+                            editor.on('click.stop', js_handler='() => {}')
 
-                        def begin_edit(label=text, field=editor):
+                        def begin_edit(label=text, field=editor, segment=row):
                             if field.visible:
                                 return
-                            label.set_visibility(False)
+                            label.set_text(segment['text'] or ' ')
+                            label.classes(add='invisible')
+                            label.props('tabindex=-1 aria-hidden=true')
                             field.set_visibility(True)
                             field.run_method('focus')
 
-                        def finish_edit(label=text, field=editor):
+                        def finish_edit(label=text, field=editor, segment=row):
                             field.set_visibility(False)
-                            label.set_visibility(True)
+                            label.classes(remove='invisible')
+                            label.props('tabindex=0', remove='aria-hidden')
+                            label.set_text(segment['text'] or '내용을 입력하세요.')
 
                         text.on('click', begin_edit)
                         text.on('keydown.enter.stop.prevent', begin_edit)
@@ -477,7 +570,7 @@ class TranscriptView:
                     ui.select(options, value=role, label='화자 ' + key + ' 역할',
                               with_input=True, new_value_mode='add-unique',
                               on_change=lambda e, k=key: change_role(k, e.value or '')).classes('w-48 max-w-full')
-            with ui.column().classes('w-full gap-2'):
+            with ui.column().classes('w-full min-w-0 max-w-full gap-2'):
                 messages()
 
     def export(self):
@@ -485,7 +578,7 @@ class TranscriptView:
             ui.download(plain_text(self.draft).encode('utf-8'), Path(self.filename).stem + '-축어록.txt')
 
     async def save(self):
-        if self.busy or not self.draft:
+        if self.busy or self.deleting or not self.draft:
             return
         owner = (self.target.value or None) if self.target else self.owner
         self.busy = True
