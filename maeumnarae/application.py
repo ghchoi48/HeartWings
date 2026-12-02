@@ -101,6 +101,46 @@ def register_page(path: Path, *, native_window: bool = False) -> None:
             }
             .nicegui-content { flex: 1; min-height: 0; flex-wrap: nowrap; }
             .app-content > * { flex-shrink: 0; }
+            .app-content > .scrollable-card-page {
+                height: 100%;
+                min-height: 0;
+            }
+            /* 제목, 탭, 여백을 배치한 뒤 남은 높이를 카드까지 전달한다. */
+            .scrollable-card-page > .q-tab-panels,
+            .scrollable-card-page :is(.nicegui-column, .grid):has(.nicegui-card):not(.nicegui-card *) {
+                flex: 1 1 0;
+                min-height: 0;
+                align-self: stretch;
+            }
+            .scrollable-card-page .grid:has(.nicegui-card):not(.nicegui-card *) {
+                grid-auto-rows: minmax(0, auto);
+            }
+            .scrollable-card-page .grid:has(> .nicegui-column):not(.nicegui-card *) {
+                grid-auto-rows: minmax(0, 1fr);
+            }
+            .scrollable-card-page .nicegui-card {
+                --card-surface: #fff;
+                --scroll-shadow: rgb(15 23 42 / 24%);
+                max-height: 100%;
+                min-height: 0;
+                overflow-y: auto;
+                flex-wrap: nowrap;
+                /* 내용과 함께 움직이는 배경이 스크롤 끝에 닿은 쪽의 그림자를 가린다. */
+                background-image:
+                    linear-gradient(to bottom, var(--card-surface) 50%, transparent),
+                    linear-gradient(to top, var(--card-surface) 50%, transparent),
+                    linear-gradient(to bottom, var(--scroll-shadow), transparent),
+                    linear-gradient(to top, var(--scroll-shadow), transparent);
+                background-position: center top, center bottom, center top, center bottom;
+                background-size: 100% 20px, 100% 20px, 100% 10px, 100% 10px;
+                background-attachment: local, local, scroll, scroll;
+                background-repeat: no-repeat;
+            }
+            .scrollable-card-page .nicegui-card.q-dark {
+                --card-surface: var(--q-dark);
+                --scroll-shadow: rgb(203 213 225 / 20%);
+            }
+            .scrollable-card-page .nicegui-card > * { flex-shrink: 0; }
             .nicegui-drawer > .q-btn { flex-shrink: 0; }
             .app-sidebar {
                 padding: 16px 8px;

@@ -121,6 +121,9 @@ class AppLayout:
                                self.refresh_roster, auto_lock=self.auto_lock)
             self.panels['calendar'] = ui.column().classes('w-full')
             self.panels['statistics'] = ui.column().classes('w-full')
+            for name, panel in self.panels.items():
+                if name not in ('home', 'settings'):
+                    panel.classes('scrollable-card-page')
         self.navigate('home')
         with content:
             content.client.on_delete(self.calendar_window.stop)
