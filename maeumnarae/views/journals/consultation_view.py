@@ -28,6 +28,7 @@ STATUSES = {'scheduled': '예약', 'completed': '완료', 'cancelled': '취소'}
 
 class ConsultationView:
     def __init__(self, teachers: TeacherRepository):
+        self.transcripts = None
         self.teachers = teachers
         self.consultations = ConsultationRepository(teachers.database)
         self.log_request = 0
@@ -310,6 +311,8 @@ class ConsultationView:
             message = ui.label().classes('text-sm text-red-700')
             with ui.row().classes('w-full items-center'):
                 files = attachment_button(self.teachers.database, 'consultation', entry.id if entry else None)
+                if self.transcripts:
+                    self.transcripts.journal_buttons('자문', files)
                 ui.space()
                 cancel = ui.button('취소').props('flat')
                 save = ui.button('일지 저장', icon='save')

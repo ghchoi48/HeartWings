@@ -141,6 +141,52 @@ def register_page(path: Path, *, native_window: bool = False) -> None:
                 --scroll-shadow: rgb(203 213 225 / 20%);
             }
             .scrollable-card-page .nicegui-card > * { flex-shrink: 0; }
+            .scrollable-card-page .transcript-content-card {
+                overflow: hidden;
+                isolation: isolate;
+            }
+            .scrollable-card-page .transcript-content-card > .transcript-content-scroll {
+                flex-shrink: 1;
+                background: inherit;
+                isolation: isolate;
+            }
+            .transcript-content-scroll > * { flex-shrink: 0; }
+            @supports (timeline-scope: --transcript-scroll) and (animation-range: 0px 10px) {
+                .scrollable-card-page .transcript-content-card {
+                    background-image: none;
+                    timeline-scope: --transcript-scroll;
+                }
+                .transcript-content-scroll {
+                    scroll-timeline: --transcript-scroll block;
+                }
+                .transcript-content-card::before,
+                .transcript-content-card::after {
+                    content: '';
+                    position: absolute;
+                    inset-inline: 0;
+                    height: 10px;
+                    z-index: 1;
+                    pointer-events: none;
+                    opacity: 0;
+                    animation: transcript-scroll-shadow linear both;
+                    animation-timeline: --transcript-scroll;
+                }
+                .transcript-content-card::before {
+                    top: 0;
+                    background: linear-gradient(to bottom, var(--scroll-shadow), transparent);
+                    animation-range: 0px 10px;
+                }
+                .transcript-content-card::after {
+                    bottom: 0;
+                    background: linear-gradient(to top, var(--scroll-shadow), transparent);
+                    animation-range: calc(100% - 10px) 100%;
+                    animation-direction: reverse;
+                }
+                @keyframes transcript-scroll-shadow {
+                    from { opacity: 0; }
+                    to { opacity: 1; }
+                }
+            }
             .nicegui-drawer > .q-btn { flex-shrink: 0; }
             .app-sidebar {
                 padding: 16px 8px;

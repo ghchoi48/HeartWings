@@ -97,6 +97,38 @@ class TranscriptTests(unittest.TestCase):
         key = self.repo.list(entry.id)[0][0]
         self.assertEqual(self.repo.load(entry.id, key).title, self.draft.filename)
 
+    def test_create_and_relink_each_journal_type_atomically(self):
+        with self.db.session(write=True) as connection:
+            teacher = connection.execute("INSERT INTO teachers(name,created_at,updated_at) VALUES ('교사','now','now')").lastrowid
+            group = connection.execute("""INSERT INTO counseling_groups
+                (name,facilitator,participants,purpose,notes,created_at,updated_at)
+                VALUES ('집단','','','','','now','now')""").lastrowid
+        draft = self.draft
+        for kind, subject in [('개인상담', self.value.student_id), ('집단상담', group),
+                              ('특별교육', self.value.student_id), ('자문', teacher)]:
+            draft.id, draft.revision, owner, created = self.repo.link(
+                draft, kind, subject, None, title='새 일지', law='교원지위법')
+            _, journals, _, current = self.repo.link_options(draft.id)
+            journal = journals[kind][0]
+            self.assertEqual(current, (kind, journal['id']))
+            self.assertEqual([row['id'] for row in self.repo.journal_transcripts(kind, journal['id'])], [draft.id])
+            self.assertEqual(self.repo.load(journal['id'], draft.id, kind).id, draft.id)
+            self.assertEqual(journal['subject'], subject)
+            self.assertEqual(self.repo.overview()[0]['created_at'], created)
+            stale = self.repo.load(owner, draft.id)
+            draft.id, draft.revision, _, _ = self.repo.link(draft, kind, subject, journal['id'], created)
+            with self.assertRaises(ConflictError):
+                self.repo.link(stale, kind, subject, None, title='롤백', law='교원지위법')
+            self.assertEqual(len(self.repo.link_options(draft.id)[1][kind]), 1)
+        self.repo.save(None, None, draft)
+        backup = create_partial_backup(self.db, 'counseling_school')
+        restore_partial_backup(self.db, backup, 'demo-only', 'counseling_school')
+        restored = TranscriptRepository(Database('demo-only', self.path))
+        self.assertEqual(restored.link_options(draft.id)[3], current)
+        with restored.database.session(write=True) as connection:
+            connection.execute('DELETE FROM consultations WHERE id=?', (current[1],))
+        self.assertIsNone(restored.link_options(draft.id)[3])
+
     def test_independent_transcript_link_change_and_unlink(self):
         key = self.repo.save(None, None, self.draft)
         draft = self.repo.load(None, key)

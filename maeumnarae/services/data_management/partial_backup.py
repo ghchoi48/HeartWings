@@ -266,7 +266,7 @@ def restore_partial_backup(database: Database, content: bytes, password: str, ki
                     raise DatabaseError('부분 백업 파일이 손상되었습니다.')
                 rows = connection.execute('SELECT format,version,schema_version,kind,created_at,payload FROM partial_backup').fetchall()
                 if len(rows) != 1 or tuple(rows[0][:4]) not in {
-                        (FORMAT, 1, 5, kind), (FORMAT, 2, 6, kind), (FORMAT, 2, 7, kind), (FORMAT, 2, SCHEMA_VERSION, kind)}:
+                        (FORMAT, 1, 5, kind), *((FORMAT, 2, v, kind) for v in range(6, SCHEMA_VERSION + 1))}:
                     raise DatabaseError('백업 종류 또는 버전이 맞지 않습니다.')
                 has_audio = rows[0][1] == 2 and kind == 'counseling_school'
                 if has_audio != (('table', 'transcript_audio') in objects):
@@ -277,6 +277,9 @@ def restore_partial_backup(database: Database, content: bytes, password: str, ki
                         transcript.append(transcript[2])
                 if rows[0][1] == 1 and kind == 'counseling_school':
                     data.update(transcripts=[], transcript_audio=[])
+                if rows[0][2] < 9 and kind == 'counseling_school':
+                    for transcript in data['transcripts']:
+                        transcript.extend([None, None, None])
             _validate(data, kind)
             # 업로드 DDL을 실행하지 않고 앱 스키마의 암호화 임시 DB로 제약 조건을 검증한다.
             staging = Database(password, Path(directory) / 'validated.db')

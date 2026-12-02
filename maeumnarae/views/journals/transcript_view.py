@@ -19,6 +19,7 @@ from maeumnarae.core.secure_upload import SecureUpload
 from maeumnarae.repositories.journals.transcript_repo import Transcript, TranscriptRepository, plain_text, timestamp
 from maeumnarae.repositories.shared.deletion_repo import DeletionRepository
 from maeumnarae.services.transcription import MAX_AUDIO_BYTES
+from maeumnarae.views.journals.transcript_link_dialog import choose_journal_link
 from maeumnarae.views.shared.search_fields import search_input
 
 MIME = {'.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4'}
@@ -31,21 +32,20 @@ class TranscriptView:
         self.source = b''
         self.draft = None
         self.busy = False
+        self.generating = False
         self.deleting = False
         self.ticket = 0
         self.table = None
         self.progress_dialog = None
         self.upload_revision = 0
         self.saved_state = None
-        self.target = None
 
-    def review_state(self, draft, owner):
-        return deepcopy((owner, draft.title, draft.roles, draft.segments))
+    def review_state(self, draft):
+        return deepcopy((draft.title, draft.roles, draft.segments))
 
     def has_unsaved_changes(self):
         if self.draft is not None:
-            owner = (self.target.value or None) if self.target is not None else self.owner
-            return self.draft.id is None or self.review_state(self.draft, owner) != self.saved_state
+            return self.draft.id is None or self.review_state(self.draft) != self.saved_state
         return bool(self.source)
 
     def build(self):
@@ -55,10 +55,14 @@ class TranscriptView:
                 with ui.card().classes('w-full min-w-0 rounded-2xl shadow-sm p-5'):
                     with ui.row().classes('w-full items-center justify-between'):
                         ui.label('축어록 목록').classes('text-xl font-bold')
-                        ui.button('새 축어록', icon='add', on_click=lambda: self.open(inline=True))
+                        ui.button('새 축어록', icon='add', on_click=lambda: self.open(inline=True)).bind_visibility_from(
+                            self, 'generating', value=False)
+                        with ui.button().props('disable aria-label="작업 중"').bind_visibility_from(self, 'generating'):
+                            ui.spinner(size='1em', color='white').classes('q-mr-sm')
+                            ui.label('작업 중')
                     self.table = ui.table(columns=[
                         dict(name=k, label=v, field=k, align='left', sortable=True)
-                        for k, v in [('title', '제목'), ('name', '학생'), ('day', '상담일')]
+                        for k, v in [('title', '제목'), ('name', '대상'), ('day', '상담일')]
                     ] + [dict(name='actions', label='', field='id', align='right')], rows=[], row_key='id', pagination=10).classes('w-full').props(
                         'flat no-data-label="저장된 축어록이 없습니다" no-results-label="검색 결과가 없습니다"')
                     with self.table.add_slot('top'):
@@ -72,13 +76,18 @@ class TranscriptView:
                     ''')
                     self.table.on('delete_transcript', self.delete_transcript)
                     self.list_status = ui.label().props('role=status')
-                with ui.card().classes('w-full min-w-0 rounded-2xl shadow-sm p-6 gap-4'):
-                    ui.label('축어록 내용').classes('text-xl font-bold')
-                    ui.separator()
-                    self.details = ui.column().classes('w-full')
-                    with self.details:
-                        ui.label('왼쪽 목록에서 축어록을 선택해 주세요.').classes('text-slate-500')
+                with ui.card().classes('transcript-content-card w-full min-w-0 rounded-2xl shadow-sm p-0'):
+                    with ui.column().classes('transcript-content-scroll w-full min-h-0 flex-nowrap overflow-y-auto p-6 gap-4'):
+                        self.details = ui.column().classes('w-full')
+                        self.show_empty_details()
         ui.timer(0, self.reload, once=True)
+
+    def show_empty_details(self):
+        self.details.clear()
+        with self.details:
+            ui.label('축어록 내용').classes('text-xl font-bold')
+            ui.separator()
+            ui.label('왼쪽 목록에서 축어록을 선택해 주세요.').classes('text-slate-500')
 
     async def reload(self):
         try:
@@ -149,15 +158,15 @@ class TranscriptView:
         self.source = b''
         self.draft = None
         self.saved_state = None
-        self.target = None
         self.busy = False
+        self.generating = False
         if self.dialog and not self.dialog.is_deleted:
             self.dialog.close()
             self.dialog.delete()
         self.dialog = None
         self.on_draft = None
         if self.table is not None and not self.details.is_deleted:
-            self.details.clear()
+            self.show_empty_details()
 
     async def dismiss(self):
         if self.busy and self.draft and not self.process:
@@ -175,34 +184,90 @@ class TranscriptView:
         self.close()
         return True
 
-    async def open(self, owner=None, created_at=None, on_draft=None, key=None, inline=False):
-        if self.deleting:
+    def journal_buttons(self, kind, files):
+        database = self.repo.database
+        checked = None
+
+        async def refresh(*, force=False):
+            nonlocal checked
+            owner = files.repository.record_id
+            state = (owner, database.shared_write_revision)
+            if not force and state == checked:
+                return
+            rows = await run.io_bound(self.repo.journal_transcripts, kind, owner) if owner is not None else []
+            if files.is_deleted or files.repository.record_id != owner:
+                return
+            checked = state
+            create.set_visibility(not rows)
+            saved.set_visibility(bool(rows))
+            return rows
+
+        async def clicked(event):
+            owner = files.repository.record_id
+            try:
+                rows = await refresh(force=True)
+                if rows is None or not event.sender.visible:
+                    return
+                if not rows:
+                    await self.open()
+                    return
+                row = rows[0]
+                if len(rows) > 1:
+                    with ui.dialog() as chooser, ui.card():
+                        ui.label('저장된 축어록')
+                        for item in rows:
+                            ui.button(item['title'], on_click=lambda item=item: chooser.submit(item))
+                        ui.button('닫기', on_click=chooser.close)
+                    try:
+                        row = await chooser
+                    finally:
+                        if not chooser.is_deleted:
+                            chooser.delete()
+                if row and not files.is_deleted:
+                    await self.open(owner, row['created_at'], key=row['id'], journal_kind=kind)
+            except DatabaseError as error:
+                ui.notify(str(error), type='negative')
+
+        async def check_links():
+            try:
+                await refresh()
+            except DatabaseError:
+                if not files.is_deleted:
+                    create.set_visibility(False)
+                    saved.set_visibility(False)
+
+        create = ui.button('녹음에서 축어록 만들기', icon='graphic_eq', on_click=clicked).props('outline')
+        saved = ui.button('저장된 축어록', icon='description', on_click=clicked).props('outline')
+        create.set_visibility(files.repository.record_id is None)
+        saved.set_visibility(False)
+        ui.timer(1, check_links, immediate=True)
+
+    async def open(self, owner=None, created_at=None, on_draft=None, key=None, inline=False, journal_kind='개인상담'):
+        if self.busy or self.deleting:
             return
         if (self.source or self.draft) and not await self.dismiss():
             return
         self.close()
         self.inline = inline
         ticket = self.ticket
-        self.owner, self.created_at, self.on_draft = owner, created_at, on_draft
+        self.owner = owner if journal_kind == '개인상담' else None
+        self.created_at, self.on_draft = created_at, on_draft
         self.filename = ''
         try:
             if key is not None:
-                draft = await run.io_bound(self.repo.load, owner, key)
+                draft = await run.io_bound(self.repo.load, owner, key, journal_kind)
                 if ticket != self.ticket:
                     return
                 self.draft = draft
                 self.source, self.filename = draft.audio, draft.filename
-                self.saved_state = self.review_state(draft, owner)
-            choices = await run.io_bound(self.repo.destinations)
+                self.saved_state = self.review_state(draft)
         except DatabaseError as error:
             ui.notify(str(error), type='negative')
             return
         if ticket != self.ticket or self.repo.database.is_locked:
             return
-        self.targets = {row['id']: row['created_at'] for row in choices}
-        self.choices = choices
         if not self.draft:
-            with ui.dialog().props('persistent') as self.dialog, ui.card().classes('w-full max-w-xl p-6 gap-4'):
+            with ui.context.client.content, ui.dialog().props('persistent') as self.dialog, ui.card().classes('w-full max-w-xl p-6 gap-4'):
                 ui.label('새 축어록').classes('text-2xl font-bold')
                 self.title_input = ui.input('축어록 제목').props('outlined maxlength=200').classes('w-full')
                 ui.label('음성 모델이 없으면 변환을 시작할 때 자동으로 다운로드합니다. 녹음은 이 기기에서 처리합니다.')
@@ -221,8 +286,6 @@ class TranscriptView:
         self.build_review()
 
     def build_review(self):
-        choices = self.choices
-        owner, on_draft = self.owner, self.on_draft
         if self.inline:
             self.details.clear()
             container = self.details
@@ -231,24 +294,45 @@ class TranscriptView:
                 container = ui.card().classes('w-full max-w-5xl mx-auto')
             self.dialog.open()
         with container:
-            with ui.row().classes('w-full items-center'):
-                ui.label(self.draft.title).classes('text-2xl font-bold break-words')
+            with ui.row().classes('w-full items-center justify-between'):
+                ui.label(self.draft.title).classes('min-w-0 flex-1 text-2xl font-bold break-words')
+                ui.button('상담 일지 연결', icon='link', on_click=self.link_journal).props('outline')
             self.status = ui.label().props('role=status')
             self.review = ui.column().classes('w-full min-w-0 max-w-full')
-            with ui.column().classes('w-full') as self.actions:
-                self.target = None
-                options = {0: '연결 없음'}
-                for row in choices:
-                    local = datetime.fromisoformat(row['starts_at']).astimezone(timezone(timedelta(hours=9)))
-                    options[row['id']] = f'{row["name"]} · {row["case_title"]} · {local:%Y-%m-%d %H:%M} · {row["title"]} (#{row["id"]})'
-                self.target = ui.select(options, value=owner or 0, label='연결할 상담 일지', with_input=True).classes('w-full')
-                with ui.row():
-                    ui.button('TXT 내보내기', on_click=self.export)
-                    ui.button('변경 내용 저장', on_click=self.save)
-            self.actions.set_visibility(bool(self.draft))
-            if self.draft:
-                self.render()
+            with ui.row():
+                ui.button('TXT 내보내기', on_click=self.export)
+                ui.button('변경 내용 저장', on_click=self.save)
+            self.render()
 
+    async def link_journal(self):
+        if self.busy or self.deleting or not self.draft:
+            return
+        ticket = self.ticket
+        self.busy = True
+        try:
+            options = await run.io_bound(self.repo.link_options, self.draft.id)
+            if ticket != self.ticket:
+                return
+            selection = await choose_journal_link(options, self.draft.title)
+            if selection is None or ticket != self.ticket:
+                return
+            draft = deepcopy(self.draft)
+            key, revision, owner, created_at = await run.io_bound(self.repo.link, draft, **selection)
+            if ticket != self.ticket:
+                return
+            if draft.id is None:
+                self.saved_state = self.review_state(draft)
+            self.draft.id, self.draft.revision = key, revision
+            self.owner, self.created_at = owner, created_at
+            self.status.text = '일지 연결을 저장했습니다.' if selection['kind'] else '일지 연결을 해제했습니다.'
+            ui.notify(self.status.text, type='positive')
+            await self.reload()
+        except (DatabaseError, ValueError) as error:
+            if ticket == self.ticket:
+                ui.notify(str(error), type='negative')
+        finally:
+            if ticket == self.ticket:
+                self.busy = False
 
     def remove_upload(self):
         self.upload_revision += 1
@@ -287,6 +371,7 @@ class TranscriptView:
             return
         ticket = self.ticket
         self.busy = True
+        self.generating = True
         self.worker_error = False
         speakers = self.count.value
         self.input_status = self.status
@@ -307,7 +392,9 @@ class TranscriptView:
             elapsed_timer = ui.timer(1, update_elapsed)
             self.finish_button = ui.button('파일 유지하고 다시 시도', on_click=self.retry).props('outline')
             self.finish_button.set_visibility(False)
-            ui.button('작업 취소', on_click=self.dismiss).props('flat')
+            with ui.row().classes('w-full justify-end'):
+                ui.button('숨기기', on_click=self.progress_dialog.close).bind_visibility_from(self, 'generating')
+                ui.button('작업 취소', on_click=self.dismiss).props('flat')
         self.progress_dialog.open()
         args = [sys.executable]
         if not getattr(sys, 'frozen', False):
@@ -345,10 +432,14 @@ class TranscriptView:
                 update_elapsed()
             if self.ticket == ticket:
                 self.busy = False
+                self.generating = False
                 self.process = None
                 if not self.draft:
                     self.progress_bar.props(remove='indeterminate')
                     self.finish_button.set_visibility(True)
+                    if not self.progress_dialog.value:
+                        ui.notify(self.status.text, type='negative')
+                        self.progress_dialog.open()
 
     def retry(self):
         if self.busy:
@@ -380,16 +471,25 @@ class TranscriptView:
                     draft.revision = 1
                     self.owner = None
                     self.on_draft = None
-                    self.saved_state = self.review_state(draft, None)
+                    self.created_at = None
+                    self.saved_state = self.review_state(draft)
                     saved = True
                 except DatabaseError:
                     saved = False
                 if ticket != self.ticket or self.repo.database.is_locked:
                     return
+                if not self.progress_dialog.value:
+                    self.inline = True
+                client = self.progress_dialog.client
                 self.progress_dialog.delete()
                 self.progress_dialog = None
                 self.dialog.delete()
-                self.build_review()
+                with client.content:
+                    self.build_review()
+                    if saved:
+                        ui.notify('축어록 생성이 완료되어 자동 저장했습니다.', type='positive')
+                    else:
+                        ui.notify('축어록 생성은 완료했지만 자동 저장에 실패했습니다. 축어록 내용에서 다시 저장해 주세요.', type='warning')
                 self.status.text = ('축어록이 자동 저장되었습니다. 상담 일지 연결과 내용을 검토해 주세요.'
                                     if saved else '자동 저장에 실패했습니다. 변경 내용 저장 버튼으로 다시 시도해 주세요.')
                 if self.table is not None:
@@ -580,14 +680,13 @@ class TranscriptView:
     async def save(self):
         if self.busy or self.deleting or not self.draft:
             return
-        owner = (self.target.value or None) if self.target else self.owner
         self.busy = True
         ticket = self.ticket
         draft = deepcopy(self.draft)
         draft.audio = self.source
-        saved_state = self.review_state(draft, owner)
+        saved_state = self.review_state(draft)
         try:
-            key = await run.io_bound(self.repo.save, owner, self.targets.get(owner), draft)
+            key = await run.io_bound(self.repo.save, self.owner, self.created_at, draft)
             draft.id = key
             draft.revision += 1
             if self.ticket == ticket:
@@ -595,8 +694,6 @@ class TranscriptView:
                 self.draft.revision = draft.revision
                 self.saved_state = saved_state
                 ui.notify('축어록을 저장했습니다.')
-                self.owner = owner
-                self.created_at = self.targets.get(owner)
                 self.status.text = '축어록을 저장했습니다.'
                 if self.table is not None:
                     await self.reload()

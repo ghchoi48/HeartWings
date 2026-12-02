@@ -1,8 +1,27 @@
 """Session-scoped transcripts, optimistic edits and optional encrypted audio chunks."""
 from dataclasses import dataclass
+from datetime import datetime
 import json
+from typing import NamedTuple
 
 from maeumnarae.core.database import ConflictError, NotFoundError
+from maeumnarae.core.models import CounselingInput, GroupLogInput, ConsultationInput, SpecialEducationInput
+from maeumnarae.repositories.shared._support import now_text, values
+
+
+class JournalType(NamedTuple):
+    table: str
+    link: str
+    subjects: str
+    subject_id: str
+
+
+JOURNALS = {
+    '개인상담': JournalType('counseling', 'counseling_id', 'students', 'student_id'),
+    '집단상담': JournalType('group_counseling_logs', 'group_log_id', 'counseling_groups', 'group_id'),
+    '특별교육': JournalType('special_education_logs', 'special_log_id', 'students', 'student_id'),
+    '자문': JournalType('consultations', 'consultation_id', 'teachers', 'teacher_id'),
+}
 
 
 @dataclass
@@ -49,21 +68,113 @@ class TranscriptRepository:
                    FROM counseling c JOIN students s ON s.id=c.student_id
                    JOIN counseling_cases k ON k.id=c.case_id ORDER BY c.starts_at DESC, c.id DESC''')]
 
+    def link_options(self, key):
+        with self.database.session() as connection:
+            links = connection.execute('SELECT counseling_id,group_log_id,special_log_id,consultation_id '
+                                       'FROM transcripts WHERE id=?', (key,)).fetchone()
+            subjects = {}
+            sessions = {}
+            cases = {}
+            current = None
+            for kind, spec in JOURNALS.items():
+                subjects[kind] = {row['id']: f"{row['name']} (#{row['id']})" for row in connection.execute(
+                    f'SELECT id,name FROM {spec.subjects} ORDER BY name,id')}
+                sessions[kind] = [dict(row) for row in connection.execute(
+                    f'SELECT id,{spec.subject_id} AS subject,title,starts_at,created_at FROM {spec.table} '
+                    'ORDER BY starts_at DESC,id DESC')]
+                if links and links[spec.link] is not None:
+                    current = (kind, links[spec.link])
+            for kind, table in [('개인상담', 'counseling_cases'), ('특별교육', 'special_educations')]:
+                cases[kind] = [dict(row) for row in connection.execute(
+                    f'SELECT id,student_id,title FROM {table} ORDER BY id DESC')]
+            return subjects, sessions, cases, current
+
     def overview(self):
+        joins = ' '.join(f'LEFT JOIN {s.table} ON {s.table}.id=t.{s.link} '
+                         f'LEFT JOIN {s.subjects} AS s_{s.link} ON s_{s.link}.id={s.table}.{s.subject_id}'
+                         for s in JOURNALS.values())
+        names = ','.join(f's_{s.link}.name' for s in JOURNALS.values())
+        starts = ','.join(f'{s.table}.starts_at' for s in JOURNALS.values())
+        created = ','.join(f'{s.table}.created_at' for s in JOURNALS.values())
         with self.database.session() as connection:
             return [dict(row) for row in connection.execute(
-                '''SELECT t.id, t.title, t.filename, t.counseling_id, c.created_at, c.starts_at, s.name
-                   FROM transcripts t LEFT JOIN counseling c ON c.id=t.counseling_id
-                   LEFT JOIN students s ON s.id=c.student_id ORDER BY t.id DESC''')]
+                f'''SELECT t.id,t.title,t.filename,t.counseling_id,coalesce({created}) AS created_at,
+                           coalesce({starts}) AS starts_at,coalesce({names}) AS name
+                    FROM transcripts t {joins} ORDER BY t.id DESC''')]
+
+    def link(self, draft, kind, subject, journal, created_at=None, *, title='', case=None, law=None):
+        """일지 생성과 연결 변경을 같은 트랜잭션으로 커밋한다."""
+        with self.database.session(write=True, topic='journal') as connection:
+            links = {spec.link: None for spec in JOURNALS.values()}
+            if kind is not None:
+                spec = JOURNALS[kind]
+                if journal is None:
+                    journal, created_at = self._new_journal(connection, kind, subject, title, case, law)
+                elif not connection.execute(
+                        f'SELECT 1 FROM {spec.table} WHERE id=? AND {spec.subject_id}=? AND created_at=?',
+                        (journal, subject, created_at)).fetchone():
+                    raise NotFoundError('선택한 일지가 변경되었거나 삭제되었습니다.')
+                links[spec.link] = journal
+            key = draft.id
+            revision = draft.revision
+            if key is None:
+                key = insert_transcript(connection, None, draft)
+                revision = 1
+            assignments = ','.join(f'{column}=?' for column in links)
+            updated = connection.execute(f'UPDATE transcripts SET {assignments},revision=revision+1 '
+                                         'WHERE id=? AND revision=?', (*links.values(), key, revision))
+            if not updated.rowcount:
+                raise ConflictError('축어록이 변경되었습니다. 다시 열어 주세요.')
+            return key, revision + 1, links['counseling_id'], created_at
+
+    @staticmethod
+    def _new_journal(connection, kind, subject, title, case, law):
+        now = now_text()
+        common = dict(title=title, starts_at=datetime.fromisoformat(now), status='completed')
+        if kind in ('개인상담', '특별교육'):
+            table = 'counseling_cases' if kind == '개인상담' else 'special_educations'
+            if case is None:
+                if kind == '개인상담':
+                    case = connection.execute("INSERT INTO counseling_cases(student_id,title,created_at,updated_at) "
+                                              "VALUES (?,'기본 상담 사례',?,?)", (subject, now, now)).lastrowid
+                else:
+                    entry = SpecialEducationInput(student_id=subject, title=title, law=law)
+                    case = connection.execute('INSERT INTO special_educations(student_id,title,law,created_at,updated_at) '
+                                              'VALUES (?,?,?,?,?)', (subject, entry.title, entry.law, now, now)).lastrowid
+            elif not connection.execute(f'SELECT 1 FROM {table} WHERE id=? AND student_id=?', (case, subject)).fetchone():
+                raise NotFoundError('선택한 사례가 변경되었거나 삭제되었습니다.')
+            data = values(CounselingInput(student_id=subject, case_id=case, category=kind, content_format='html', **common))
+            if kind == '특별교육':
+                del data['private_note_html']
+        elif kind == '집단상담':
+            data = values(GroupLogInput(group_id=subject, **common))
+            data['attendance'] = json.dumps(data['attendance'])
+        else:
+            data = values(ConsultationInput(teacher_id=subject, **common))
+        data.update(created_at=now, updated_at=now)
+        columns = ','.join(data)
+        params = ','.join('?' for _ in data)
+        key = connection.execute(f'INSERT INTO {JOURNALS[kind].table} ({columns}) VALUES ({params})',
+                                 tuple(data.values())).lastrowid
+        return key, now
 
     def list(self, owner):
         with self.database.session() as connection:
             return [(row[0], row[1]) for row in connection.execute(
                 'SELECT id,filename FROM transcripts WHERE counseling_id=? ORDER BY id', (owner,))]
 
-    def load(self, owner, key):
+    def journal_transcripts(self, kind, owner):
+        spec = JOURNALS[kind]
         with self.database.session() as connection:
-            row = connection.execute('SELECT * FROM transcripts WHERE id=? AND counseling_id IS ?', (key, owner)).fetchone()
+            return [dict(row) for row in connection.execute(
+                f'''SELECT t.id,coalesce(nullif(t.title,''),t.filename) AS title,j.created_at
+                    FROM transcripts t JOIN {spec.table} j ON j.id=t.{spec.link}
+                    WHERE j.id=? ORDER BY t.id''', (owner,))]
+
+    def load(self, owner, key, kind='개인상담'):
+        with self.database.session() as connection:
+            column = JOURNALS[kind].link
+            row = connection.execute(f'SELECT * FROM transcripts WHERE id=? AND {column} IS ?', (key, owner)).fetchone()
             if row is None:
                 raise NotFoundError('축어록을 찾을 수 없습니다.')
             audio = b''.join(part[0] for part in connection.execute(

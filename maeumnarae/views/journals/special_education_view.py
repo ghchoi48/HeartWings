@@ -371,6 +371,8 @@ class SpecialEducationView(CounselingView):
                 field.on_value_change(lambda: message.set_text(''))
             with ui.row().classes('w-full items-center'):
                 files = attachment_button(self.counseling.database, 'special_log', entry.id if entry else None)
+                if self.transcripts:
+                    self.transcripts.journal_buttons('특별교육', files)
                 ui.space()
                 cancel = ui.button('취소').props('flat')
                 save = ui.button('일지 저장', icon='save')

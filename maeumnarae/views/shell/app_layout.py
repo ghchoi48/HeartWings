@@ -128,7 +128,7 @@ class AppLayout:
                 self.transcripts.build()
             self.panels['statistics'] = ui.column().classes('w-full')
             for name, panel in self.panels.items():
-                if name not in ('home', 'settings'):
+                if name not in ('home', 'settings', 'statistics'):
                     panel.classes('scrollable-card-page')
         self.navigate('home')
         with content:
@@ -152,8 +152,6 @@ class AppLayout:
 
     def clear_transcripts(self):
         self.transcripts.close()
-        if self.counseling_view:
-            self.counseling_view.pending_transcripts.clear()
 
     async def refresh_roster(self, kind: str) -> None:
         if kind == 'legacy':
@@ -246,10 +244,12 @@ class AppLayout:
         if page == 'groups' and self.group_view is None:
             with self.panels['groups']:
                 self.group_view = GroupCounselingView(GroupCounselingRepository(self.counseling.database), self.refresh_group_timeline)
+                self.group_view.transcripts = self.transcripts
                 self.group_view.build()
         if page == 'special_education' and self.special_education_view is None:
             with self.panels['special_education']:
                 self.special_education_view = SpecialEducationView(self.students, self.refresh_student_timeline)
+                self.special_education_view.transcripts = self.transcripts
                 self.special_education_view.build()
         if page == 'calendar' and self.calendar_view is None:
             with self.panels['calendar']:
@@ -263,6 +263,7 @@ class AppLayout:
         if page == 'consultation' and self.consultation_view is None:
             with self.panels['consultation']:
                 self.consultation_view = ConsultationView(TeacherRepository(self.students.database))
+                self.consultation_view.transcripts = self.transcripts
                 self.consultation_view.build()
         if page == 'education_events' and self.education_event_view is None:
             with self.panels['education_events']:

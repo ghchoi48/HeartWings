@@ -30,6 +30,7 @@ from maeumnarae.views.journals.counseling_view import KST, STATUSES
 class GroupCounselingView:
     def __init__(self, repository: GroupCounselingRepository,
                  on_saved: Callable[[], Awaitable[None]] | None = None):
+        self.transcripts = None
         self.repository = repository
         self.students = StudentRepository(repository.database)
         self.on_saved = on_saved
@@ -329,6 +330,8 @@ class GroupCounselingView:
                     with ui.row().classes('w-full items-center'):
                         if log:
                             files = attachment_button(self.repository.database, 'group_log', entry.id if entry else None)
+                            if self.transcripts:
+                                self.transcripts.journal_buttons('집단상담', files)
                         ui.space()
                         cancel_button = ui.button('취소').props('flat')
                         save_button = ui.button('저장', icon='save')

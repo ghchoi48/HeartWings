@@ -10,13 +10,18 @@ from threading import Lock, RLock
 from weakref import WeakValueDictionary
 from maeumnarae.core.models import SchoolSettings, current_school_year
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 TRANSCRIPT_SCHEMA = (
     """CREATE TABLE transcripts (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         counseling_id INTEGER REFERENCES counseling(id) ON DELETE SET NULL,
         filename TEXT NOT NULL, roles TEXT NOT NULL, segments TEXT NOT NULL,
-        revision INTEGER NOT NULL DEFAULT 1, title TEXT NOT NULL DEFAULT '')""",
+        revision INTEGER NOT NULL DEFAULT 1, title TEXT NOT NULL DEFAULT '',
+        group_log_id INTEGER REFERENCES group_counseling_logs(id) ON DELETE SET NULL,
+        special_log_id INTEGER REFERENCES special_education_logs(id) ON DELETE SET NULL,
+        consultation_id INTEGER REFERENCES consultations(id) ON DELETE SET NULL,
+        CHECK ((counseling_id IS NOT NULL) + (group_log_id IS NOT NULL)
+             + (special_log_id IS NOT NULL) + (consultation_id IS NOT NULL) <= 1))""",
     """CREATE INDEX transcripts_by_counseling ON transcripts(counseling_id)""",
     """CREATE TABLE transcript_audio (
         transcript_id INTEGER NOT NULL REFERENCES transcripts(id) ON DELETE CASCADE,
@@ -723,7 +728,9 @@ class Database:
             if version == SCHEMA_VERSION:
                 connection.execute(SCHOOL_CALENDAR_SCHEMA)
                 return
-            if version in (6, 7):
+            if version in (6, 7, 8):
+                sequence = (connection.execute("SELECT seq FROM sqlite_sequence WHERE name='transcripts'").fetchone()
+                            if version == 8 else None)
                 if version == 6:
                     connection.execute("ALTER TABLE transcripts ADD COLUMN title TEXT NOT NULL DEFAULT ''")
                     connection.execute('UPDATE transcripts SET title=filename')
@@ -731,8 +738,12 @@ class Database:
                 connection.execute('DROP TABLE transcripts')
                 connection.execute(TRANSCRIPT_SCHEMA[0])
                 connection.execute(TRANSCRIPT_SCHEMA[1])
-                connection.execute('INSERT INTO transcripts SELECT * FROM transcript_copy')
+                connection.execute('''INSERT INTO transcripts(id,counseling_id,filename,roles,segments,revision,title)
+                                      SELECT id,counseling_id,filename,roles,segments,revision,title FROM transcript_copy''')
                 connection.execute('DROP TABLE transcript_copy')
+                if sequence:
+                    connection.execute("UPDATE sqlite_sequence SET seq=max(seq,?) WHERE name='transcripts'", (sequence[0],))
+                connection.execute(SCHOOL_CALENDAR_SCHEMA)
                 connection.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')
                 return
             if version in (1, 2, 3, 4, 5):
