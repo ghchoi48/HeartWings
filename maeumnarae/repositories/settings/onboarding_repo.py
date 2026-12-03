@@ -15,7 +15,7 @@ class OnboardingRepository:
             return row['step'] if row else None
 
     def save(self, step):
-        if step not in ('school', 'choice', 'legacy', 'roster', 'welcome', 'complete'):
+        if step not in ('school', 'choice', 'legacy', 'roster', 'year', 'welcome', 'complete'):
             raise ValueError('잘못된 최초 설정 단계입니다.')
         with self.database.session(write=True) as connection:
             connection.execute('UPDATE onboarding_state SET step=? WHERE id=1', (step,))

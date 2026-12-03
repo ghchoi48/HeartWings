@@ -6,6 +6,19 @@ from contextlib import contextmanager
 from nicegui import ui
 
 
+def action_card(title, icon, description, on_click):
+    with ui.button(on_click=on_click, color=None).props('flat no-caps align=left').classes(
+        'w-full rounded-2xl border border-slate-200 bg-white p-6 shadow-sm'
+    ) as button:
+        with ui.row().classes('w-full flex-nowrap items-center gap-4 text-left'):
+            ui.icon(icon, size='26px').classes('text-primary')
+            with ui.column().classes('min-w-0 flex-1 gap-1'):
+                ui.label(title).classes('text-xl font-bold text-slate-800')
+                ui.label(description).classes('text-sm font-normal text-slate-500')
+            ui.icon('chevron_right').classes('text-slate-500')
+    return button
+
+
 @contextmanager
 def settings_card(title: str, icon: str, description: str,
                   badge: str | None = None, *, collapsible: bool = False) -> Iterator[None]:

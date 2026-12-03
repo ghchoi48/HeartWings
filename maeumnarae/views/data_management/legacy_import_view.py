@@ -1,6 +1,6 @@
 """XLSB 이관 옵션, 미리보기 및 명시적 저장."""
 
-from maeumnarae.views.shared.settings_card import settings_card
+from maeumnarae.views.shared.settings_card import action_card
 from maeumnarae.views.shared.time_inputs import storage_time, time_input
 
 from maeumnarae.core.secure_upload import SecureUpload
@@ -41,13 +41,11 @@ class LegacyImportView:
         self.special_laws = {}
         self.saved_periods = self.repository.load_period_times() if database is not None else {}
 
-    def build(self, *, collapsible: bool = False):
-        if collapsible:
-            with settings_card('울산형 상담 기록 가져오기', 'drive_folder_upload',
-                               '기존 울산형 엑셀 파일의 인적사항과 상담 기록을 마음나래에 추가합니다.',
-                               collapsible=True):
-                ui.label('파일을 검사하고 내용을 확인한 뒤 가져옵니다. 기존 기록은 유지됩니다.').classes('text-sm text-slate-500')
-                self.open_button = ui.button('파일 가져오기', icon='drive_folder_upload', on_click=self.open_workspace)
+    def build(self, *, as_dialog: bool = False):
+        if as_dialog:
+            self.open_button = action_card('울산형 상담 기록 가져오기', 'drive_folder_upload',
+                                           '기존 울산형 엑셀 파일의 인적사항과 상담 기록을 마음나래에 추가합니다.',
+                                           self.open_workspace).props('aria-haspopup=dialog')
             with ui.dialog().props('persistent') as self.workspace_dialog:
                 with ui.card().classes('w-full !max-w-6xl max-h-[90vh] overflow-auto p-0 gap-0'):
                     with ui.row().classes('w-full items-center justify-between px-6 pt-5'):
@@ -86,7 +84,6 @@ class LegacyImportView:
                     max_file_size=MAX_BYTES, on_upload=self.receive,
                     on_rejected=lambda: ui.notify('10MB 이하의 XLSB 파일 하나를 선택하세요.', type='warning')).props('accept=.xlsb flat bordered').classes('w-full max-w-lg')
                 self.upload.on('removed', self.remove_file)
-            ui.label('Excel에서 파일을 열고 저장한 뒤 선택해 주세요. 계산된 값을 읽으며 원본 파일은 변경하지 않습니다.').classes('text-sm text-slate-500')
             with ui.expansion('어떤 자료를 가져오나요?', icon='info_outline').classes('w-full'):
                 ui.label('인적사항등록·상담대장 시트를 읽어 개인·집단 상담, 교사 자문, 심리검사, 특별교육, 교육/행사 기록으로 분류합니다.').classes('text-sm text-slate-600')
                 ui.label('사례번호로 인적사항과 일지를 연결합니다. 기존 대상과 식별 정보가 맞으면 새로 만들지 않고 연결하며, 자문 대상은 교사로 등록합니다.').classes('text-sm text-slate-600')
@@ -122,8 +119,10 @@ class LegacyImportView:
         self.apply_busy(self.is_busy())
 
     def add_periods(self, periods):
+        display_order = ('1', '2', '3', '4', '5', '6', '7', '점심시간', '방과후', '쉬는시간')
+        priority = {key: index for index, key in enumerate(display_order)}
         with self.period_fields:
-            for key in periods:
+            for key in sorted(periods, key=lambda key: priority.get(key, len(display_order))):
                 if key and key not in self.period_inputs:
                     label = f'{key} 교시' if key.isdigit() else key
                     control = time_input(f'{label} 시작 시간', value=self.saved_periods.get(key, '')).props('outlined').classes('w-full')
@@ -416,6 +415,7 @@ class LegacyImportView:
                     current = f'{key[0]}:{key[1]}'
                     selector.set_options(choices, value=current if current in choices else next(iter(choices), None))
                     show()
+                    close.set_text('취소' if choices else '닫기')
                     if choices:
                         progress.set_text(f'수정 적용 완료 · 남은 오류 행 {len(choices)}건')
                     elif self.batch.errors:
@@ -431,9 +431,9 @@ class LegacyImportView:
 
             selector.on_value_change(show)
             show()
-            with ui.row():
-                save = ui.button('수정 적용 후 다시 검사', on_click=apply)
-                close = ui.button('닫기', on_click=dialog.close)
+            with ui.row().classes('w-full justify-end gap-2'):
+                close = ui.button('취소', on_click=dialog.close).props('flat')
+                save = ui.button('수정 적용 후 다음 항목으로', on_click=apply)
         dialog.open()
 
     async def save(self):

@@ -10,19 +10,24 @@ from maeumnarae.core.models import ENROLLMENT_STATUSES, current_school_year
 from maeumnarae.core.secure_upload import SecureUpload
 from maeumnarae.repositories.students.year_preparation_repo import YearPreparationRepository
 from maeumnarae.services.students.roster_import import COLUMNS, MAX_FILE_BYTES, TITLES, XLSX_MIME, import_template
+from maeumnarae.views.students.roster_workspace import RosterWorkspace
 
 
 class YearPreparationView:
-    def __init__(self, database, kind, is_busy, set_busy, on_imported):
+    def __init__(self, database, is_busy, set_busy, on_imported):
         self.repository = YearPreparationRepository(database)
-        self.kind, self.is_busy, self.set_busy = kind, is_busy, set_busy
+        self.is_busy, self.set_busy = is_busy, set_busy
         self.on_imported = on_imported
         self.draft = None
         self.fix_errors_button = None
         self.review_editor = None
         self.review_card = None
 
-    def build(self):
+    @property
+    def kind(self):
+        return 'students' if self.workspace.stage <= 3 else 'teachers'
+
+    def build(self, *, on_finished=None):
         ui.add_css('''
             @keyframes year-review-slide-up {
                 from { transform: translateY(40px); opacity: 0; }
@@ -35,8 +40,11 @@ class YearPreparationView:
                 .year-review-slide-up { animation: none; }
             }
         ''')
-        with ui.card().classes('w-full min-w-0 shadow-none border border-slate-200 p-4 gap-3'):
-            ui.label('학생 진급' if self.kind == 'students' else '교사 명부 갱신').classes('text-lg font-bold')
+        self.workspace = RosterWorkspace('새 학년도 준비', (
+            '학생 학년도·파일 선택', '학생 명단 확인·수정', '학생 진급 완료',
+            '교사 학년도·파일 선택', '교사 명단 확인·수정', '교사 명부 갱신 완료',
+        ), on_finished=on_finished, card_description='전체 명단으로 학생 진급과 교사 갱신을 검토하고 확정합니다.', icon='school')
+        with self.workspace.files:
             ui.label('새 학년도 전체 명단을 업로드하세요. 명단에 없는 기존 인원도 검토 대상입니다. 최종 확정 전에는 저장되지 않습니다.').classes('text-sm')
             current_year = current_school_year()
             with ui.row().classes('w-full items-center flex-nowrap overflow-x-auto'):
@@ -49,10 +57,11 @@ class YearPreparationView:
             self.upload = SecureUpload(label=f'{TITLES[self.kind]} 전체 명단 XLSX', auto_upload=True, max_files=1,
                 max_file_size=MAX_FILE_BYTES, on_upload=self.receive,
                 on_rejected=lambda: ui.notify('10MB 이하의 XLSX 파일을 선택하세요.', type='warning')).props('accept=.xlsx').classes('w-full')
-            self.upload.on('removed', lambda: self.clear(False))
-            self.message = ui.label().classes('text-sm whitespace-pre-wrap')
-        with ui.dialog().props('persistent') as self.dialog, ui.card().classes('w-full max-w-6xl max-h-[90vh] overflow-auto'):
-            ui.label(f'{TITLES[self.kind]} 새 학년도 최종 확인').classes('text-xl font-bold')
+            self.message = ui.label().classes('text-sm whitespace-pre-wrap').props('role=status')
+            self.upload.bind_label_from(self, 'kind', lambda kind: f'{TITLES[kind]} 전체 명단 XLSX')
+            self.download.bind_text_from(self, 'kind', lambda kind: f'{TITLES[kind]} 서식 다운로드')
+        with self.workspace.review:
+            self.filename = ui.label().classes('font-semibold break-all')
             ui.label('검토 내용은 이 화면에서만 유지됩니다. 변경 전후를 확인하고 오류·미해결 항목을 모두 처리하세요.').classes('text-sm')
             self.summary = ui.label()
             with ui.row().classes('w-full shrink-0 items-center flex-nowrap overflow-x-auto'):
@@ -69,9 +78,10 @@ class YearPreparationView:
             self.table.on('edit', lambda e: self.edit(e.args))
             self.error = ui.label().classes('text-red-700 whitespace-pre-wrap')
             with ui.row().classes('w-full justify-end'):
-                self.cancel = ui.button('취소', on_click=self.clear).props('flat')
+                self.cancel = ui.button('학년도·파일 다시 선택', icon='arrow_back', on_click=self.clear).props('flat')
                 self.save_button = ui.button('최종 확정', icon='save', on_click=self.save)
             self.save_button.disable()
+        self.workspace.add_skip_buttons('학생 진급 건너뛰기', '교사 명부 갱신 건너뛰기', self.skip)
         ui.timer(0.01, self.load_school_years, once=True)
 
     async def load_school_years(self):
@@ -85,6 +95,7 @@ class YearPreparationView:
         self.year.set_options({year: f'{year}학년도' for year in years}, value=self.year.value)
 
     def apply_busy(self, value):
+        self.workspace.apply_busy(value)
         for control in (self.year, self.download, self.upload, self.cancel):
             control.set_enabled(not value)
         errors = self.draft is not None and any(e['error'] for e in self.draft.validate())
@@ -92,17 +103,30 @@ class YearPreparationView:
         if self.fix_errors_button is not None:
             self.fix_errors_button.set_enabled(not value and bool(errors))
 
-    def clear(self, reset_upload=True):
-        if self.is_busy():
+    def clear(self):
+        if self.is_busy() or not self.workspace.review.visible:
             return
+        self.reset_file()
+        self.workspace.show(self.workspace.stage - 1)
+
+    def skip(self, kind):
+        if self.is_busy() or self.kind != kind or self.workspace.completion.visible:
+            return
+        self.reset_file()
+        if kind == 'students':
+            self.workspace.show(4)
+        else:
+            self.workspace.result.text = '교사 명부 갱신을 건너뛰고 새 학년도 준비를 완료했습니다.'
+            self.workspace.show(6)
+
+    def reset_file(self):
         self.draft = None
         self.table.rows = []
-        self.dialog.close()
         self.save_button.disable()
         if self.fix_errors_button is not None:
             self.fix_errors_button.disable()
-        if reset_upload:
-            self.upload.reset()
+        self.upload.reset()
+        self.message.text = ''
 
     async def download_template(self):
         if self.is_busy():
@@ -115,9 +139,8 @@ class YearPreparationView:
             self.set_busy(False)
 
     async def receive(self, event):
-        if self.is_busy():
+        if self.is_busy() or self.workspace.stage not in (1, 4):
             return
-        self.clear(False)
         self.message.text = '전체 명단을 검사하는 중입니다…'
         self.set_busy(True)
         try:
@@ -134,9 +157,12 @@ class YearPreparationView:
             self.error.text = ''
             self.refresh()
             self.message.text = ''
-            self.dialog.open()
+            self.filename.text = event.file.name
+            self.workspace.show(self.workspace.stage + 1)
         except (DatabaseError, ValueError, OSError) as error:
-            self.message.text = str(error)
+            self.draft = None
+            self.upload.reset()
+            self.message.text = f'{error} 파일을 확인한 뒤 다시 선택해 주세요.'
         finally:
             self.set_busy(False)
 
@@ -201,7 +227,7 @@ class YearPreparationView:
             self.review_card.clear()
             self.review_card.classes(remove='max-w-6xl max-w-2xl', add=width)
         else:
-            with self.dialog:
+            with self.workspace.review:
                 self.review_editor = editor = ui.dialog().props('persistent')
             with editor:
                 self.review_card = ui.card().classes(f'w-full {width} p-6 max-h-[85vh] overflow-auto')
@@ -428,11 +454,11 @@ class YearPreparationView:
         succeeded = False
         try:
             count = await run.io_bound(self.repository.save, self.draft)
+            target_year = self.draft.target_year
             self.draft = None
-            self.dialog.close()
             self.table.rows = []
             self.upload.reset()
-            self.message.text = f'{TITLES[self.kind]} {count:,}명의 새 학년도 준비를 완료했습니다.'
+            self.workspace.finish(f'{target_year}학년도 {TITLES[self.kind]} {count:,}명의 명부를 확정했습니다.')
             succeeded = True
         except (DatabaseError, ValueError) as error:
             self.error.text = str(error)

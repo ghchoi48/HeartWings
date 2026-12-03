@@ -1,5 +1,7 @@
 """비밀번호 → 학교 → 자료 준비 → Welcome 최초 실행 흐름."""
 
+from functools import partial
+
 from nicegui import run, ui
 from pydantic import ValidationError
 
@@ -21,7 +23,6 @@ class OnboardingView:
         self.busy = False
         self.controls, self.import_views = [], []
         self.import_hosts = {}
-        self.import_next = {}
         self.built_imports = set()
 
     def button(self, text, callback, **kwargs):
@@ -30,6 +31,48 @@ class OnboardingView:
         return control
 
     def build(self):
+        ui.add_css('''
+            .prep-options {
+                display: grid;
+                grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+                gap: 14px;
+                width: 100%;
+            }
+            .prep-options .prep-option {
+                padding: 20px;
+                border-radius: 6px 16px 16px 16px;
+                letter-spacing: normal;
+                word-break: keep-all;
+                overflow-wrap: anywhere;
+            }
+            .prep-option .q-btn__content {
+                width: 100%;
+                align-content: flex-start;
+                justify-content: flex-start;
+                text-align: left;
+            }
+            .prep-option .prep-tab {
+                display: grid;
+                place-items: center;
+                width: 54px;
+                height: 40px;
+                margin: 4px 0 8px;
+                border-radius: 0 6px 6px 6px;
+                position: relative;
+            }
+            .prep-tab::before {
+                content: "";
+                position: absolute;
+                bottom: 100%;
+                left: 0;
+                width: 22px;
+                height: 5px;
+                background: inherit;
+                border-radius: 4px 5px 0 0;
+            }
+            .prep-option:hover { border-color: var(--q-primary); }
+            .prep-option:focus-visible { outline: 3px solid var(--q-primary); outline-offset: 2px; }
+        ''')
         with ui.column().classes('w-full max-w-4xl mx-auto px-4 py-8 gap-5'):
             ui.label('마음나래 시작 준비').classes('text-2xl font-bold text-slate-800')
             self.progress = ui.label().classes('text-sm font-semibold text-primary')
@@ -66,32 +109,31 @@ class OnboardingView:
                     for key in ('neis_office_code', 'school_level'):
                         self.fields[key].on_value_change(self.invalidate_school)
                     ui.label('학교는 학교 찾기에서 선택하고, Wee센터는 센터명을 직접 입력해 주세요. 사무실 전화번호는 선택 사항입니다.').classes('text-sm text-slate-500')
-                    self.button('저장하고 다음', self.save_school, icon='arrow_forward')
+                    with ui.row().classes('w-full justify-end'):
+                        self.button('저장하고 다음', self.save_school, icon='arrow_forward')
                 with ui.tab_panel('choice'):
                     ui.label('어떻게 자료를 준비할까요?').classes('text-xl font-bold')
-                    ui.label('기존 자료를 가져오거나, 바로 시작할 수 있어요.')
-                    with ui.element('div').classes('grid w-full grid-cols-1 md:grid-cols-3 gap-4'):
-                        for title, description, icon, destination in [
-                            ('울산형 상담 기록 가져오기', '울산형 엑셀 파일의 인적사항과 상담 기록을 함께 옮깁니다.', 'drive_folder_upload', 'legacy'),
-                            ('학생·교사 명부 등록', '상담 기록 없이 학생과 교사 명단부터 준비합니다.', 'group_add', 'roster'),
-                            ('자료 없이 시작하기', '먼저 둘러보고, 설정에서 나중에 자료를 가져올 수 있습니다.', 'arrow_forward', 'welcome'),
-                        ]:
-                            with ui.column().classes('min-w-0 rounded-xl border border-slate-200 p-5 gap-3'):
-                                ui.icon(icon, size='30px').classes('text-primary')
-                                ui.label(title).classes('text-base font-semibold text-slate-800')
-                                ui.label(description).classes('text-sm text-slate-500')
-                                async def choose(step=destination):
-                                    await self.move(step)
-                                self.button('선택하기', choose).props('outline').classes('w-full mt-auto')
+                    with ui.element('div').classes('prep-options'):
+                        for step, title, icon, tab_color, description in (
+                            ('legacy', '울산형 상담 기록 가져오기', 'inventory_2', 'bg-emerald-100 text-emerald-900',
+                             '울산형 엑셀 파일의 인적사항과 상담 기록을 가져옵니다.'),
+                            ('roster', '학생·교사 일괄 등록', 'groups', 'bg-sky-100 text-sky-900',
+                             '엑셀 명부로 학생과 교사를 등록합니다.'),
+                            ('welcome', '자료 없이 시작하기', 'note_add', 'bg-amber-100 text-amber-900',
+                             '나중에 설정에서 자료를 가져올 수 있습니다.'),
+                        ):
+                            with self.button('', partial(self.move, step), color=None).props('flat no-caps').classes(
+                                'prep-option bg-white border border-slate-200'
+                            ):
+                                with ui.column().classes('w-full gap-2'):
+                                    with ui.element('span').classes(f'prep-tab {tab_color}').props('aria-hidden=true'):
+                                        ui.icon(icon, size='25px')
+                                    ui.label(title).classes('text-lg font-bold leading-snug text-slate-800')
+                                    ui.label(description).classes('text-sm font-normal leading-relaxed text-slate-600')
                     self.button('학교 정보로 돌아가기', lambda: self.move('school')).props('flat')
                 for step in ('legacy', 'roster'):
                     with ui.tab_panel(step):
                         self.import_hosts[step] = ui.column().classes('w-full')
-                        with ui.row().classes('w-full justify-between'):
-                            self.button('선택으로 돌아가기', lambda: self.move('choice')).props('flat')
-                            self.import_next[step] = self.button(
-                                '나중에 가져오기' if step == 'legacy' else '준비 완료 · 다음',
-                                lambda: self.move('welcome'), icon='arrow_forward').props('flat' if step == 'legacy' else '')
                 with ui.tab_panel('welcome'):
                     with ui.column().classes('w-full items-center text-center py-12 gap-6'):
                         ui.icon('favorite', size='64px').classes('text-primary')
@@ -99,7 +141,6 @@ class OnboardingView:
                         ui.label('학생들의 마음에 날개를 더하는 시간, 함께 시작해요.').classes('text-slate-600')
                         ui.label('학교 정보와 자료 가져오기는 설정에서 언제든 이어갈 수 있습니다.').classes('text-sm text-slate-500')
                         self.button('시작하기', self.finish, icon='arrow_forward').classes('px-10 py-2')
-                        self.button('자료 준비로 돌아가기', lambda: self.move('choice')).props('flat')
             self.message = ui.label().classes('text-red-700 whitespace-pre-wrap').props('role=alert')
         self.show(self.step)
 
@@ -111,20 +152,23 @@ class OnboardingView:
             view.apply_busy(value)
 
     def show(self, step):
+        if step == 'year':  # 이전 버전에서 새 학년도 준비 중이던 경우
+            step = 'choice'
         self.step = step
         if step in self.import_hosts and step not in self.built_imports:
             with self.import_hosts[step]:
                 if step == 'legacy':
-                    views = [LegacyImportView(self.database, lambda: self.busy, self.set_busy, self.imported,
-                                              on_finished=lambda: self.move('welcome'))]
-                else:
-                    views = [RosterImportView(self.database, kind, lambda: self.busy, self.set_busy, self.imported)
-                             for kind in ('teachers', 'students')]
-                for view in views:
+                    view = LegacyImportView(self.database, lambda: self.busy, self.set_busy, self.imported,
+                                            on_finished=lambda: self.move('welcome'))
                     view.build()
-                    self.import_views.append(view)
-                    if step == 'legacy':
-                        self.import_next[step].bind_visibility_from(view, 'completed', backward=lambda completed: not completed)
+                    completion = view.completion
+                else:
+                    view = RosterImportView(self.database, lambda: self.busy, self.set_busy, self.imported)
+                    view.build(on_finished=lambda: self.move('welcome'))
+                    completion = view.workspace.completion
+                self.button('선택으로 돌아가기', lambda: self.move('choice')).props('flat').bind_visibility_from(
+                    completion, 'visible', backward=lambda visible: not visible)
+                self.import_views.append(view)
             self.built_imports.add(step)
         self.panels.set_value(step)
         number = {'password': 1, 'school': 2, 'choice': 3, 'legacy': 3, 'roster': 3, 'welcome': 4}[step]

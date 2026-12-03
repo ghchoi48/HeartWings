@@ -35,7 +35,7 @@ class ImportUITests(unittest.IsolatedAsyncioTestCase):
         with self.client:
             self.view = LegacyImportView(self.db, lambda: self.busy, self.set_busy, self.imported,
                                          on_finished=self.finished)
-            self.view.build(collapsible=True)
+            self.view.build(as_dialog=True)
             self.view.year.set_value(2026)
         self.event = SimpleNamespace(file=SimpleNamespace(name='synthetic.xlsb', read=AsyncMock(return_value=CONTENT)))
 
@@ -56,6 +56,12 @@ class ImportUITests(unittest.IsolatedAsyncioTestCase):
             self.view.period_inputs['1'].set_value('오전 09:00')
             await self.view.check()
         self.assertFalse(self.view.batch.errors)
+
+    async def test_period_inputs_follow_school_period_order(self):
+        with self.client:
+            self.view.add_periods(['기타', '쉬는시간', '7', '6', '방과후', '5', '4', '점심시간', '3', '2', '1'])
+        self.assertEqual(list(self.view.period_inputs),
+                         ['1', '2', '3', '4', '5', '6', '7', '점심시간', '방과후', '쉬는시간', '기타'])
 
     async def test_upload_detects_only_used_periods_and_blocks_save(self):
         self.assertEqual(self.view.stage, 1)
@@ -106,7 +112,10 @@ class ImportUITests(unittest.IsolatedAsyncioTestCase):
         selector = next(e for e in self.client.elements.values() if e._props.get('label') == '수정할 행')
         self.assertEqual(selector.value, '상담대장:6')
         checkbox = next(e for e in self.client.elements.values() if isinstance(e, ui.checkbox) and e.text == '이 행 제외')
-        save = next(e for e in self.client.elements.values() if isinstance(e, ui.button) and e.text == '수정 적용 후 다시 검사')
+        save = next(e for e in self.client.elements.values() if isinstance(e, ui.button) and e.text == '수정 적용 후 다음 항목으로')
+        close, apply_button = save.parent_slot.children
+        self.assertIs(apply_button, save)
+        self.assertEqual(close.text, '취소')
         with self.client:
             checkbox.set_value(True)
             next(e for e in save._event_listeners.values() if e.type == 'click').handler(None)
@@ -114,6 +123,8 @@ class ImportUITests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(('상담대장', 6), self.view.excluded)
         self.assertEqual(self.view.batch.logs, ())
         self.assertFalse(self.view.batch.errors)
+        self.assertEqual(close.text, '닫기')
+        self.assertFalse(save.enabled)
 
     async def test_new_period_setting_preserves_other_saved_periods(self):
         self.view.saved_periods = {'2': '10:00'}
@@ -132,10 +143,32 @@ class ImportUITests(unittest.IsolatedAsyncioTestCase):
         with self.client:
             onboarding = OnboardingView(self.db.path, lambda _: None, database=self.db, step='choice')
             onboarding.build()
+            self.assertEqual(onboarding.panels.value, 'choice')
+            self.assertEqual(onboarding.import_views, [])
+            self.assertEqual(set(onboarding.import_hosts), {'legacy', 'roster'})
             onboarding.show('legacy')
         self.assertEqual(onboarding.step, 'legacy')
         self.assertEqual(len(onboarding.import_views), 1)
         self.assertIsNotNone(onboarding.import_views[0].on_finished)
+        view = onboarding.import_views[0]
+        self.assertEqual(onboarding.panels.value, 'legacy')
+        self.assertTrue(view.file_section.visible)
+        with self.client:
+            await view.receive(self.event)
+            view.period_inputs['1'].set_value('오전 09:00')
+            await view.check()
+            await view.save()
+            self.assertTrue(view.completion.visible)
+            onboarding.show('year')
+            self.assertEqual(onboarding.panels.value, 'choice')
+            onboarding.show('roster')
+            work = onboarding.import_views[-1].workspace
+            self.assertIsNone(work.dialog)
+            self.assertTrue(work.files.visible)
+            onboarding.show('welcome')
+            self.assertEqual(onboarding.panels.value, 'welcome')
+            onboarding.show('legacy')
+            self.assertTrue(view.completion.visible)
         await onboarding.imported('legacy')
         self.assertEqual(onboarding.step, 'legacy')
 

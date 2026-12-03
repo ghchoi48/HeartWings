@@ -197,12 +197,10 @@ def build_ai_settings() -> None:
                         ]:
                             ui.link(title, url, new_tab=True)
 
-        ui.label('설치 후에는 인터넷 연결 없이 이 컴퓨터에서 처리합니다.').classes('text-sm text-slate-600')
         models()
         with ui.column().classes('w-full gap-2') as progress_area:
             percentage = ui.label('0%').classes('text-xs text-slate-500 self-end')
             progress = ui.linear_progress(value=0).classes('w-full')
         progress_area.set_visibility(False)
         status = ui.label().classes('text-sm text-slate-600').props('role=status aria-live=polite')
-        ui.label('모델 변경은 다음 녹음 변환부터 적용됩니다.').classes('text-xs text-slate-500')
         ui.timer(0.1, check_installation, once=True)
