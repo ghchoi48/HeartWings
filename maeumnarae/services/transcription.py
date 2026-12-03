@@ -23,6 +23,7 @@ MODELS = {
     'campplus.onnx': (EMBED, 28281139, 'e6af4d4c444f3dab01d991bb9b7d5af98eb979e329f6c8880a19d5553561ed25'),
 }
 MODEL_CHOICES = {'sensevoice': 'SenseVoice', 'whisper-turbo': 'Whisper Large-v3 Turbo'}
+MODEL_INSTALL_NOTICE = '음성 모델이 설치되지 않았거나 설치 파일을 확인할 수 없습니다. 설정 > AI 탭에서 선택한 모델을 다운로드·설치한 뒤 축어록을 생성해 주세요.'
 WHISPER = 'https://huggingface.co/csukuangfj/sherpa-onnx-whisper-turbo/resolve/2ca6ff69fc878651b770880507669577ac41c2ff/'
 WHISPER_MODELS = {
     'turbo-encoder.int8.onnx': (WHISPER + 'turbo-encoder.int8.onnx', 674716297, 'b02dcdf54f348741e93fe732b67d933c8dcb6735655f710640143081db38878b'),
@@ -66,21 +67,50 @@ def valid_model(path, size, digest):
         return hashlib.file_digest(source, 'sha256').hexdigest() == digest
 
 
+def delete_model(directory, model):
+    """Remove only this model's files; preserve shared speaker models and preferences."""
+    if model not in MODEL_CHOICES:
+        raise ValueError('지원하지 않는 음성 모델입니다.')
+    files, other = (WHISPER_MODELS, MODELS) if model == 'whisper-turbo' else (MODELS, WHISPER_MODELS)
+    for name in files.keys() - other.keys():
+        (directory / name).unlink(missing_ok=True)
+
+
+def installed_models(directory):
+    """Verify both model bundles, hashing shared files only once."""
+    verified = {}
+    result = {}
+    for model, files in [('sensevoice', MODELS), ('whisper-turbo', WHISPER_MODELS)]:
+        for name, (_, size, digest) in files.items():
+            if name not in verified:
+                verified[name] = valid_model(directory / name, size, digest)
+        result[model] = all(verified[name] for name in files)
+    return result
+
+
 def install_models(directory, progress=None, model='sensevoice'):
     import httpx
 
     if model not in MODEL_CHOICES:
         raise ValueError('지원하지 않는 음성 모델입니다.')
     files = WHISPER_MODELS if model == 'whisper-turbo' else MODELS
+    total = sum(size for _, size, _ in files.values())
+    completed = 0
     directory.mkdir(parents=True, exist_ok=True)
     with httpx.Client(verify=ssl_context(), follow_redirects=True, timeout=60) as client:
         for name, (url, size, digest) in files.items():
             target = directory / name
-            if valid_model(target, size, digest):
-                continue
-            stage = f'음성 모델 다운로드 중 · {name}'
             if progress:
-                progress(stage, 0)
+                progress('설치 파일 확인 중…', completed / total)
+            if valid_model(target, size, digest):
+                completed += size
+                if progress:
+                    progress('설치 파일 확인 중…', completed / total)
+                continue
+            stage = ('화자 분리 모델 다운로드 중…' if name in {'segmentation.onnx', 'campplus.onnx'}
+                     else '음성 인식 모델 다운로드 중…')
+            if progress:
+                progress(stage, completed / total)
             with NamedTemporaryFile(dir=directory, delete=False) as stream:
                 temporary = Path(stream.name)
             try:
@@ -91,10 +121,13 @@ def install_models(directory, progress=None, model='sensevoice'):
                         if output.tell() > size:
                             raise ValueError('모델 파일 크기가 일치하지 않습니다.')
                         if progress:
-                            progress(stage, output.tell() / size)
+                            progress(stage, (completed + output.tell()) / total)
+                if progress:
+                    progress('다운로드 파일 확인 중…', (completed + size) / total)
                 if not valid_model(temporary, size, digest):
                     raise ValueError('모델 무결성 검증에 실패했습니다.')
                 temporary.replace(target)
+                completed += size
             finally:
                 temporary.unlink(missing_ok=True)
 
@@ -139,18 +172,26 @@ def windows(samples, start, end):
         yield start, end
 
 
+def require_installed_model(directory, model):
+    """Validate the selected bundle without downloading or modifying files."""
+    if model not in MODEL_CHOICES:
+        raise ValueError('지원하지 않는 음성 모델입니다.')
+    files = WHISPER_MODELS if model == 'whisper-turbo' else MODELS
+    try:
+        ready = all(valid_model(directory / name, size, digest)
+                    for name, (_, size, digest) in files.items())
+    except OSError as error:
+        raise ValueError(MODEL_INSTALL_NOTICE) from error
+    if not ready:
+        raise ValueError(MODEL_INSTALL_NOTICE)
+
+
 def transcribe(content, speakers, directory, progress, model='sensevoice'):
-    import httpx
-    import sherpa_onnx as engine
 
     if not 1 <= speakers <= 12:
         raise ValueError('화자 수는 1~12명입니다.')
-    try:
-        install_models(directory, progress, model)
-    except httpx.HTTPError as error:
-        raise ValueError('음성 모델을 다운로드하지 못했습니다. 인터넷 연결을 확인하고 다시 시도해 주세요.') from error
-    except OSError as error:
-        raise ValueError('음성 모델을 준비하지 못했습니다. 저장 공간과 폴더 권한을 확인해 주세요.') from error
+    require_installed_model(directory, model)
+    import sherpa_onnx as engine
     progress('음원 읽기')
     samples = decode(content)
     progress('화자 분리')

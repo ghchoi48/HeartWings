@@ -19,7 +19,9 @@ from maeumnarae.core.database import DatabaseError
 from maeumnarae.core.secure_upload import SecureUpload
 from maeumnarae.repositories.journals.transcript_repo import Transcript, TranscriptRepository, plain_text, timestamp
 from maeumnarae.repositories.shared.deletion_repo import DeletionRepository
-from maeumnarae.services.transcription import MAX_AUDIO_BYTES
+from maeumnarae.services.transcription import (
+    MAX_AUDIO_BYTES, MODEL_INSTALL_NOTICE, model_directory, require_installed_model, selected_model,
+)
 from maeumnarae.views.journals.transcript_link_dialog import choose_journal_link
 from maeumnarae.views.shared.search_fields import search_input
 
@@ -326,7 +328,7 @@ class TranscriptView:
             with ui.context.client.content, ui.dialog().props('persistent') as self.dialog, ui.card().classes('w-full max-w-xl p-6 gap-4'):
                 ui.label('새 축어록').classes('text-2xl font-bold')
                 self.title_input = ui.input('축어록 제목').props('outlined maxlength=200').classes('w-full')
-                ui.label('음성 모델이 없으면 변환을 시작할 때 자동으로 다운로드합니다. 녹음은 이 기기에서 처리합니다.')
+                ui.label('설정 > AI 탭에서 음성 모델을 먼저 설치해 주세요. 녹음은 이 기기에서 처리합니다.')
                 self.count = ui.select(list(range(1, 13)), value=2, label='예상 화자 수').props('outlined').classes('w-48 max-w-full')
                 self.upload = SecureUpload(label='녹음 선택 (WAV · MP3 · M4A, 최대 128MB · 2시간)',
                                            max_file_size=MAX_AUDIO_BYTES, on_upload=self.receive,
@@ -465,6 +467,19 @@ class TranscriptView:
             return
         ticket = self.ticket
         self.busy = True
+        try:
+            await asyncio.to_thread(require_installed_model, model_directory(), selected_model())
+        except ValueError as error:
+            if ticket == self.ticket:
+                self.status.text = ''
+                ui.notify(str(error), type='warning', timeout=8000)
+            return
+        finally:
+            if ticket == self.ticket:
+                self.busy = False
+        if ticket != self.ticket or self.repo.database.is_locked:
+            return
+        self.busy = True
         self.generating = True
         self.worker_error = False
         speakers = self.count.value
@@ -585,6 +600,8 @@ class TranscriptView:
             else:
                 if 'error' in event:
                     self.worker_error = True
+                    if event['error'] == MODEL_INSTALL_NOTICE:
+                        ui.notify(MODEL_INSTALL_NOTICE, type='warning', timeout=8000)
                 self.status.text = event.get('error') or event['progress']
                 fraction = event.get('fraction')
                 if fraction is None:
