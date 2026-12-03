@@ -111,6 +111,8 @@ class TranscriptTests(unittest.TestCase):
             _, journals, _, current = self.repo.link_options(draft.id)
             journal = journals[kind][0]
             self.assertEqual(current, (kind, journal['id']))
+            self.assertEqual(self.repo.linked_journal(draft.id), (kind, journal['id'], subject))
+            self.assertTrue(self.repo.load(owner, draft.id).has_journal)
             self.assertEqual([row['id'] for row in self.repo.journal_transcripts(kind, journal['id'])], [draft.id])
             self.assertEqual(self.repo.load(journal['id'], draft.id, kind).id, draft.id)
             self.assertEqual(journal['subject'], subject)
@@ -128,6 +130,8 @@ class TranscriptTests(unittest.TestCase):
         with restored.database.session(write=True) as connection:
             connection.execute('DELETE FROM consultations WHERE id=?', (current[1],))
         self.assertIsNone(restored.link_options(draft.id)[3])
+        self.assertIsNone(restored.linked_journal(draft.id))
+        self.assertFalse(restored.load(None, draft.id).has_journal)
 
     def test_independent_transcript_link_change_and_unlink(self):
         key = self.repo.save(None, None, self.draft)

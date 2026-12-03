@@ -68,6 +68,8 @@ class DisplaySettings:
             .nicegui-header .q-btn { color: var(--app-primary-text) !important; }
             body { font-family: var(--app-font); font-size: 1rem; }
             .q-field, .q-btn, .q-table, .q-table th, .q-table tbody td { font-size: .875rem; }
+            .q-table tbody tr.selected > td::after { background-color: rgba(128, 128, 128, .14); }
+            body.body--dark .q-table tbody tr.selected > td::after { background-color: rgba(200, 200, 200, .14); }
             @layer overrides {
             body.body--dark { background: #0f172a; color: #e2e8f0; }
             body.body--dark .bg-white { background-color: #1e293b !important; }

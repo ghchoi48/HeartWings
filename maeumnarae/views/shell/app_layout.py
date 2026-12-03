@@ -44,7 +44,7 @@ class AppLayout:
                  on_school_change: Callable[[SchoolSettings], None] | None = None):
         self.students = students
         self.counseling = counseling
-        self.transcripts = TranscriptView(students.database)
+        self.transcripts = TranscriptView(students.database, lambda: self.navigate('transcripts'), self.open_journal)
         self.reporting = reporting
         self.on_lock = on_lock
         self.display = display
@@ -141,7 +141,7 @@ class AppLayout:
         self.calendar_window.prepare(self.calendar_view.anchor if self.calendar_view else datetime.now(KST).date())
 
     async def lock_database(self) -> None:
-        self.clear_transcripts()
+        await self.clear_transcripts()
         self.calendar_window.stop()
         invalidate_prints(self.panels['home'].client)
         if self.on_lock is not None:
@@ -150,7 +150,9 @@ class AppLayout:
             await run.io_bound(self.students.database.lock)
             ui.navigate.to('/')
 
-    def clear_transcripts(self):
+    async def clear_transcripts(self):
+        if self.transcripts.save_task is not None:
+            await self.transcripts.flush_changes(self.transcripts.ticket)
         self.transcripts.close()
 
     async def refresh_roster(self, kind: str) -> None:
@@ -312,35 +314,36 @@ class AppLayout:
 
     async def open_schedule(self, entry_id: int) -> None:
         """캘린더의 기존 일지를 공용 상담 편집기로 연다."""
-        if self.opening_schedule:
-            return
-        self.opening_schedule = True
-        try:
-            self.navigate('counseling')
-            self.counseling_tabs.set_value('logs')
-            await self.counseling_view.open_record(entry_id)
-        finally:
-            self.opening_schedule = False
+        await self.open_journal('개인상담', entry_id)
 
     async def open_linked_schedule(self, entry) -> None:
         """연동 일정의 집단상담·자문·특별교육·교육/행사 일지를 연다."""
+        kinds = {'group': '집단상담', 'consultation': '자문', 'special_education': '특별교육', 'education_event': '교육/행사'}
+        if entry.source in kinds:
+            await self.open_journal(kinds[entry.source], entry.id, entry.owner_id)
+
+    async def open_journal(self, kind: str, entry_id: int, subject_id: int | None = None) -> None:
         if self.opening_schedule:
             return
         self.opening_schedule = True
         try:
-            if entry.source == 'group':
+            if kind == '개인상담':
+                self.navigate('counseling')
+                self.counseling_tabs.set_value('logs')
+                await self.counseling_view.open_record(entry_id)
+            elif kind == '집단상담':
                 self.navigate('groups')
-                await self.group_view.select_group(entry.owner_id)
-                await self.group_view.open_editor(log=True, log_id=entry.id)
-            elif entry.source == 'consultation':
+                await self.group_view.select_group(subject_id)
+                await self.group_view.open_editor(log=True, log_id=entry_id)
+            elif kind == '자문':
                 self.navigate('consultation')
-                await self.consultation_view.select_teacher(entry.owner_id)
-                await self.consultation_view.open_log_editor(entry.id)
-            elif entry.source == 'special_education':
+                await self.consultation_view.select_teacher(subject_id)
+                await self.consultation_view.open_log_editor(entry_id)
+            elif kind == '특별교육':
                 self.navigate('special_education')
-                await self.special_education_view.open_record(entry.id)
-            elif entry.source == 'education_event':
+                await self.special_education_view.open_record(entry_id)
+            elif kind == '교육/행사':
                 self.navigate('education_events')
-                await self.education_event_view.select_event(entry.id)
+                await self.education_event_view.select_event(entry_id)
         finally:
             self.opening_schedule = False

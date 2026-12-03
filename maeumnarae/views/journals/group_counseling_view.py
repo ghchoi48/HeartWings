@@ -4,6 +4,7 @@ from datetime import date, datetime
 from copy import deepcopy
 from collections.abc import Awaitable, Callable
 
+from maeumnarae.views.shared.table_selection import bind_current_row
 from maeumnarae.views.journals.journal_pagination import PAGE_SIZE, load_page
 
 from nicegui import run, ui
@@ -57,6 +58,7 @@ class GroupCounselingView:
                     with self.table.add_slot('top'):
                         search_input('집단 검색').props('outlined dense clearable').classes('w-full').bind_value(self.table, 'filter')
                     self.table.on('rowClick', self.row_clicked, js_handler='(event, row) => emit(row.id)')
+                    bind_current_row(self.table, self)
                     self.list_message = ui.label().classes('text-sm text-red-700')
                 with ui.card().classes('w-full min-w-0 rounded-2xl shadow-sm p-5 gap-4'):
                     with ui.row().classes('w-full items-center justify-between'):
@@ -331,7 +333,7 @@ class GroupCounselingView:
                         if log:
                             files = attachment_button(self.repository.database, 'group_log', entry.id if entry else None)
                             if self.transcripts:
-                                self.transcripts.journal_buttons('집단상담', files)
+                                self.transcripts.journal_buttons('집단상담', files, lambda: cancel())
                         ui.space()
                         cancel_button = ui.button('취소').props('flat')
                         save_button = ui.button('저장', icon='save')
@@ -343,9 +345,9 @@ class GroupCounselingView:
 
             original = form_data()
 
-            async def cancel():
+            async def cancel() -> bool:
                 if saving:
-                    return
+                    return False
                 if (log and files.pending) or original != form_data():
                     with ui.dialog().props('persistent') as confirm, ui.card():
                         ui.label('저장하지 않은 내용을 버릴까요?')
@@ -354,8 +356,9 @@ class GroupCounselingView:
                     discard = await confirm
                     confirm.delete()
                     if not discard:
-                        return
+                        return False
                 dialog.submit(None)
+                return True
 
             async def save():
                 nonlocal saving

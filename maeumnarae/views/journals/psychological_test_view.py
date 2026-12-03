@@ -1,6 +1,7 @@
 """왼쪽 학생 목록과 오른쪽 학생별 심리검사 일지 목록."""
 from datetime import datetime
 
+from maeumnarae.views.shared.table_selection import bind_current_row
 from maeumnarae.views.journals.journal_pagination import PAGE_SIZE, load_page
 
 from nicegui import run, ui
@@ -80,6 +81,7 @@ class PsychologicalTestView:
                 if not embedded:
                     self.student_list = StudentList(self.students, on_select=self.select_student)
                     self.student_list.build()
+                    bind_current_row(self.student_list.table, self)
                 with ui.card().classes('w-full min-w-0 rounded-2xl shadow-sm p-5'):
                     self.student_heading = ui.label('검사 대상 학생을 선택해 주세요.').classes('text-xl font-bold')
                     self.student_heading.set_visibility(not embedded)

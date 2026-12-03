@@ -195,6 +195,7 @@ class YearPreparationView:
             entry['before'].update(self.draft.enrollments[(entry['person_id'], self.draft.base_year)])
         width = 'max-w-6xl' if side_by_side else 'max-w-2xl'
         continuing = self.review_editor is not None and not self.review_editor.is_deleted
+        self.table.selected = [{'key': key}]
         if continuing:
             editor = self.review_editor
             self.review_card.clear()
@@ -207,6 +208,7 @@ class YearPreparationView:
 
             def on_hide():
                 if self.review_editor is editor:
+                    self.table.selected = []
                     self.review_editor = None
                     self.review_card = None
                 editor.delete()

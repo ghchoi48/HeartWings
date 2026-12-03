@@ -33,6 +33,7 @@ class Transcript:
     id: int | None = None
     revision: int = 0
     title: str = ''
+    has_journal: bool = False
 
 
 def timestamp(seconds):
@@ -171,6 +172,26 @@ class TranscriptRepository:
                     FROM transcripts t JOIN {spec.table} j ON j.id=t.{spec.link}
                     WHERE j.id=? ORDER BY t.id''', (owner,))]
 
+    def linked_journal(self, key):
+        """이동할 때 현재 연결된 일지와 대상자를 함께 조회한다."""
+        queries = [
+            f'SELECT ? AS kind,j.id,j.{spec.subject_id} AS subject FROM transcripts t '
+            f'JOIN {spec.table} j ON j.id=t.{spec.link} WHERE t.id=?'
+            for spec in JOURNALS.values()
+        ]
+        with self.database.session() as connection:
+            row = connection.execute(' UNION ALL '.join(queries),
+                                     [value for kind in JOURNALS for value in (kind, key)]).fetchone()
+            return tuple(row) if row else None
+
+    def export_text(self, key):
+        with self.database.session() as connection:
+            row = connection.execute('SELECT filename,roles,segments FROM transcripts WHERE id=?', (key,)).fetchone()
+            if row is None:
+                raise NotFoundError('축어록을 찾을 수 없습니다.')
+            draft = Transcript(row['filename'], json.loads(row['roles']), json.loads(row['segments']))
+            return draft.filename, plain_text(draft)
+
     def load(self, owner, key, kind='개인상담'):
         with self.database.session() as connection:
             column = JOURNALS[kind].link
@@ -180,7 +201,8 @@ class TranscriptRepository:
             audio = b''.join(part[0] for part in connection.execute(
                 'SELECT content FROM transcript_audio WHERE transcript_id=? ORDER BY part', (key,)))
             return Transcript(row['filename'], json.loads(row['roles']), json.loads(row['segments']),
-                              audio, key, row['revision'], row['title'] or row['filename'])
+                              audio, key, row['revision'], row['title'] or row['filename'],
+                              has_journal=any(row[spec.link] is not None for spec in JOURNALS.values()))
 
     def save(self, owner, created_at, draft):
         with self.database.session(write=True) as connection:

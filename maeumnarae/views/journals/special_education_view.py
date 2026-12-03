@@ -2,6 +2,7 @@
 
 from datetime import datetime
 
+from maeumnarae.views.shared.table_selection import bind_current_row
 from maeumnarae.views.journals.journal_pagination import PAGE_SIZE, load_page
 
 from nicegui import run, ui
@@ -72,13 +73,9 @@ class SpecialEducationView(CounselingView):
             if entry_id is not None and (entry is None or entry.student_id != student.id or entry.case_id != case.id):
                 ui.notify('특별 교육 일지를 찾을 수 없습니다. 목록을 새로고침해 주세요.', type='warning')
                 return
-            with ui.context.client.content:
-                dialog, fields, message, save_button, cancel_button = self.build_editor(student, entry)
-            original = {key: field.value for key, field in fields.items()}
-
-            async def cancel():
+            async def cancel() -> bool:
                 if saving:
-                    return
+                    return False
                 if save_button.attachments.pending or original != {key: field.value for key, field in fields.items()}:
                     with ui.dialog().props('persistent') as confirm, ui.card():
                         ui.label('저장하지 않은 내용을 버릴까요?')
@@ -86,11 +83,16 @@ class SpecialEducationView(CounselingView):
                         ui.button('변경 내용 버리기', on_click=lambda: confirm.submit(True))
                     try:
                         if not await confirm:
-                            return
+                            return False
                     finally:
                         if not confirm.is_deleted:
                             confirm.delete()
                 dialog.submit(False)
+                return True
+
+            with ui.context.client.content:
+                dialog, fields, message, save_button, cancel_button = self.build_editor(student, entry, cancel)
+            original = {key: field.value for key, field in fields.items()}
 
             async def save():
                 nonlocal saving
@@ -153,6 +155,7 @@ class SpecialEducationView(CounselingView):
             with ui.element('div').classes('w-full grid grid-cols-1 lg:grid-cols-[3fr_7fr] items-start gap-6'):
                 self.student_list = StudentList(self.students, on_select=self.select_student)
                 self.student_list.build(special_education_filter=True)
+                bind_current_row(self.student_list.table, self)
                 with ui.card().classes('w-full min-w-0 rounded-2xl shadow-sm p-5'):
                     with ui.row().classes('w-full items-center justify-between'):
                         self.student_heading = ui.label('교육 대상 학생을 선택해 주세요.').classes('text-xl font-bold')
@@ -336,7 +339,7 @@ class SpecialEducationView(CounselingView):
         self.log_previous.set_enabled(self.log_offset > 0)
         self.log_next.set_enabled(self.log_offset // PAGE_SIZE + 1 < pages)
 
-    def build_editor(self, student: Student, entry: Counseling | None):
+    def build_editor(self, student: Student, entry: Counseling | None, close_editor):
         """상담 입력 필드와 WYSIWYG 에디터를 구성한다."""
         initial = entry.model_dump() if entry else dict(title='', category='특별교육', status='scheduled',
             duration_minutes=default_duration_minutes(self.counseling.database, fallback=50), content_markdown='', follow_up='', starts_at=datetime.now(KST).replace(second=0, microsecond=0))
@@ -372,7 +375,7 @@ class SpecialEducationView(CounselingView):
             with ui.row().classes('w-full items-center'):
                 files = attachment_button(self.counseling.database, 'special_log', entry.id if entry else None)
                 if self.transcripts:
-                    self.transcripts.journal_buttons('특별교육', files)
+                    self.transcripts.journal_buttons('특별교육', files, close_editor)
                 ui.space()
                 cancel = ui.button('취소').props('flat')
                 save = ui.button('일지 저장', icon='save')

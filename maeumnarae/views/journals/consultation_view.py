@@ -2,6 +2,7 @@
 
 from datetime import date, datetime, timedelta, timezone
 
+from maeumnarae.views.shared.table_selection import bind_current_row
 from maeumnarae.views.journals.journal_pagination import PAGE_SIZE, load_page
 
 from nicegui import run, ui
@@ -63,6 +64,7 @@ class ConsultationView:
                                         on_change=self._change_transfer_filter).props(
                                             'dense').classes('text-xs').on('click.stop', lambda: None)
                     self.table.on('rowClick', self.row_clicked, js_handler='(event, row) => emit(row.id)')
+                    bind_current_row(self.table, self)
                 self.log_panel = ui.column().classes('w-full min-w-0')
                 self.show_logs()
             ui.timer(0.01, self.reload, once=True)
@@ -226,13 +228,9 @@ class ConsultationView:
                 if entry is None:
                     ui.notify('자문 일지를 찾을 수 없습니다.', type='warning')
                     return
-            with self.log_panel.client.content:
-                dialog, fields, message, save_button, cancel_button = self.build_log_editor(teacher, entry)
-            original = {key: field.value for key, field in fields.items()}
-
-            async def cancel():
+            async def cancel() -> bool:
                 if saving:
-                    return
+                    return False
                 if save_button.attachments.pending or original != {key: field.value for key, field in fields.items()}:
                     with self.log_panel.client.content:
                         with ui.dialog().props('persistent') as confirm, ui.card():
@@ -242,8 +240,13 @@ class ConsultationView:
                     discard = await confirm
                     confirm.delete()
                     if not discard:
-                        return
+                        return False
                 dialog.submit(False)
+                return True
+
+            with self.log_panel.client.content:
+                dialog, fields, message, save_button, cancel_button = self.build_log_editor(teacher, entry, cancel)
+            original = {key: field.value for key, field in fields.items()}
 
             async def save():
                 nonlocal saving
@@ -289,7 +292,7 @@ class ConsultationView:
             if dialog is not None and not dialog.is_deleted:
                 dialog.delete()
 
-    def build_log_editor(self, teacher: Teacher, entry: Consultation | None):
+    def build_log_editor(self, teacher: Teacher, entry: Consultation | None, close_editor):
         initial = entry.model_dump() if entry else dict(starts_at=datetime.now(KST).replace(second=0, microsecond=0),
             duration_minutes=default_duration_minutes(self.consultations.database, fallback=30), status='scheduled', consultation_area='', content_html='', follow_up='')
         local_start = initial['starts_at'].astimezone(KST)
@@ -312,7 +315,7 @@ class ConsultationView:
             with ui.row().classes('w-full items-center'):
                 files = attachment_button(self.teachers.database, 'consultation', entry.id if entry else None)
                 if self.transcripts:
-                    self.transcripts.journal_buttons('자문', files)
+                    self.transcripts.journal_buttons('자문', files, close_editor)
                 ui.space()
                 cancel = ui.button('취소').props('flat')
                 save = ui.button('일지 저장', icon='save')

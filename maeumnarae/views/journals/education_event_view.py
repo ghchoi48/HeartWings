@@ -2,6 +2,7 @@
 from datetime import datetime
 
 from nicegui import run, ui
+from maeumnarae.views.shared.table_selection import bind_current_row
 from maeumnarae.views.shared.rich_text_editor import rich_text_editor
 from maeumnarae.views.shared.search_fields import search_input
 from maeumnarae.views.journals.journal_defaults import default_duration_minutes
@@ -85,6 +86,7 @@ class EducationEventView:
                     with self.table.add_slot('top'):
                         search_input('교육/행사 검색').props('outlined dense clearable').classes('w-full').bind_value(self.table, 'filter')
                     self.table.on('rowClick', self.row_clicked, js_handler='(event, row) => emit(row.id)')
+                    bind_current_row(self.table, self)
                     self.table.add_slot('body-cell-actions', """
                         <q-td :props="props" auto-width class="whitespace-nowrap">
                             <q-btn flat dense icon="picture_as_pdf" label="PDF"
@@ -123,7 +125,6 @@ class EducationEventView:
                 if len(batch) < 1000:
                     break
             self.table.rows = [dict(id=e.id, title=e.title, category=e.category, event_date=e.event_date.isoformat()) for e in entries]
-            self.table.selected = [r for r in self.table.rows if self.selected and r['id'] == self.selected.id]
             self.table.update()
         except DatabaseError as error:
             if request == self.list_request:
@@ -132,13 +133,8 @@ class EducationEventView:
             if request == self.list_request:
                 self.table.props(remove='loading')
 
-    def sync_selection(self):
-        self.table.selected = [r for r in self.table.rows if self.selected and r['id'] == self.selected.id]
-        self.table.update()
-
     async def select_event(self, event_id):
         if not await self.confirm_editor_discard():
-            self.sync_selection()
             return
         self.selection_request += 1
         request = self.selection_request
@@ -147,12 +143,10 @@ class EducationEventView:
         except DatabaseError as error:
             if request == self.selection_request:
                 self.detail_message.text = str(error)
-                self.sync_selection()
             return
         if request != self.selection_request:
             return
         self.selected = entry
-        self.sync_selection()
         self.clear_editor()
         self.detail_message.text = '' if entry else '왼쪽 목록에서 교육/행사를 선택해 주세요.'
         if entry is not None:
@@ -206,7 +200,6 @@ class EducationEventView:
             return
         self.selection_request += 1
         self.selected = entry
-        self.sync_selection()
         self.clear_editor()
         self.detail_message.text = ''
         self.build_editor(entry)

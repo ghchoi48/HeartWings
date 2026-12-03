@@ -5,6 +5,7 @@ from datetime import timedelta, timezone
 
 from nicegui import run, ui
 
+from maeumnarae.views.shared.table_selection import bind_current_row
 from maeumnarae.views.shared.delete_action import delete_button
 from pydantic import ValidationError
 
@@ -63,6 +64,7 @@ class StudentView:
             with ui.element('div').classes('w-full grid grid-cols-1 lg:grid-cols-[3fr_7fr] items-stretch gap-6'):
                 self.student_list = StudentList(self.students, on_select=self.load_profile, page_size=PAGE_SIZE)
                 self.student_list.build(autoload=False, on_add=lambda: self.open_editor())
+                bind_current_row(self.student_list.table, self)
                 self.detail = ui.column().classes('w-full min-w-0 gap-4')
                 self.show_empty_detail()
         ui.timer(0.01, self.load_students, once=True)
@@ -435,7 +437,6 @@ class StudentView:
             if saved is not None:
                 ui.notify('학생 정보를 저장했습니다.', type='positive')
                 await self.load_students()
-                self.student_list.table.selected = [row for row in self.student_list.table.rows if row['id'] == saved.id]
                 await self.load_profile(saved.id)
         finally:
             self.editor_open = False
