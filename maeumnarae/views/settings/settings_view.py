@@ -1,6 +1,6 @@
 """일반, 화면, AI, 시스템, DB, 내보내기, 프로그램 정보 설정."""
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from subprocess import SubprocessError
 import sys
@@ -30,9 +30,19 @@ def build_settings(display: DisplaySettings | None = None,
                    database: Database | None = None,
                    on_school_change: Callable[[SchoolSettings], None] | None = None,
                    on_roster_import=None,
-                   auto_lock: AutoLock | None = None) -> None:
+                   auto_lock: AutoLock | None = None) -> Callable[[], Awaitable[None]]:
     """설정 종류별 탭을 만들고 기존 설정 컨트롤을 배치한다."""
     display = display or DisplaySettings()
+    refresh_exports = None
+
+    async def refresh():
+        if refresh_exports is not None:
+            await refresh_exports()
+
+    async def tab_changed(event):
+        invalidate_prints(tabs.client)
+        if event.value == 'export':
+            await refresh()
 
     async def open_installation_folder():
         folder_button.disable()
@@ -65,7 +75,7 @@ def build_settings(display: DisplaySettings | None = None,
             ui.tab('db', label='DB', icon='storage')
             ui.tab('export', label='내보내기', icon='file_download')
             ui.tab('about', label='프로그램 정보', icon='info_outline')
-        tabs.on_value_change(lambda: invalidate_prints(tabs.client))
+        tabs.on_value_change(tab_changed)
         with ui.tab_panels(tabs, value='general').props('keep-alive').classes('w-full bg-transparent'):
             with ui.tab_panel('general').classes('p-0'):
                 with settings_card('학교 정보 설정', 'school',
@@ -101,8 +111,9 @@ def build_settings(display: DisplaySettings | None = None,
             with ui.tab_panel('export').classes('p-0'):
                 with ui.column().classes('w-full gap-6'):
                     if database is not None:
-                        build_export_settings(database)
+                        refresh_exports = build_export_settings(database)
             with ui.tab_panel('about').classes('p-0'):
                 with settings_card('프로그램 정보', 'info_outline',
                                    '마음나래 프로그램을 소개합니다.'):
                     build_about()
+    return refresh

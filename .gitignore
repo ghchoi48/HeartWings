@@ -27,6 +27,8 @@
 !/tests/test_calamine_xlsb.py
 !/tests/test_transcripts.py
 !/tests/test_ai_settings.py
+!/tests/test_export_refresh.py
+!/tests/test_legacy_import_ui.py
 !/tests/fixtures/
 /tests/fixtures/*
 !/tests/fixtures/legacy_import/

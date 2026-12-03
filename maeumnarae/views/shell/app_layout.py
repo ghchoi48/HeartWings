@@ -120,8 +120,9 @@ class AppLayout:
             self.panels['education_events'] = ui.column().classes('w-full')
             self.panels['settings'] = ui.column().classes('w-full')
             with self.panels['settings']:
-                build_settings(self.display, self.school, self.students.database, self.on_school_change,
-                               self.refresh_roster, auto_lock=self.auto_lock)
+                self.refresh_settings = build_settings(
+                    self.display, self.school, self.students.database, self.on_school_change,
+                    self.refresh_roster, auto_lock=self.auto_lock)
             self.panels['calendar'] = ui.column().classes('w-full')
             self.panels['transcripts'] = ui.column().classes('w-full')
             with self.panels['transcripts']:
@@ -276,6 +277,9 @@ class AppLayout:
                 self.statistics_view = StatisticsView(self.reporting, self.display)
                 self.statistics_view.build()
         self.active_page = page
+        if page == 'settings':
+            with self.panels['settings']:
+                ui.timer(0, self.refresh_settings, once=True)
         self.home_view.update_widgets()
         for name, panel in self.panels.items():
             panel.set_visibility(name == page)

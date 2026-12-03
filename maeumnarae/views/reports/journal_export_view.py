@@ -51,17 +51,26 @@ class JournalExportView:
         ui.timer(0.01, self.load_school_years, once=True)
 
     async def load_school_years(self):
+        if self.busy or self.year.is_deleted:
+            return
         try:
             years = await run.io_bound(JournalExportRepository(self.database).school_years)
         except (DatabaseError, ValueError):
             self.message.text = '학년도 목록을 불러오지 못했습니다.'
             return
+        if self.busy or self.year.is_deleted:
+            return
         current_year = school_year(datetime.now(KST).date())
-        selected = current_year if current_year in years else (years[0] if years else None)
-        self.year.set_options({year: f'{year}학년도' for year in years}, value=selected)
+        selected = self.year.value if self.year.value in years else (
+            current_year if current_year in years else (years[0] if years else None))
+        options = {year: f'{year}학년도' for year in years}
+        if self.year.options != options or self.year.value != selected:
+            self.year.set_options(options, value=selected)
         self.update_period_controls()
         if not years:
             self.message.text = '내보낼 일지 기록이 없습니다.'
+        elif self.message.text in ('내보낼 일지 기록이 없습니다.', '학년도 목록을 불러오지 못했습니다.'):
+            self.message.text = ''
 
     def invalidate(self):
         self.result = None

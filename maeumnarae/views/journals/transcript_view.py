@@ -85,9 +85,10 @@ class TranscriptView:
                         ui.label('축어록 목록').classes('text-xl font-bold')
                         ui.button('새 축어록', icon='add', on_click=lambda: self.open(inline=True)).bind_visibility_from(
                             self, 'generating', value=False)
-                        with ui.button().props('disable aria-label="작업 중"').bind_visibility_from(self, 'generating'):
+                        with ui.button(on_click=self.show_progress).props('aria-label="작업 중: 진행 상황 보기"').bind_visibility_from(self, 'generating'):
                             ui.spinner(size='1em', color='white').classes('q-mr-sm')
                             ui.label('작업 중')
+                            ui.tooltip('진행 상황 보기')
                     self.table = ui.table(columns=[
                         dict(name=k, label=v, field=k, align='left', sortable=True)
                         for k, v in [('title', '제목'), ('name', '대상'), ('day', '상담일')]
@@ -180,6 +181,10 @@ class TranscriptView:
             self.deleting = False
             if dialog is not None and not dialog.is_deleted:
                 dialog.delete()
+
+    def show_progress(self):
+        if self.generating and self.progress_dialog is not None and not self.progress_dialog.is_deleted:
+            self.progress_dialog.open()
 
     def close(self):
         self.ticket += 1

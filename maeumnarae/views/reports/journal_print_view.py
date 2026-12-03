@@ -226,19 +226,29 @@ def build_all_print(database):
             button.set_enabled(period.value == 'custom' or year.value is not None)
 
         async def load_school_years():
+            if year.is_deleted:
+                return
             try:
                 years = await run.io_bound(JournalExportRepository(database).school_years)
             except (DatabaseError, ValueError):
                 message.text = '학년도 목록을 불러오지 못했습니다.'
                 return
+            if year.is_deleted:
+                return
             current_year = current_school_year()
-            selected = current_year if current_year in years else (years[0] if years else None)
-            year.set_options({value: f'{value}학년도' for value in years}, value=selected)
+            selected = year.value if year.value in years else (
+                current_year if current_year in years else (years[0] if years else None))
+            options = {value: f'{value}학년도' for value in years}
+            if year.options != options or year.value != selected:
+                year.set_options(options, value=selected)
             update_controls()
             if not years:
                 message.text = '내보낼 일지 기록이 없습니다.'
+            else:
+                message.text = ''
 
         period.on_value_change(update_controls)
         year.on_value_change(update_controls)
         update_controls()
         ui.timer(0.01, load_school_years, once=True)
+    return load_school_years
