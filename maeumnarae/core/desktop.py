@@ -8,7 +8,7 @@ import subprocess
 import sys
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from threading import Lock, Timer
+from threading import Lock, Thread, Timer, current_thread
 
 from maeumnarae.core.paths import RESOURCE_ROOT
 from maeumnarae.core.startup import log_folders
@@ -67,6 +67,39 @@ def _guarded_open_window(*args, **kwargs) -> None:
 
 def _install_window_controls(window) -> None:
     """현재 웹뷰에서만 호출 가능한 창 제어 동작을 연결한다."""
+    mac_restore_frame = None
+    mac_maximized_frame = None
+
+    def mac_is_maximized():
+        from Foundation import NSEqualRects
+        return (mac_maximized_frame is not None
+                and NSEqualRects(window.native.frame(), mac_maximized_frame))
+
+    def mac_toggle_maximize():
+        nonlocal mac_restore_frame, mac_maximized_frame
+        if not window.resizable:
+            return
+        native = window.native
+        if mac_is_maximized():
+            frame = mac_restore_frame
+            mac_restore_frame = mac_maximized_frame = None
+        else:
+            screen = native.screen()
+            if screen is None:
+                return
+            mac_restore_frame = native.frame()
+            frame = screen.visibleFrame()  # 메뉴 막대와 Dock을 제외한다.
+            mac_maximized_frame = frame
+        native.setFrame_display_(frame, True)
+        sync_mac_maximize_icon()
+
+    def sync_mac_maximize_icon():
+        state = 'true' if mac_is_maximized() else 'false'
+        # run_js는 Cocoa의 JS 완료를 기다리므로 메인 스레드에서 호출하면 교착된다.
+        Thread(target=window.run_js, args=(
+            f'document.documentElement.classList.toggle("window-maximized", {state})',
+        ), daemon=True).start()
+
     def toggle_maximize():
         if sys.platform == 'win32':
             from System import Action
@@ -84,7 +117,7 @@ def _install_window_controls(window) -> None:
             form.Invoke(Action(toggle))
         elif sys.platform == 'darwin':
             from PyObjCTools import AppHelper
-            AppHelper.callAfter(window.native.zoom_, None)
+            AppHelper.callAfter(mac_toggle_maximize)
         elif hasattr(window.native, 'is_maximized'):
             from gi.repository import GLib
 
@@ -103,13 +136,25 @@ def _install_window_controls(window) -> None:
     def close_after_confirmation():
         window.confirm_close = False
         if sys.platform == 'darwin':
-            from PyObjCTools import AppHelper
-            AppHelper.callAfter(window.native.performClose_, None)
+            bridge_thread = current_thread()
+
+            def close_when_bridge_returns():
+                # JS Promise 응답 전에 WKWebView를 닫으면 브리지 스레드가
+                # evaluate_js에서 영원히 기다려 프로세스 종료를 막을 수 있다.
+                bridge_thread.join()
+                window.destroy()
+
+            Thread(target=close_when_bridge_returns, daemon=True).start()
         else:
             window.destroy()
 
     def minimize_window():
-        window.minimize()
+        if sys.platform == 'darwin':
+            from PyObjCTools import AppHelper
+            # pywebview의 Cocoa 구현은 Python BrowserView를 sender로 넘긴다.
+            AppHelper.callAfter(window.native.miniaturize_, None)
+        else:
+            window.minimize()
 
     def sync_maximize_icon():
         if not window.events.before_load.is_set():
@@ -118,7 +163,9 @@ def _install_window_controls(window) -> None:
             from System.Windows.Forms import FormWindowState
             maximized = window.native.WindowState == FormWindowState.Maximized
         elif sys.platform == 'darwin':
-            maximized = window.native.isZoomed()
+            from PyObjCTools import AppHelper
+            AppHelper.callAfter(sync_mac_maximize_icon)
+            return
         elif hasattr(window.native, 'is_maximized'):
             maximized = window.native.is_maximized()
         else:
@@ -130,7 +177,7 @@ def _install_window_controls(window) -> None:
     window.events.maximized += sync_maximize_icon
     window.events.restored += sync_maximize_icon
     if sys.platform == 'darwin':
-        # Cocoa reports a zoom as a resize.
+        # Cocoa reports frame changes as a resize.
         window.events.resized += lambda width, height: sync_maximize_icon()
     window.expose(minimize_window, toggle_maximize, close_after_confirmation)
     if sys.platform == 'win32' and window.resizable:
