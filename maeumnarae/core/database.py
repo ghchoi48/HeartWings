@@ -719,12 +719,15 @@ class Database:
     def _migrate_v4_to_v5(self, connection) -> None:
         self._migrate_v3_to_v4(connection)
 
-    def initialize(self, school: SchoolSettings | None = None, *, onboarding: bool = False) -> None:
+    def initialize(self, school: SchoolSettings | None = None, *, onboarding: bool = False,
+                   prepare_version=None) -> None:
         """최신 구조를 생성하거나 기존 DB를 한 트랜잭션에서 업그레이드한다."""
         if not self.path.exists() or self.path.stat().st_size == 0:
             validate_new_password(self._password or '')
         with self._session_lock, self._transaction(write=True, rebuild_schema=True) as connection:
             version = connection.execute('PRAGMA user_version').fetchone()[0]
+            if prepare_version and 1 <= version <= SCHEMA_VERSION:
+                prepare_version(connection, version)
             if version == SCHEMA_VERSION:
                 connection.execute(SCHOOL_CALENDAR_SCHEMA)
                 return
@@ -770,6 +773,8 @@ class Database:
             school = SchoolSettings.model_validate(school.model_dump()) if school is not None else SchoolSettings()
             for statement in SCHEMA:
                 connection.execute(statement)
+            if prepare_version:
+                prepare_version(connection, 0)
             connection.execute(GOOGLE_CALENDAR_SCHEMA)
             connection.execute(SCHOOL_CALENDAR_SCHEMA)
             if onboarding:

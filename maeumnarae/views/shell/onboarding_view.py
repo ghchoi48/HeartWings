@@ -7,6 +7,7 @@ from pydantic import ValidationError
 
 from maeumnarae.core.database import Database, DatabaseError, validate_new_password
 from maeumnarae.core.models import SchoolSettings
+from maeumnarae.services.data_management.database_maintenance import initialize_app_database
 from maeumnarae.repositories.settings.onboarding_repo import OnboardingRepository
 from maeumnarae.repositories.settings.school_settings_repo import SchoolSettingsRepository
 from maeumnarae.services.school.neis import OFFICES
@@ -205,7 +206,7 @@ class OnboardingView:
                 if self.path.exists():
                     raise DatabaseError('DB가 이미 존재합니다. 화면을 새로고침한 뒤 비밀번호로 열어 주세요.')
                 database = Database(secret, self.path)
-                database.initialize(self.settings, onboarding=True)
+                initialize_app_database(database, self.settings, onboarding=True)
                 return database
             self.database = await run.io_bound(create)
             self.password.value = self.confirmation.value = ''

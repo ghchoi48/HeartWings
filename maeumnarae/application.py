@@ -10,6 +10,7 @@ from maeumnarae.repositories.settings.school_settings_repo import SchoolSettings
 from maeumnarae.views.shell.onboarding_view import OnboardingView
 
 from maeumnarae.core.database import Database, DatabaseError, default_database_path
+from maeumnarae.services.data_management.database_maintenance import initialize_app_database
 from maeumnarae.repositories.journals.counseling_repo import CounselingRepository
 from maeumnarae.repositories.students.student_repo import StudentRepository
 from maeumnarae.repositories.reports.reporting_repo import ReportingRepository
@@ -331,11 +332,11 @@ def register_page(path: Path, *, native_window: bool = False) -> None:
                         try:
                             def open_database():
                                 database = Database(secret, path)
-                                database.initialize()
+                                recovery = initialize_app_database(database)
                                 step = OnboardingRepository(database).get()
                                 settings = SchoolSettingsRepository(database).get()
-                                return database, step, settings
-                            database, step, settings = await run.io_bound(open_database)
+                                return database, step, settings, recovery
+                            database, step, settings, recovery = await run.io_bound(open_database)
                         except (DatabaseError, ValueError) as error:
                             ui.notify(str(error), type='negative')
                             password.value = ''
@@ -344,6 +345,8 @@ def register_page(path: Path, *, native_window: bool = False) -> None:
                             button.props(remove='loading')
                             busy = False
                         password.value = ''
+                        if recovery:
+                            ui.notify(f'업데이트 전 DB를 백업했습니다. {recovery}', type='positive')
                         if step and step != 'complete':
                             root.clear()
                             with root:

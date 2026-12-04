@@ -24,6 +24,7 @@
 # Keep only the portable XLSB regression inputs and their tests.
 !/tests/
 /tests/*
+!/tests/test_update_backup.py
 !/tests/test_calamine_xlsb.py
 !/tests/test_transcripts.py
 !/tests/test_ai_settings.py

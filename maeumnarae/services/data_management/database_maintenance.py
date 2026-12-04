@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from maeumnarae.core.upload_limits import MAX_BACKUP_BYTES
+from maeumnarae.core.program_info import PROGRAM_VERSION
 from maeumnarae.core.database import Database, DatabaseError, SCHEMA_VERSION, LEGACY_IMPORT_SCHEMAS
 
 
@@ -102,7 +103,7 @@ def _verify(database: Database, *, allow_legacy: bool = False) -> None:
             raise DatabaseError('DB 파일의 데이터 연결 관계에 오류가 있습니다.')
 
 
-def _snapshot(database: Database, destination: Path) -> None:
+def _snapshot(database: Database, destination: Path, *, allow_legacy: bool = False) -> None:
     """원본의 WAL 데이터까지 포함한 암호화 스냅샷. destination은 새 파일이어야 한다."""
     source = target = None
     try:
@@ -119,7 +120,7 @@ def _snapshot(database: Database, destination: Path) -> None:
         source.backup(target)
         target.close()
         target = None
-        _verify(snapshot)
+        _verify(snapshot, allow_legacy=allow_legacy)
     except BaseException:
         if target is not None:
             target.close()
@@ -128,6 +129,38 @@ def _snapshot(database: Database, destination: Path) -> None:
     finally:
         if source is not None:
             source.close()
+
+
+def initialize_app_database(database: Database, school=None, *, onboarding: bool = False) -> Path | None:
+    """앱 버전 변경 시 스키마 변경 전 암호화 백업을 남긴다."""
+    recovery = None
+
+    def prepare_version(connection, schema_version):
+        nonlocal recovery
+        tracked = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='app_db_version'"
+        ).fetchone()
+        if tracked:
+            previous = connection.execute('SELECT version FROM app_db_version WHERE id=1').fetchone()
+            if previous and previous[0] == PROGRAM_VERSION and schema_version == SCHEMA_VERSION:
+                return
+        if schema_version:
+            folder = database.path.parent / 'backups'
+            name = f'before-update-{PROGRAM_VERSION}-{datetime.now():%Y%m%d-%H%M%S}-{uuid4().hex[:8]}.db'
+            try:
+                folder.mkdir(mode=0o700, exist_ok=True)
+                with TemporaryDirectory(prefix='.update-', dir=folder) as staging:
+                    candidate = Path(staging) / 'snapshot.db'
+                    _snapshot(database, candidate, allow_legacy=True)
+                    os.replace(candidate, folder / name)
+            except (DatabaseError, OSError, database.driver.DatabaseError) as error:
+                raise DatabaseError('업데이트 전 DB 백업에 실패했습니다. 데이터 폴더의 여유 공간과 쓰기 권한을 확인한 뒤 다시 열어 주세요.') from error
+            recovery = folder / name
+        connection.execute('CREATE TABLE IF NOT EXISTS app_db_version (id INTEGER PRIMARY KEY CHECK(id=1), version TEXT NOT NULL)')
+        connection.execute('INSERT OR REPLACE INTO app_db_version VALUES (1, ?)', (PROGRAM_VERSION,))
+
+    database.initialize(school, onboarding=onboarding, prepare_version=prepare_version)
+    return recovery
 
 
 def create_backup(database: Database) -> bytes:
