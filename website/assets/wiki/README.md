@@ -11,6 +11,8 @@ HTML이나 JavaScript 수정, 별도 등록 작업은 필요 없습니다. 파�
 | `student-history.png` | 학생별 상담 타임라인 | 학생·교사 관리 |
 | `year-preparation.png` | 새 학년도 명부 최종 확인 | 학생·교사 관리 |
 | `journal-editor.png` | 상담 일지 작성과 첨부파일 | 상담 일지 |
+| `transcript-create.png` | 새 축어록의 예상 화자 수, 녹음 파일 선택과 동의 확인란 | 상담 일지 |
+| `transcript-review.png` | 가상 상담 대화의 화자별 말풍선과 발화 재생 시간 | 상담 일지 |
 | `calendar.png` | 월간 캘린더와 상담 일정 | 일정 관리 |
 | `calendar-connections.png` | 외부 캘린더 연결 설정 | 일정 관리 |
 | `statistics.png` | 기간별 상담 통계 | 통계·내보내기 |

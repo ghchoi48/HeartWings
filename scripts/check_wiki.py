@@ -55,7 +55,7 @@ def check():
             if url.fragment and target in documents:
                 assert unquote(url.fragment) in documents[target].ids, f'Missing anchor: {value}'
             count += 1
-    assert len(shots) == 12, f'Expected 12 screenshot slots, found {len(shots)}'
+    assert len(shots) == 14, f'Expected 14 screenshot slots, found {len(shots)}'
     index = json.loads((SITE / 'wiki/search-index.json').read_text(encoding='utf-8'))
     assert index == build_index(), 'Search index stale: run generate_wiki_search.py'
     for entry in index:
@@ -70,7 +70,7 @@ def check():
     for path in (SITE / 'wiki').glob('*.html'):
         suffix = '' if path.name == 'index.html' else path.name
         assert 'https://ghchoi48.github.io/HeartWings/wiki/' + suffix in urls
-    print(f'PASS: {count} local links, {len(index)} search sections, 12 optional screenshots, sitemap.')
+    print(f'PASS: {count} local links, {len(index)} search sections, {len(shots)} optional screenshots, sitemap.')
 
 
 if __name__ == '__main__':

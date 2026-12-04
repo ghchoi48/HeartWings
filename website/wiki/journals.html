@@ -44,10 +44,38 @@
 <section aria-labelledby="group"><h2 id="group">집단 상담 기록하기</h2><p class="menu-path"><strong>메뉴 위치</strong> 집단 상담</p><ol><li>집단을 선택하거나 새 집단을 만들고 참여 학생을 확인합니다.</li><li>선택한 집단에서 새 회기 일지를 엽니다.</li><li>일시·소요 시간·상담 상태와 회기 내용을 입력합니다.</li><li>참여 학생별 출석과 참여 태도를 확인해 입력합니다. 집단에 속한 학생 모두가 실제 출석한 것으로 처리되지 않도록 점검합니다.</li><li>저장한 회기를 다시 확인합니다. 통계 확인 시에는 출석 학생과 완료 상태도 함께 확인합니다.</li></ol></section>
 <section aria-labelledby="other-records"><h2 id="other-records">기록 유형별 작성 위치</h2><div class="table-scroll" role="region" aria-label="비교 표" tabindex="0"><table><thead><tr><th scope="col">유형</th><th scope="col">작성 위치와 확인 사항</th></tr></thead><tbody><tr><td>교사 자문</td><td>‘자문’에서 교사를 선택한 뒤 일지를 작성합니다. 자문 대상과 내용을 확인합니다.</td></tr><tr><td>심리검사</td><td>학생의 일지 관리에서 ‘심리 검사’ 탭을 선택합니다. 검사 일자와 검사 정보를 기록합니다.</td></tr><tr><td>특별교육</td><td>‘특별교육’에서 대상 학생과 교육 정보를 선택합니다. 대상·근거 법률 등 해당 항목을 확인합니다.</td></tr><tr><td>교육·행사</td><td>‘교육/행사’에서 교육이나 행사 기록을 작성합니다. 일자와 참여 관련 정보를 확인합니다.</td></tr></tbody></table></div><p>유형별로 입력 항목이 다릅니다. 다른 유형에 임의로 기록하기보다 실제 활동에 맞는 화면에서 작성해야 내보내기와 집계에서도 구분됩니다.</p></section>
 <section aria-labelledby="attachments"><h2 id="attachments">첨부파일과 저장 확인</h2><ol><li>일지 편집 화면에서 필요한 첨부파일을 추가합니다. 파일당 20MB, 한 번에 10개까지 업로드할 수 있습니다.</li><li>업로드가 끝난 뒤 파일명을 확인하고 일지를 저장합니다. 새 일지의 첨부파일은 일지를 저장할 때 함께 저장됩니다.</li><li>저장한 일지를 다시 열어 첨부파일을 확인하고 필요하면 미리보기나 다운로드를 이용합니다.</li></ol><p>새 일지 작성을 취소하면 임시 첨부파일도 폐기됩니다. 업로드가 진행 중이면 끝날 때까지 기다린 뒤 다음 파일을 처리하세요. 파일을 선택한 것만으로 일지가 저장되지는 않습니다.</p><p>출력 전에는 <a href="reports.html#pdf">PDF 미리보기와 출력 옵션</a>에서 포함할 내용을 확인하세요.</p></section>
+<section aria-labelledby="transcripts">
+  <h2 id="transcripts">녹음 축어록 만들기</h2>
+  <p class="menu-path"><strong>메뉴 위치</strong> 녹음 축어록 → 새 축어록</p>
+  <ol>
+    <li>처음 사용할 때는 ‘설정’의 ‘AI’ 탭에서 음성 모델을 고르고 ‘설치하고 사용’을 누릅니다. 모델을 설치한 뒤에는 녹음을 이 기기에서 텍스트로 변환합니다.</li>
+    <li>‘새 축어록’을 열어 제목을 입력하고, 상담자를 포함한 ‘예상 화자 수’를 선택합니다. 1명부터 12명까지 선택할 수 있습니다.</li>
+    <li>WAV, MP3 또는 M4A 녹음 파일을 선택합니다. 파일 크기는 최대 128MB, 녹음 길이는 최대 2시간입니다.</li>
+    <li>참여자에게 녹음과 축어록 작성에 대한 동의를 받았는지 확인한 뒤 확인란에 체크하고 ‘확인’을 누릅니다. 진행 창을 숨겼다면 축어록 목록의 ‘작업 중’을 눌러 진행 상황을 다시 볼 수 있습니다.</li>
+  </ol>
+  <figure hidden data-screenshot="../assets/wiki/transcript-create.png">
+    <a href="../assets/wiki/transcript-create.png" aria-label="새 축어록 화면 원본 보기"><img alt="새 축어록 화면의 예상 화자 수, 녹음 파일 선택과 동의 확인란" decoding="async"></a>
+    <figcaption>새 축어록에서 녹음 파일을 선택하고 예상 화자 수를 지정하는 화면입니다.</figcaption>
+  </figure>
+</section>
+<section aria-labelledby="transcript-review">
+  <h2 id="transcript-review">축어록 검토와 상담 일지 연결</h2>
+  <p>말풍선의 재생 시간을 누르면 해당 발화부터 녹음을 들을 수 있습니다. 들리는 내용과 다른 문장은 말풍선 본문을 눌러 수정합니다. 빠진 발화는 말풍선 사이의 추가 버튼으로 넣습니다. 말풍선을 마우스 오른쪽 버튼으로 누르면 열리는 메뉴에서는 위나 아래에 발화를 추가하거나 해당 말풍선을 삭제할 수 있습니다. 편집 내용은 자동으로 저장됩니다.</p>
+  <ul>
+    <li><strong>화자 바로잡기</strong> ‘역할 편집’에서 상담자와 내담자를 지정하면 해당 화자의 모든 발화에 적용됩니다. 한 발화만 잘못 구분됐다면 그 말풍선에서 ‘이 발화의 화자 변경’을 선택합니다.</li>
+    <li><strong>일지 연결하기</strong> ‘상담 일지 연결’을 눌러 개인상담·집단상담·특별교육·자문 중 하나와 대상을 선택합니다. 기존 일지를 고르거나 ‘새 일지 만들기’를 선택해 저장합니다. 연결한 뒤에는 ‘일지로 이동’으로 해당 기록을 열 수 있습니다.</li>
+    <li><strong>텍스트 내보내기</strong> 축어록 목록에서 해당 행의 ‘TXT 내보내기’를 누르면 검토한 내용을 텍스트 파일로 내려받을 수 있습니다.</li>
+  </ul>
+  <figure hidden data-screenshot="../assets/wiki/transcript-review.png">
+    <a href="../assets/wiki/transcript-review.png" aria-label="축어록 검토 화면 원본 보기"><img alt="상담자와 내담자의 발화가 말풍선으로 구분되고 재생 시간이 표시된 축어록" decoding="async"></a>
+    <figcaption>가상 상담 대화로 화자별 발화 내용과 재생 위치를 확인하는 화면입니다.</figcaption>
+  </figure>
+  <p>목록에서 ‘축어록 삭제’를 확정하면 해당 축어록과 함께 저장된 녹음도 삭제됩니다.</p>
+</section>
       </article>
       <nav class="page-turn" aria-label="이전 및 다음 문서"><a href="students.html"><span>이전 문서</span>학생·교사 관리</a><a href="calendar.html"><span>다음 문서</span>일정 관리</a></nav>
     </main>
-    <details class="wiki-toc" open><summary>이 문서의 목차</summary><nav aria-label="이 문서의 목차"><ul><li><a href="#individual">개인 상담과 상담 사례</a></li><li><a href="#status">예약과 완료 상태 구분하기</a></li><li><a href="#group">집단 상담 기록하기</a></li><li><a href="#other-records">기록 유형별 작성 위치</a></li><li><a href="#attachments">첨부파일과 저장 확인</a></li></ul></nav></details>
+    <details class="wiki-toc" open><summary>이 문서의 목차</summary><nav aria-label="이 문서의 목차"><ul><li><a href="#individual">개인 상담과 상담 사례</a></li><li><a href="#status">예약과 완료 상태 구분하기</a></li><li><a href="#group">집단 상담 기록하기</a></li><li><a href="#other-records">기록 유형별 작성 위치</a></li><li><a href="#attachments">첨부파일과 저장 확인</a></li><li><a href="#transcripts">녹음 축어록 만들기</a></li><li><a href="#transcript-review">축어록 검토와 상담 일지 연결</a></li></ul></nav></details>
   </div>
   <footer class="wiki-footer"><span>마음나래 · 학교 상담을 위한 사용 설명서</span><a href="troubleshooting.html#contact">문의 및 문제 제보</a></footer>
 </body>
