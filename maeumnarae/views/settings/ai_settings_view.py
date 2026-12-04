@@ -174,6 +174,8 @@ def build_ai_settings() -> None:
                             button.props('loading')
             ui.label('메모리(RAM)는 프로그램을 실행하는 작업 공간으로, 파일을 저장하는 공간과 다릅니다. '
                      '두 모델 모두 별도의 고성능 그래픽카드는 필요하지 않습니다.').classes('text-sm text-slate-500')
+            ui.label('사용자의 컴퓨터 성능, 음성 모델의 성능에 따라 녹음 파일의 텍스트 변환 기능의 품질이 달라질 수 있습니다.'
+                    ).classes('text-sm text-slate-500')
             ui.label('위 사양은 여유 있는 사용을 위한 추정 권장 기준입니다. 긴 녹음이나 여러 프로그램을 함께 사용할 때는 '
                      '더 많은 메모리가 필요할 수 있습니다. 속도와 받아쓰기 품질은 컴퓨터 성능, 소음, 말하는 방식에 따라 달라집니다.').classes('text-xs text-slate-500')
             with ui.expansion('모델 정보 및 이용 조건', icon='info_outline').classes(

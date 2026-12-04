@@ -6,28 +6,30 @@ from contextlib import contextmanager
 from nicegui import ui
 
 
+_CARD_SHELL = 'w-full min-w-0 rounded-2xl border border-slate-200 shadow-sm bg-white p-0 overflow-hidden'
+_CARD_HEADER = 'p-6 text-slate-800 font-semibold'
+
+
 def action_card(title, icon, description, on_click):
-    with ui.button(on_click=on_click, color=None).props('flat no-caps align=left').classes(
-        'w-full rounded-2xl border border-slate-200 bg-white p-6 shadow-sm'
-    ) as button:
-        with ui.row().classes('w-full flex-nowrap items-center gap-4 text-left'):
-            ui.icon(icon, size='26px').classes('text-primary')
-            with ui.column().classes('min-w-0 flex-1 gap-1'):
-                ui.label(title).classes('text-xl font-bold text-slate-800')
-                ui.label(description).classes('text-sm font-normal text-slate-500')
-            ui.icon('chevron_right').classes('text-slate-500')
-    return button
+    with ui.card().classes(_CARD_SHELL):
+        with ui.item(on_click=on_click).props('role=button').classes(f'w-full {_CARD_HEADER}') as item:
+            with ui.item_section().props('avatar'):
+                ui.icon(icon)
+            with ui.item_section():
+                ui.item_label(title)
+                ui.item_label(description).props('caption')
+            with ui.item_section().props('side'):
+                ui.icon('chevron_right')
+    return item
 
 
 @contextmanager
 def settings_card(title: str, icon: str, description: str,
                   badge: str | None = None, *, collapsible: bool = False) -> Iterator[None]:
     if collapsible:
-        with ui.card().classes(
-            'w-full min-w-0 rounded-2xl border border-slate-200 shadow-sm bg-white p-0 overflow-hidden'
-        ):
+        with ui.card().classes(_CARD_SHELL):
             with ui.expansion(title, icon=icon, caption=description).classes('w-full').props(
-                'header-class="p-6 text-slate-800 font-semibold"'
+                f'header-class="{_CARD_HEADER}"'
             ):
                 with ui.column().classes('w-full min-w-0 gap-5 px-6 pb-6'):
                     if badge:

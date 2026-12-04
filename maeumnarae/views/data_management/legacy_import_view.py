@@ -68,7 +68,7 @@ class LegacyImportView:
         self.steps = []
         with ui.row().classes('w-full items-center gap-2'):
             for number, title in enumerate(('파일 선택', '확인·수정', '완료'), 1):
-                self.steps.append(ui.label(f'{number}  {title}').classes('rounded-full px-4 py-2 text-sm font-medium'))
+                self.steps.append(ui.label(title).classes('rounded-full px-4 py-2 text-sm font-medium'))
                 if number < 3:
                     ui.icon('chevron_right', size='18px').classes('text-slate-400')
         self.work_status = ui.label().classes('text-sm text-slate-600').props('role=status aria-live=polite')
