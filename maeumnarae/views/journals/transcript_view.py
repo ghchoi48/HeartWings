@@ -699,21 +699,28 @@ class TranscriptView:
                 line-height: inherit;
             }
             .transcript-edit-grid > .invisible::after { content: '\\200b'; }
+            .transcript-inline-editor { contain: inline-size; }
             .transcript-inline-editor .q-field__inner,
             .transcript-inline-editor .q-field__control,
             .transcript-inline-editor .q-field__control-container {
                 min-height: 0;
-                height: 100%;
+                height: auto;
                 padding: 0;
             }
             .transcript-inline-editor textarea.q-field__native {
                 min-height: 1lh;
-                height: 100%;
                 padding: 0;
                 margin: 0;
                 resize: none;
+                overflow: hidden;
                 white-space: pre-wrap;
                 overflow-wrap: anywhere;
+            }
+            @supports (field-sizing: content) {
+                .transcript-inline-editor textarea.q-field__native {
+                    field-sizing: content;
+                    height: auto !important;
+                }
             }
         ''')
         draft = self.draft
@@ -844,10 +851,10 @@ class TranscriptView:
                                 self.schedule_save()
                                 text.set_text(event.value or ' ')
 
-                            # The hidden label sizes the grid while the editor fills it.
+                            # The label sets the bubble width; the growing textarea sets its editing height.
                             editor = ui.textarea(value=row['text'], on_change=edit_text).props(
-                                'rows=1 borderless dense hide-bottom-space aria-label="발화 내용"').classes(
-                                    'transcript-inline-editor absolute inset-0 w-full')
+                                'autogrow rows=1 borderless dense hide-bottom-space aria-label="발화 내용"').classes(
+                                    'transcript-inline-editor col-start-1 row-start-1 w-full min-w-0')
                             editor.set_visibility(False)
                             editor.on('click.stop', js_handler='() => {}')
 
