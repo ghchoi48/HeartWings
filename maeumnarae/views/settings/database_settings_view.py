@@ -21,7 +21,7 @@ def build_database_settings(database: Database, on_roster_import=None) -> None:
     protection = BackupProtectionView(database, lambda: busy, lambda value: set_busy(value))
     history = BackupHistoryView(database, lambda: busy, lambda value: set_busy(value),
                                 on_restore=lambda name, kind: full_view.select_backup(name),
-                                on_backup=lambda kind: full_view.save_backup(kind))
+                                on_backup=lambda kind, button: full_view.save_backup(kind, button))
     full_view = BackupRestoreView(database, 'full', lambda: busy, lambda value: set_busy(value),
                                   on_change=lambda: (history.render(), protection.refresh()), auto_detect=True)
 

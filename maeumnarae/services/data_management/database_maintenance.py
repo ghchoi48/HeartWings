@@ -126,6 +126,8 @@ def _snapshot(database: Database, destination: Path, *, allow_legacy: bool = Fal
         source.backup(target, pages=256, progress=(lambda *_: operation.check()) if operation else None)
         target.close()
         target = None
+        if operation:
+            operation.step('백업 무결성 검사 중')
         _verify(snapshot, allow_legacy=allow_legacy, operation=operation)
     except BaseException:
         if target is not None:
@@ -170,7 +172,7 @@ def create_managed_backup(database: Database, reason: str, *, allow_legacy: bool
             folder.mkdir(mode=0o700, exist_ok=True)
             require_space(folder, database.path.stat().st_size + (Path(str(database.path) + '-wal').stat().st_size if Path(str(database.path) + '-wal').exists() else 0))
             if operation:
-                operation.step('암호화 백업 생성·검증 중')
+                operation.step('암호화 백업 생성 중')
             with BackupWorkspace(database) as staging:
                 candidate = Path(staging) / 'snapshot.db'
                 _snapshot(database, candidate, allow_legacy=allow_legacy, operation=operation)
@@ -179,6 +181,8 @@ def create_managed_backup(database: Database, reason: str, *, allow_legacy: bool
                     raise DatabaseError('전체 백업이 현재 복원 지원 크기 512MB를 초과합니다. 다운로드를 만들지 않았습니다.')
                 with Database(database._password, candidate).session() as connection:
                     schema_version = connection.execute('PRAGMA user_version').fetchone()[0]
+                if operation:
+                    operation.step('백업 저장 중')
                 os.replace(candidate, destination)
                 published = True
                 stat = destination.stat()

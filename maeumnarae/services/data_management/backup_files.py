@@ -243,6 +243,7 @@ def create_local_backup(database, *, kind='full', operation=None):
                 stat = path.stat()
                 metadata = destination.with_suffix('.json')
                 try:
+                    operation.step('백업 저장 중')
                     write_json(metadata, {
                         'id': destination.stem, 'created_at': at, 'kind': kind, 'reason': 'manual',
                         'source_id': database_id(database), 'size': stat.st_size,

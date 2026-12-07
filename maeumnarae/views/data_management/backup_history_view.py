@@ -6,7 +6,7 @@ from nicegui import run, ui
 
 from maeumnarae.core.desktop import open_folder
 
-from maeumnarae.views.data_management.backup_presentation import backup_time
+from maeumnarae.views.data_management.backup_presentation import backup_button_progress, backup_time
 
 from maeumnarae.core.database import DatabaseError
 from maeumnarae.services.data_management.backup_files import prepare_download
@@ -157,7 +157,7 @@ class BackupHistoryView:
                             ui.label(f'{len(selected)}개').classes('text-sm text-slate-500')
                         if self.on_backup:
                             self.controls.append(ui.button(f'{title} 백업', icon='save',
-                                on_click=lambda kind=kind: self.on_backup(kind)).props('unelevated'))
+                                on_click=lambda e, kind=kind: self.on_backup(kind, e.sender)).props('unelevated'))
                         if not selected:
                             ui.label('아직 보관된 백업이 없습니다.').classes('text-sm text-slate-500')
                         with ui.column().classes('w-full min-w-0 gap-0') as backup_list:
@@ -204,13 +204,13 @@ class BackupHistoryView:
                               on_value_change=remember_expansion).classes('w-full min-w-0').props(
                                   'header-class="px-0 font-semibold"') as entry:
                 with entry.add_slot('header'):
-                    with ui.item_section():
-                        ui.label(backup_time(item['created_at'])).classes('font-semibold')
-                        with ui.row().classes('items-center gap-2 text-sm font-normal text-slate-500'):
-                            ui.label(item['reason'])
-                            ui.label(f"{item['size'] / 1024 / 1024:.1f} MB").classes('whitespace-nowrap')
-                    with ui.item_section().props('side'):
-                        with ui.row().classes('items-center gap-1 flex-nowrap').on('click.stop', lambda: None).on('keydown.stop', lambda: None):
+                    with ui.row().classes('flex-1 min-w-0 items-center gap-x-1 gap-y-1'):
+                        with ui.column().classes('gap-0'):
+                            ui.label(backup_time(item['created_at'])).classes('font-semibold whitespace-nowrap')
+                            with ui.row().classes('items-center gap-2 text-sm font-normal text-slate-500'):
+                                ui.label(item['reason'])
+                                ui.label(f"{item['size'] / 1024 / 1024:.1f} MB").classes('whitespace-nowrap')
+                        with ui.row().classes('ml-auto items-center gap-0 flex-nowrap').on('click.stop', lambda: None).on('keydown.stop', lambda: None):
                             if self.on_restore and item['supported']:
                                 self.controls.append(ui.button(icon='restore', on_click=lambda name=item['name'], kind=item['kind_code']: self.on_restore(name, kind or 'full'))
                                                      .props('flat round dense aria-label="복원"').tooltip('복원'))
@@ -286,7 +286,10 @@ class BackupHistoryView:
             return
         self.set_busy(True)
         try:
-            result = await run.io_bound(run_automatic_backup, self.database, retry=True)
+            operation = BackupOperation()
+            operation.step('자동 백업 확인 중')
+            with backup_button_progress(self.retry_automatic, operation):
+                result = await run.io_bound(run_automatic_backup, self.database, retry=True, operation=operation)
             messages = {
                 'created': '자동 백업을 저장했습니다.', 'disabled': '자동 백업 사용 설정을 켜 주세요.',
                 'not_due': '오늘 자동 백업이 이미 완료되었습니다.', 'unchanged': '마지막 자동 백업 이후 변경이 없습니다.',

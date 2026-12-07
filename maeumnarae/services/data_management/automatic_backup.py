@@ -117,7 +117,7 @@ def _prune(database: Database, state: dict) -> None:
 
 
 def run_automatic_backup(database: Database, *, retry: bool = False,
-                         now: datetime | None = None) -> dict:
+                         now: datetime | None = None, operation=None) -> dict:
     """동일 DB 작업 중에는 대기열을 쌓지 않고 다음 검사로 미룬다.
 
     retry는 실패 대기 시간만 무시한다. 잠금·사용 설정·하루 한 번 조건은 유지한다.
@@ -153,7 +153,7 @@ def run_automatic_backup(database: Database, *, retry: bool = False,
         signature = _signature(database)
         if has_backup and state.get('signature') == signature:
             return {'status': 'unchanged'}
-        path = create_managed_backup(database, 'automatic')
+        path = create_managed_backup(database, 'automatic', operation=operation)
         # 모든 앱 쓰기·잠금·복원과 같은 잠금 안에서 스냅샷 직후의 상태를 기록한다.
         state.update(last_success=now.isoformat(), last_attempt=now.isoformat(), last_backup=path.name,
                      signature=_signature(database), last_error='', retry_after=None,

@@ -13,6 +13,7 @@ from maeumnarae.services.data_management.backup_files import (
 )
 from maeumnarae.services.data_management.backup_catalog import backup_path, list_backups
 from maeumnarae.views.reports.journal_print_view import invalidate_prints
+from maeumnarae.views.data_management.backup_presentation import backup_button_progress
 from maeumnarae.services.data_management.recovery_check import check_recovery
 
 
@@ -257,12 +258,13 @@ class BackupRestoreView:
         finally:
             self.finish()
 
-    async def save_backup(self, kind=None):
+    async def save_backup(self, kind, button):
         if self.is_busy():
             return
         self.start()
         try:
-            await run.io_bound(create_local_backup, self.database, kind=kind or self.kind, operation=self.operation)
+            with backup_button_progress(button, self.operation):
+                await run.io_bound(create_local_backup, self.database, kind=kind, operation=self.operation)
             if not self.disposed:
                 ui.notify('백업을 이 컴퓨터에 보관했습니다. 목록에서 내보내거나 복원할 수 있습니다.')
         except (DatabaseError, ValueError) as error:
@@ -293,7 +295,8 @@ class BackupRestoreView:
         download = None
         if show_backup and not self.initial and not self.check_only:
             with actions:
-                download = ui.button(f'{title} 백업', icon='save', on_click=self.save_backup).props('unelevated')
+                download = ui.button(f'{title} 백업', icon='save',
+                                     on_click=lambda e: self.save_backup(self.kind, e.sender)).props('unelevated')
         self.progress = ui.label('').classes('text-sm text-primary')
         self.progress.set_visibility(False)
         self.cancel_job = ui.button('작업 취소', on_click=self.cancel_operation).props('flat')
