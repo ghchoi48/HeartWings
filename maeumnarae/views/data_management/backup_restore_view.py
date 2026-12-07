@@ -40,8 +40,6 @@ class BackupRestoreView:
     def update_progress(self):
         if not self.disposed:
             text = self.operation.phase if self.working and self.operation else ''
-            self.progress.set_text(text)
-            self.progress.set_visibility(bool(text))
             self.dialog_progress.set_text(text)
             for button in (self.cancel_job, self.dialog_cancel_job):
                 button.set_visibility(self.working)
@@ -297,8 +295,6 @@ class BackupRestoreView:
             with actions:
                 download = ui.button(f'{title} 백업', icon='save',
                                      on_click=lambda e: self.save_backup(self.kind, e.sender)).props('unelevated')
-        self.progress = ui.label('').classes('text-sm text-primary')
-        self.progress.set_visibility(False)
         self.cancel_job = ui.button('작업 취소', on_click=self.cancel_operation).props('flat')
         self.cancel_job.set_visibility(False)
         with ui.dialog().props('persistent') as self.dialog, ui.card().classes('w-full max-w-xl p-6 gap-4 max-h-[90vh] overflow-auto'):
