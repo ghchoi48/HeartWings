@@ -332,11 +332,11 @@ def register_page(path: Path, *, native_window: bool = False) -> None:
                         try:
                             def open_database():
                                 database = Database(secret, path)
-                                recovery = initialize_app_database(database)
+                                initialize_app_database(database)
                                 step = OnboardingRepository(database).get()
                                 settings = SchoolSettingsRepository(database).get()
-                                return database, step, settings, recovery
-                            database, step, settings, recovery = await run.io_bound(open_database)
+                                return database, step, settings
+                            database, step, settings = await run.io_bound(open_database)
                         except (DatabaseError, ValueError) as error:
                             ui.notify(str(error), type='negative')
                             password.value = ''
@@ -345,8 +345,6 @@ def register_page(path: Path, *, native_window: bool = False) -> None:
                             button.props(remove='loading')
                             busy = False
                         password.value = ''
-                        if recovery:
-                            ui.notify(f'업데이트 전 DB를 백업했습니다. {recovery}', type='positive')
                         if step and step != 'complete':
                             root.clear()
                             with root:

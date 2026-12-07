@@ -79,13 +79,13 @@ python -m unittest discover -s tests -p test_calamine_xlsb.py
 생성 시 검증 상태를 확인하고, 다시 내보내거나 확인 후 삭제할 수 있습니다.
 다운로드 요청은 실제 저장 완료를 뜻하지 않으므로 다운로드 폴더를 확인하세요.
 
-업데이트·전체 복원·부분 복원 전 안전 백업도 같은 목록에 표시됩니다. 관리 정보는
+전체 복원·부분 복원 전 안전 백업도 같은 목록에 표시됩니다. 관리 정보는
 DB 밖의 JSON 파일에 기록하므로 DB 복원 후에도 유지됩니다. 비밀번호와 상담 내용은
 이 파일에 기록하지 않습니다. 기존 백업은 확인할 수 없는 생성 시각·버전·검증 상태를
 추정하지 않습니다. 생성 시 검증 표시는 현재 파일을 다시 검사했다는 뜻은 아닙니다.
 
 현재 앱의 전체 백업과 새 부분 백업(v3)의 내보내기·업로드 복원 한도는 512MB입니다. 이를 초과하는 수동 전체 백업은
-다운로드하지 않으며, 자동 백업과 업데이트·복원 전 안전 백업은 크기와 관계없이
+다운로드하지 않으며, 자동 백업과 복원 전 안전 백업은 크기와 관계없이
 생성하되 지원 범위 밖이라고 표시합니다. 백업에는 백업 당시 비밀번호가 필요합니다.
 구형 부분 백업(v1/v2)은 기존 256MB 한도로 계속 읽을 수 있습니다. 구형 부분 백업의
 JSON 데이터는 호환 경로에서 메모리에 해석하므로 새 형식보다 메모리를 더 사용할 수 있습니다.
@@ -138,7 +138,6 @@ DB가 잠겨 있거나 앱이 종료된 동안에는 실행하지 않으며 다�
 ```sh
 python -m unittest discover -s tests -p 'test_backup*.py'
 python -m unittest discover -s tests -p 'test_automatic_backup*.py'
-python -m unittest discover -s tests -p 'test_update_backup.py'
 python -m unittest discover -s tests -p 'test_external_backup.py'
 python -m unittest discover -s tests -p 'test_recovery_check.py'
 ```

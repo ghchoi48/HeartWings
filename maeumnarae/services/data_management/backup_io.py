@@ -92,7 +92,8 @@ def clean_abandoned_workspaces(root: Path):
     for path in root.glob('backup-work-*'):
         if path.is_symlink() or not path.is_dir():
             continue
-        marker = path / '.lease'
+        # 새 작업은 잠금을 잡은 뒤 준비 표시를 남긴다. 구버전은 .lease 자체를 잠갔다.
+        marker = path / ('.lock' if (path / '.ready').is_file() else '.lease')
         if marker.is_symlink() or not marker.is_file():
             continue
         try:
@@ -114,11 +115,11 @@ class BackupWorkspace:
         self.path.mkdir(mode=0o700)
         self.stream = None
         try:
-            self.stream = (self.path / '.lease-new').open('x+b')
+            self.stream = (self.path / '.lock').open('x+b')
             self.stream.write(b'1')
             self.stream.flush()
             _lease(self.stream)
-            os.replace(self.path / '.lease-new', self.path / '.lease')
+            (self.path / '.ready').touch(exist_ok=False)
         except BaseException:
             if self.stream:
                 self.stream.close()

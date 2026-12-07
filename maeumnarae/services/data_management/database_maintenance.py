@@ -137,13 +137,11 @@ def _snapshot(database: Database, destination: Path, *, allow_legacy: bool = Fal
             source.close()
 
 
-def initialize_app_database(database: Database, school=None, *, onboarding: bool = False) -> Path | None:
-    """앱 버전 변경 시 스키마 변경 전 암호화 백업을 남긴다."""
+def initialize_app_database(database: Database, school=None, *, onboarding: bool = False) -> None:
+    """DB를 초기화하고 전체 백업에서 확인할 수 있도록 앱 버전을 기록한다."""
     clean_abandoned_workspaces(database.path.parent / 'backups' / '.work')
-    recovery = None
 
-    def prepare_version(connection, schema_version):
-        nonlocal recovery
+    def record_version(connection, schema_version):
         tracked = connection.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='app_db_version'"
         ).fetchone()
@@ -151,16 +149,10 @@ def initialize_app_database(database: Database, school=None, *, onboarding: bool
             previous = connection.execute('SELECT version FROM app_db_version WHERE id=1').fetchone()
             if previous and previous[0] == PROGRAM_VERSION and schema_version == SCHEMA_VERSION:
                 return
-        if schema_version:
-            try:
-                recovery = create_managed_backup(database, 'before-update', allow_legacy=True)
-            except (DatabaseError, OSError, database.driver.DatabaseError) as error:
-                raise DatabaseError(f'업데이트 전 DB 백업에 실패했습니다. {error}') from error
         connection.execute('CREATE TABLE IF NOT EXISTS app_db_version (id INTEGER PRIMARY KEY CHECK(id=1), version TEXT NOT NULL)')
         connection.execute('INSERT OR REPLACE INTO app_db_version VALUES (1, ?)', (PROGRAM_VERSION,))
 
-    database.initialize(school, onboarding=onboarding, prepare_version=prepare_version)
-    return recovery
+    database.initialize(school, onboarding=onboarding, prepare_version=record_version)
 
 
 def create_managed_backup(database: Database, reason: str, *, allow_legacy: bool = False,
