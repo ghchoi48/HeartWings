@@ -28,6 +28,9 @@ class TodoList(BuiltinWidget):
         self.busy = False
         self.loading = False
         self.selected = None
+        self.rows = {}
+        self.loaded_version = None
+        self.generation = 0
 
     def build(self) -> None:
         with ui.column().classes('w-full gap-3 flex-nowrap') as self.body:
@@ -46,17 +49,27 @@ class TodoList(BuiltinWidget):
                 self.history = ui.column().classes('w-full gap-1')
 
     async def reload(self):
+        version = self.repository.database.topic_versions(self.topics)
+        if version == self.loaded_version:
+            return
+        generation = self.generation
         try:
             state = await run.io_bound(self.repository.todo_state, self.instance_id)
         except DatabaseError as error:
             ui.notify(str(error), type='negative')
             return
-        if self.body.is_deleted:
+        if self.body.is_deleted or self.generation != generation:
             return
+        self.render(state)
+        self.loaded_version = version
+
+    def render(self, state):
         self.loading = True
         try:
             self.selected = state['selected_todo_list']
-            self.selector.set_options({entry['id']: entry['name'] for entry in state['todo_lists']}, value=self.selected)
+            options = {entry['id']: entry['name'] for entry in state['todo_lists']}
+            if self.selector.options != options or self.selector.value != self.selected:
+                self.selector.set_options(options, value=self.selected)
         finally:
             self.loading = False
         items = [item for item in state['todos'] if item.get('list_id', 1) == self.selected]
@@ -65,25 +78,36 @@ class TodoList(BuiltinWidget):
         done = sorted((item for item in items if item['done']),
                       key=lambda item: (item.get('completed_at', ''), item['id']), reverse=True)
         self.summary.text = f'남은 할 일 {len(pending)}개 · 완료 {len(done)}개'
-        self.items.clear()
-        self.history.clear()
-        with self.items:
-            if not pending:
-                ui.label('남은 할 일이 없습니다.').classes('text-sm text-slate-400 py-2')
-            for item in pending:
-                self.row(item)
         self.completed.text = f'완료한 할 일 ({len(done)})'
-        with self.history:
-            if not done:
-                ui.label('완료한 할 일이 없습니다.').classes('text-sm text-slate-400')
-            for item in done:
-                self.row(item)
+        today = datetime.now(KST).date().isoformat()
+        visible = {item['id']: item for item in items}
+        for key, (old, day, element) in list(self.rows.items()):
+            if old != visible.get(key) or day != today:
+                element.delete()
+                del self.rows[key]
+        for container, group, empty in ((self.items, pending, '남은 할 일이 없습니다.'),
+                                        (self.history, done, '완료한 할 일이 없습니다.')):
+            with container:
+                if not group:
+                    if not container.default_slot.children:
+                        ui.label(empty).classes('text-sm text-slate-400')
+                    continue
+                children = container.default_slot.children
+                if children and isinstance(children[0], ui.label):
+                    children[0].delete()
+                for index, item in enumerate(group):
+                    key = item['id']
+                    if key not in self.rows:
+                        self.rows[key] = (item, today, self.row(item))
+                    element = self.rows[key][2]
+                    if children[index] is not element:
+                        element.move(container, index)
 
     def row(self, item):
         due = item.get('due_date', '')
         overdue = due and not item['done'] and due < datetime.now(KST).date().isoformat()
         priority = item.get('priority', 'normal')
-        with ui.column().classes('w-full gap-0 border-b border-slate-100 pb-2'):
+        with ui.column().classes('w-full gap-0 border-b border-slate-100 pb-2') as row:
             with ui.row().classes('w-full items-center flex-nowrap gap-1 overflow-x-auto'):
                 ui.checkbox(value=bool(item['done']), on_change=lambda e: self.change(
                     self.repository.complete_todo, item['id'], e.value)).props(
@@ -104,8 +128,7 @@ class TodoList(BuiltinWidget):
                         return
                     saving_title = True
                     try:
-                        await self.change(self.repository.edit_todo, item['id'], value,
-                                          item.get('due_date', ''), item.get('priority', 'normal'))
+                        await self.update_details(item, title=value)
                     finally:
                         saving_title = False
 
@@ -138,11 +161,14 @@ class TodoList(BuiltinWidget):
             if item.get('completed_at'):
                 date = datetime.fromisoformat(item['completed_at']).astimezone(KST)
                 ui.label(f'{date:%m/%d %H:%M} 완료').classes('text-xs text-slate-400 pl-3')
+        return row
 
-    async def update_details(self, item, *, due_date=None, priority=None):
-        await self.change(self.repository.edit_todo, item['id'], item['title'],
-                          item.get('due_date', '') if due_date is None else due_date,
-                          item.get('priority', 'normal') if priority is None else priority)
+    async def update_details(self, item, *, title=None, due_date=None, priority=None):
+        old = (item['title'], item.get('due_date', ''), item.get('priority', 'normal'))
+        fields = (old[0] if title is None else title, old[1] if due_date is None else due_date,
+                  old[2] if priority is None else priority)
+        if fields != old:
+            await self.change(self.repository.edit_todo, item['id'], *fields, self.instance_id)
 
     async def select(self, event):
         if self.loading or event.value is None or event.value == self.selected:
@@ -200,15 +226,28 @@ class TodoList(BuiltinWidget):
         if self.busy:
             return False
         self.busy = True
+        self.generation += 1
+        version, = self.repository.database.topic_versions(self.topics)
         self.body.classes(add='pointer-events-none opacity-60')
         try:
-            await run.io_bound(action, *args)
+            state = await run.io_bound(action, *args)
+            if self.body.is_deleted:
+                return True
             if clear:
                 self.input.value = ''
-            await self.reload()
+            if state is None:
+                self.loaded_version = None
+                await self.reload()
+            else:
+                self.render(state)
+                self.loaded_version = (version + 1,)
             return True
         except (DatabaseError, ValueError) as error:
             ui.notify(str(error), type='negative')
+            self.loaded_version = None
+            self.rows.clear()
+            self.items.clear()
+            self.history.clear()
             await self.reload()
             return False
         finally:

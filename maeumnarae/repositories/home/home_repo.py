@@ -332,7 +332,10 @@ class HomeRepository:
                 raise ValueError('기한을 YYYY-MM-DD 형식으로 입력해 주세요.') from None
 
     def todo_state(self, instance_id: str | None = None) -> dict:
-        widgets = self._read()
+        return self._todo_state(self._read(), instance_id)
+
+    @staticmethod
+    def _todo_state(widgets, instance_id):
         state = {key: widgets[key] for key in ('todo_lists', 'selected_todo_list', 'todos')}
         if instance_id is not None:
             state['selected_todo_list'] = widgets['widget_todo_lists'].get(instance_id, widgets['selected_todo_list'])
@@ -412,15 +415,16 @@ class HomeRepository:
             widgets['next_todo_id'] += 1
         self._update(add, topic='todo')
 
-    def edit_todo(self, todo_id: int, title: str, due_date: str, priority: str) -> None:
+    def edit_todo(self, todo_id: int, title: str, due_date: str, priority: str,
+                  instance_id: str | None = None) -> dict:
         self._todo_fields(title, due_date, priority)
         def edit(widgets):
             for item in widgets['todos']:
                 if item['id'] == todo_id:
                     item.update(title=title.strip(), due_date=due_date, priority=priority)
-                    return
+                    return self._todo_state(widgets, instance_id)
             raise NotFoundError('할 일을 찾을 수 없습니다.')
-        self._update(edit, topic='todo')
+        return self._update(edit, topic='todo')
 
     def complete_todo(self, todo_id: int, done: bool) -> None:
         def complete(widgets):
