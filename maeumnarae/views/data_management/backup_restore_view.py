@@ -41,9 +41,8 @@ class BackupRestoreView:
         if not self.disposed:
             text = self.operation.phase if self.working and self.operation else ''
             self.dialog_progress.set_text(text)
-            for button in (self.cancel_job, self.dialog_cancel_job):
-                button.set_visibility(self.working)
-                button.set_enabled(bool(self.operation and self.operation.cancelable))
+            self.dialog_cancel_job.set_visibility(self.working)
+            self.dialog_cancel_job.set_enabled(bool(self.operation and self.operation.cancelable))
 
     def cancel_operation(self):
         if self.operation:
@@ -295,8 +294,6 @@ class BackupRestoreView:
             with actions:
                 download = ui.button(f'{title} 백업', icon='save',
                                      on_click=lambda e: self.save_backup(self.kind, e.sender)).props('unelevated')
-        self.cancel_job = ui.button('작업 취소', on_click=self.cancel_operation).props('flat')
-        self.cancel_job.set_visibility(False)
         with ui.dialog().props('persistent') as self.dialog, ui.card().classes('w-full max-w-xl p-6 gap-4 max-h-[90vh] overflow-auto'):
             ui.label('백업 복구 점검' if self.check_only else ('파일로 복원' if self.auto_detect else f'{title} 복원')).classes('text-xl font-bold')
             self.file_steps = '파일 선택 → 비밀번호 입력 → 복구 점검' if self.check_only else '파일 선택 → 검사·미리보기 → 최종 확인 → 복원'
