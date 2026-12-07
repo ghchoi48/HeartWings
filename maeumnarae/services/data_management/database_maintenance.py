@@ -6,7 +6,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
+from maeumnarae.services.data_management.backup_catalog import (
+    REASONS, write_json, record_status, storage_error, export_backup, database_id,
+)
 from maeumnarae.core.upload_limits import MAX_BACKUP_BYTES
+from maeumnarae.services.data_management.backup_io import require_space, clean_abandoned_workspaces, BackupWorkspace
 from maeumnarae.core.program_info import PROGRAM_VERSION
 from maeumnarae.core.database import Database, DatabaseError, SCHEMA_VERSION, LEGACY_IMPORT_SCHEMAS
 
@@ -90,8 +94,10 @@ def database_info(database: Database) -> dict:
         }
 
 
-def _verify(database: Database, *, allow_legacy: bool = False) -> None:
+def _verify(database: Database, *, allow_legacy: bool = False, operation=None) -> None:
     with database.session() as connection:
+        if operation:
+            connection.set_progress_handler(lambda: int(operation.event.is_set()), 10000)
         version = connection.execute('PRAGMA user_version').fetchone()[0]
         tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         supported_versions = set(range(1, SCHEMA_VERSION + 1)) if allow_legacy else {SCHEMA_VERSION}
@@ -103,24 +109,24 @@ def _verify(database: Database, *, allow_legacy: bool = False) -> None:
             raise DatabaseError('DB 파일의 데이터 연결 관계에 오류가 있습니다.')
 
 
-def _snapshot(database: Database, destination: Path, *, allow_legacy: bool = False) -> None:
+def _snapshot(database: Database, destination: Path, *, allow_legacy: bool = False, operation=None) -> None:
     """원본의 WAL 데이터까지 포함한 암호화 스냅샷. destination은 새 파일이어야 한다."""
     source = target = None
     try:
         # 기존 백업이나 현재 DB를 덮어쓰지 않는다.
         with destination.open('xb'):
             pass
-    except OSError:
-        raise DatabaseError('백업 파일을 만들 수 없습니다. 저장 공간과 폴더 권한을 확인하세요.') from None
+    except OSError as error:
+        raise storage_error(error) from None
     try:
         os.chmod(destination, 0o600)
         source = database._connect()
         snapshot = Database(database._password, destination)
         target = snapshot._connect()
-        source.backup(target)
+        source.backup(target, pages=256, progress=(lambda *_: operation.check()) if operation else None)
         target.close()
         target = None
-        _verify(snapshot, allow_legacy=allow_legacy)
+        _verify(snapshot, allow_legacy=allow_legacy, operation=operation)
     except BaseException:
         if target is not None:
             target.close()
@@ -133,6 +139,7 @@ def _snapshot(database: Database, destination: Path, *, allow_legacy: bool = Fal
 
 def initialize_app_database(database: Database, school=None, *, onboarding: bool = False) -> Path | None:
     """앱 버전 변경 시 스키마 변경 전 암호화 백업을 남긴다."""
+    clean_abandoned_workspaces(database.path.parent / 'backups' / '.work')
     recovery = None
 
     def prepare_version(connection, schema_version):
@@ -145,17 +152,10 @@ def initialize_app_database(database: Database, school=None, *, onboarding: bool
             if previous and previous[0] == PROGRAM_VERSION and schema_version == SCHEMA_VERSION:
                 return
         if schema_version:
-            folder = database.path.parent / 'backups'
-            name = f'before-update-{PROGRAM_VERSION}-{datetime.now():%Y%m%d-%H%M%S}-{uuid4().hex[:8]}.db'
             try:
-                folder.mkdir(mode=0o700, exist_ok=True)
-                with TemporaryDirectory(prefix='.update-', dir=folder) as staging:
-                    candidate = Path(staging) / 'snapshot.db'
-                    _snapshot(database, candidate, allow_legacy=True)
-                    os.replace(candidate, folder / name)
+                recovery = create_managed_backup(database, 'before-update', allow_legacy=True)
             except (DatabaseError, OSError, database.driver.DatabaseError) as error:
-                raise DatabaseError('업데이트 전 DB 백업에 실패했습니다. 데이터 폴더의 여유 공간과 쓰기 권한을 확인한 뒤 다시 열어 주세요.') from error
-            recovery = folder / name
+                raise DatabaseError(f'업데이트 전 DB 백업에 실패했습니다. {error}') from error
         connection.execute('CREATE TABLE IF NOT EXISTS app_db_version (id INTEGER PRIMARY KEY CHECK(id=1), version TEXT NOT NULL)')
         connection.execute('INSERT OR REPLACE INTO app_db_version VALUES (1, ?)', (PROGRAM_VERSION,))
 
@@ -163,22 +163,72 @@ def initialize_app_database(database: Database, school=None, *, onboarding: bool
     return recovery
 
 
-def create_backup(database: Database) -> bytes:
-    """다운로드용 암호화 DB 파일. 임시 파일은 반환 전에 제거한다."""
+def create_managed_backup(database: Database, reason: str, *, allow_legacy: bool = False,
+                          enforce_limit: bool = False, operation=None) -> Path:
+    """검증한 암호화 스냅샷과 관리 정보를 같은 폴더에 보관한다."""
+    if reason not in REASONS:
+        raise ValueError('지원하지 않는 백업 사유입니다.')
     with database._session_lock:
+        at = datetime.now().astimezone().isoformat(timespec='seconds')
+        folder = database.path.parent / 'backups'
+        name = f'{reason}-{datetime.now():%Y%m%d-%H%M%S}-{uuid4().hex}.db'
+        destination = folder / name
+        published = False
         try:
-            with TemporaryDirectory(prefix='maeumnarae-backup-') as directory:
-                path = Path(directory) / 'backup.db'
-                _snapshot(database, path)
-                return path.read_bytes()
-        except (OSError, database.driver.DatabaseError):
-            raise DatabaseError('DB 백업에 실패했습니다. 저장 공간과 파일 상태를 확인하세요.') from None
+            folder.mkdir(mode=0o700, exist_ok=True)
+            require_space(folder, database.path.stat().st_size + (Path(str(database.path) + '-wal').stat().st_size if Path(str(database.path) + '-wal').exists() else 0))
+            if operation:
+                operation.step('암호화 백업 생성·검증 중')
+            with BackupWorkspace(database) as staging:
+                candidate = Path(staging) / 'snapshot.db'
+                _snapshot(database, candidate, allow_legacy=allow_legacy, operation=operation)
+                size = candidate.stat().st_size
+                if enforce_limit and size > MAX_BACKUP_BYTES:
+                    raise DatabaseError('전체 백업이 현재 복원 지원 크기 512MB를 초과합니다. 다운로드를 만들지 않았습니다.')
+                with Database(database._password, candidate).session() as connection:
+                    schema_version = connection.execute('PRAGMA user_version').fetchone()[0]
+                os.replace(candidate, destination)
+                published = True
+                stat = destination.stat()
+                write_json(destination.with_suffix('.json'), {
+                    'id': destination.stem, 'created_at': at, 'kind': 'full', 'reason': reason,
+                    'source_id': database_id(database),
+                    'size': size, 'mtime_ns': stat.st_mtime_ns, 'app_version': PROGRAM_VERSION,
+                    'schema_version': schema_version, 'verification': 'verified',
+                })
+                record_status(database, success=True, at=at, reason=reason)
+            return destination
+        except (DatabaseError, OSError, database.driver.DatabaseError) as error:
+            if isinstance(error, OSError):
+                message = str(storage_error(error))
+            elif isinstance(error, DatabaseError):
+                message = str(error)
+            else:
+                message = '백업 생성 또는 검증에 실패했습니다. DB 상태를 확인하세요.'
+            # 관리 정보 기록 실패 시에도 이미 검증한 복구 파일은 보존한다.
+            if published:
+                try:
+                    destination.with_suffix('.json').unlink(missing_ok=True)
+                except OSError:
+                    pass
+            try:
+                record_status(database, success=False, at=at, reason=reason, error=message)
+            except OSError:
+                pass  # 폴더 접근 불가 시 UI에 오류를 전달한다.
+            raise DatabaseError(message) from error
+
+
+def create_backup(database: Database) -> bytes:
+    """로컬에 검증된 수동 백업을 보관하고 다운로드 데이터를 반환한다."""
+    with database._session_lock:
+        path = create_managed_backup(database, 'manual', enforce_limit=True)
+        return export_backup(database, path.name)
 
 
 def restore_backup(database: Database, content: bytes, password: str) -> Path:
     """복원 후보를 검증하고 자동 백업 후 원자적으로 교체한다."""
     if not content or len(content) > MAX_BACKUP_BYTES:
-        raise DatabaseError('복원 파일은 비어 있지 않은 256MB 이하의 DB 파일이어야 합니다.')
+        raise DatabaseError('복원 파일은 비어 있지 않은 512MB 이하의 DB 파일이어야 합니다.')
     with database._session_lock:
         try:
             # 같은 볼륨에서 os.replace하여 교체 중 부분 파일이 노출되지 않게 한다.
@@ -194,11 +244,7 @@ def restore_backup(database: Database, content: bytes, password: str) -> Path:
                 # 업로드 DB의 journal 설정과 관계없이 단일 파일을 만든다.
                 replacement = Path(directory) / 'replacement.db'
                 _snapshot(candidate, replacement)
-                backups = database.path.parent / 'backups'
-                backups.mkdir(mode=0o700, exist_ok=True)
-                name = f'before-restore-{datetime.now():%Y%m%d-%H%M%S}-{uuid4().hex[:8]}.db'
-                recovery = backups / name
-                _snapshot(database, recovery)
+                recovery = create_managed_backup(database, 'before-restore')
                 connection = database._connect()
                 try:
                     result = connection.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()

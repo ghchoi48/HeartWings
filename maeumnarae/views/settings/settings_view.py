@@ -72,7 +72,7 @@ def build_settings(display: DisplaySettings | None = None,
             ui.tab('display', label='화면', icon='palette')
             ui.tab('ai', label='AI', icon='smart_toy')
             ui.tab('system', label='시스템', icon='settings')
-            ui.tab('db', label='DB', icon='storage')
+            ui.tab('db', label='데이터·백업', icon='storage')
             ui.tab('export', label='내보내기', icon='file_download')
             ui.tab('about', label='프로그램 정보', icon='info_outline')
         tabs.on_value_change(tab_changed)

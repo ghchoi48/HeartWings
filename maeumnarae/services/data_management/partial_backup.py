@@ -10,13 +10,12 @@ from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
 from typing import Literal
-from uuid import uuid4
 
 from maeumnarae.core.database import (Database, DatabaseError, SCHEMA, SCHEMA_VERSION,
                                      GOOGLE_CALENDAR_SCHEMA, SCHOOL_CALENDAR_SCHEMA, LEGACY_IMPORT_SCHEMAS)
-from maeumnarae.core.upload_limits import MAX_BACKUP_BYTES
+from maeumnarae.core.upload_limits import LEGACY_PARTIAL_BYTES as MAX_BACKUP_BYTES
 from maeumnarae.repositories.home.home_repo import HomeRepository
-from maeumnarae.services.data_management.database_maintenance import _snapshot
+from maeumnarae.services.data_management.database_maintenance import create_managed_backup
 
 KINDS = {'personal': '사용자 개인 데이터', 'counseling_school': '상담 데이터 및 학교 정보'}
 PartialBackupKind = Literal['personal', 'counseling_school']
@@ -79,6 +78,7 @@ def _columns(table, kind):
 def _check_schema(connection):
     tables = {row[0] for row in connection.execute(
         "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
+    tables.discard('app_db_version')
     if tables - set(COLUMNS) or set(COLUMNS) - tables - set(OPTIONAL_SCHEMAS):
         raise DatabaseError('지원하지 않는 DB 구조입니다.')
     for table in tables:
@@ -86,7 +86,7 @@ def _check_schema(connection):
         if {row[1] for row in connection.execute(f'PRAGMA table_info("{table}")')} != set(COLUMNS[table]):
             raise DatabaseError('지원하지 않는 DB 컬럼 구조입니다.')
     if connection.execute('PRAGMA user_version').fetchone()[0] != SCHEMA_VERSION:
-        raise DatabaseError('지원하지 않는 DB 버전입니다.')
+        raise DatabaseError('지원하지 않는 DB 스키마 버전입니다.')
     return tables
 
 
@@ -177,7 +177,7 @@ def _insert(connection, table, values):
 
 def _copy_audio(source, destination):
     destination.executemany('INSERT INTO transcript_audio VALUES (?,?,?)', source.execute(
-        'SELECT transcript_id,part,content FROM transcript_audio ORDER BY transcript_id,part'))
+        'SELECT transcript_id,part,content FROM transcript_audio'))
 
 
 def _apply(connection, data, kind):
@@ -237,10 +237,9 @@ def create_partial_backup(database: Database, kind: PartialBackupKind) -> bytes:
                         with database.session() as source:
                             _copy_audio(source, connection)
                 os.chmod(path, 0o600)
-                content = path.read_bytes()
-                if len(content) > MAX_BACKUP_BYTES:
+                if path.stat().st_size > MAX_BACKUP_BYTES:
                     raise DatabaseError('부분 백업 파일이 지원 크기 256MB를 초과합니다.')
-                return content
+                return path.read_bytes()
     except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, database.driver.DatabaseError):
         raise DatabaseError('부분 백업을 만들지 못했습니다. 데이터와 저장 공간을 확인하세요.') from None
 
@@ -255,31 +254,7 @@ def restore_partial_backup(database: Database, content: bytes, password: str, ki
             path.write_bytes(content)
             os.chmod(path, 0o600)
             source = Database(password, path)
-            with source.session() as connection:
-                connection.execute('PRAGMA query_only=ON')
-                objects = [tuple(row) for row in connection.execute(
-                    "SELECT type,name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'")]
-                allowed = {('table', 'partial_backup'), ('table', 'transcript_audio')}
-                if ('table', 'partial_backup') not in objects or set(objects) - allowed:
-                    raise DatabaseError('전용 부분 백업 파일을 선택해 주세요.')
-                if [row[0] for row in connection.execute('PRAGMA integrity_check')] != ['ok']:
-                    raise DatabaseError('부분 백업 파일이 손상되었습니다.')
-                rows = connection.execute('SELECT format,version,schema_version,kind,created_at,payload FROM partial_backup').fetchall()
-                if len(rows) != 1 or tuple(rows[0][:4]) not in {
-                        (FORMAT, 1, 5, kind), *((FORMAT, 2, v, kind) for v in range(6, SCHEMA_VERSION + 1))}:
-                    raise DatabaseError('백업 종류 또는 버전이 맞지 않습니다.')
-                has_audio = rows[0][1] == 2 and kind == 'counseling_school'
-                if has_audio != (('table', 'transcript_audio') in objects):
-                    raise DatabaseError('녹음 백업 구조가 올바르지 않습니다.')
-                data = json.loads(rows[0][5], object_hook=_decode)
-                if rows[0][2] == 6 and kind == 'counseling_school':
-                    for transcript in data.get('transcripts', []):
-                        transcript.append(transcript[2])
-                if rows[0][1] == 1 and kind == 'counseling_school':
-                    data.update(transcripts=[], transcript_audio=[])
-                if rows[0][2] < 9 and kind == 'counseling_school':
-                    for transcript in data['transcripts']:
-                        transcript.extend([None, None, None])
+            data, metadata, has_audio = read_legacy_partial(source, kind)
             _validate(data, kind)
             # 업로드 DDL을 실행하지 않고 앱 스키마의 암호화 임시 DB로 제약 조건을 검증한다.
             staging = Database(password, Path(directory) / 'validated.db')
@@ -292,10 +267,7 @@ def restore_partial_backup(database: Database, content: bytes, password: str, ki
             with database._session_lock:
                 with database.session() as connection:
                     _check_schema(connection)
-                backups = database.path.parent / 'backups'
-                backups.mkdir(mode=0o700, exist_ok=True)
-                recovery = backups / f'before-partial-restore-{datetime.now():%Y%m%d-%H%M%S}-{uuid4().hex[:8]}.db'
-                _snapshot(database, recovery)
+                recovery = create_managed_backup(database, 'before-partial-restore')
                 with database.session(write=True) as connection:
                     _apply(connection, data, kind)
                     if has_audio:
@@ -307,3 +279,32 @@ def restore_partial_backup(database: Database, content: bytes, password: str, ki
     except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError,
             OverflowError, RecursionError, database.driver.DatabaseError):
         raise DatabaseError('부분 백업을 복원하지 못했습니다. 파일, 비밀번호와 저장 공간을 확인하세요.') from None
+
+
+def read_legacy_partial(source, kind):
+    with source.session() as connection:
+        connection.execute('PRAGMA query_only=ON')
+        objects = [tuple(row) for row in connection.execute(
+            "SELECT type,name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'")]
+        allowed = {('table', 'partial_backup'), ('table', 'transcript_audio')}
+        if ('table', 'partial_backup') not in objects or set(objects) - allowed:
+            raise DatabaseError('전용 부분 백업 파일을 선택해 주세요.')
+        if [row[0] for row in connection.execute('PRAGMA integrity_check')] != ['ok']:
+            raise DatabaseError('부분 백업 파일이 손상되었습니다.')
+        rows = connection.execute('SELECT format,version,schema_version,kind,created_at,payload FROM partial_backup').fetchall()
+        if len(rows) != 1 or tuple(rows[0][:4]) not in {
+                (FORMAT, 1, 5, kind), *((FORMAT, 2, v, kind) for v in range(6, SCHEMA_VERSION + 1))}:
+            raise DatabaseError('백업 종류 또는 버전이 맞지 않습니다.')
+        has_audio = rows[0][1] == 2 and kind == 'counseling_school'
+        if has_audio != (('table', 'transcript_audio') in objects):
+            raise DatabaseError('녹음 백업 구조가 올바르지 않습니다.')
+        data = json.loads(rows[0][5], object_hook=_decode)
+        if rows[0][2] == 6 and kind == 'counseling_school':
+            for transcript in data.get('transcripts', []):
+                transcript.append(transcript[2])
+        if rows[0][1] == 1 and kind == 'counseling_school':
+            data.update(transcripts=[], transcript_audio=[])
+        if rows[0][2] < 9 and kind == 'counseling_school':
+            for transcript in data['transcripts']:
+                transcript.extend([None, None, None])
+    return data, {key: rows[0][key] for key in rows[0].keys() if key != 'payload'}, has_audio

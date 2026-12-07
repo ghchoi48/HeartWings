@@ -1,3 +1,6 @@
-"""업로드 및 복원 서비스가 공유하는 파일 크기 제한."""
+"""전용 파일 백업과 일반 메모리 업로드의 서로 다른 한도."""
 
-MAX_BACKUP_BYTES = 256 * 1024 * 1024
+MAX_MEMORY_UPLOAD_BYTES = 256 * 1024 * 1024
+MAX_BACKUP_BYTES = 512 * 1024 * 1024
+LEGACY_PARTIAL_BYTES = 256 * 1024 * 1024
+BACKUP_LIMIT_LABEL = '512MB'

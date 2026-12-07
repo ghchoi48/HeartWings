@@ -131,8 +131,8 @@ class TodoList(BuiltinWidget):
                             due_menu.close()
                             await self.update_details(item, due_date=value or '')
 
-                        ui.date(value=due or None, on_change=lambda e: set_due(e.value)).props('mask=YYYY-MM-DD')
-                        ui.button('기한 없음', on_click=lambda: set_due('')).props('flat').classes('w-full')
+                        with ui.date(value=due or None, on_change=lambda e: set_due(e.value)).props('mask=YYYY-MM-DD'):
+                            ui.button('기한 없음', on_click=lambda: set_due('')).props('flat').classes('w-full')
                 ui.button(icon='close', on_click=lambda: self.change(self.repository.delete_todo, item['id'])).props(
                     'flat round size=sm aria-label="할 일 삭제"').classes('shrink-0')
             if item.get('completed_at'):

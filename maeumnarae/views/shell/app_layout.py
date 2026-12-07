@@ -29,6 +29,7 @@ from maeumnarae.views.journals.psychological_test_view import PsychologicalTestV
 from maeumnarae.views.settings.settings_view import build_settings
 from maeumnarae.views.settings.display_settings import DisplaySettings
 from maeumnarae.views.shell.auto_lock import AutoLock
+from maeumnarae.views.shell.automatic_backup import AutomaticBackupMonitor
 from maeumnarae.views.reports.journal_print_view import invalidate_prints
 from maeumnarae.core.settings_store import SettingsStore
 from maeumnarae.core.models import SchoolSettings
@@ -137,11 +138,14 @@ class AppLayout:
             content.client.on_delete(self.clear_transcripts)
             ui.timer(0, self.prepare_calendar, once=True)
             ui.timer(0.5, self.refresh_students)
+            self.automatic_backup = AutomaticBackupMonitor(self.students.database)
+            self.automatic_backup.install()
 
     def prepare_calendar(self) -> None:
         self.calendar_window.prepare(self.calendar_view.anchor if self.calendar_view else datetime.now(KST).date())
 
     async def lock_database(self) -> None:
+        self.automatic_backup.stop()
         await self.clear_transcripts()
         self.calendar_window.stop()
         invalidate_prints(self.panels['home'].client)

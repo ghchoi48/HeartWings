@@ -516,6 +516,10 @@ class _DatabaseState:
         self.generation = 0
         self.topic_revisions = {}
         self.write_revision = 0
+        self.automatic_retry_after = None
+        self.automatic_backup_error = ''
+        self.external_backup_error = ''
+        self.external_retry_after = None
 
 
 _states: WeakValueDictionary[str, _DatabaseState] = WeakValueDictionary()

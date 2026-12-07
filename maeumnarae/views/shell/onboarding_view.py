@@ -14,6 +14,7 @@ from maeumnarae.services.school.neis import OFFICES
 from maeumnarae.views.shared.school_picker import build_school_picker
 from maeumnarae.views.data_management.legacy_import_view import LegacyImportView
 from maeumnarae.views.students.roster_import_view import RosterImportView
+from maeumnarae.views.data_management.backup_restore_view import BackupRestoreView
 
 
 class OnboardingView:
@@ -25,6 +26,7 @@ class OnboardingView:
         self.controls, self.import_views = [], []
         self.import_hosts = {}
         self.built_imports = set()
+        self.recovery_view = None
 
     def button(self, text, callback, **kwargs):
         control = ui.button(text, on_click=callback, **kwargs)
@@ -90,6 +92,11 @@ class OnboardingView:
                     self.controls.extend([self.password, self.confirmation])
                     self.button('다음', self.create_database, icon='arrow_forward')
                     self.confirmation.on('keydown.enter', self.create_database)
+                    if self.database is None:
+                        ui.separator()
+                        self.recovery_view = BackupRestoreView(
+                            Database('restore-context', self.path), 'full', lambda: self.busy, self.set_busy, initial=True)
+                        self.recovery_view.build()
                 with ui.tab_panel('school'):
                     ui.label('학교 정보를 알려주세요').classes('text-xl font-bold')
                     self.fields = {}
@@ -147,6 +154,8 @@ class OnboardingView:
 
     def set_busy(self, value):
         self.busy = value
+        if self.recovery_view:
+            self.recovery_view.apply_busy(value)
         for control in self.controls:
             control.set_enabled(not value)
         for view in self.import_views:
