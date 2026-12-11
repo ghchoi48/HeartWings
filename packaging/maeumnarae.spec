@@ -1,4 +1,5 @@
 # 각 대상 OS/CPU의 가상환경에서 빌드한다. 사용자 DB/로그는 절대 포함하지 않는다.
+import os
 import sys
 import runpy
 from pathlib import Path
@@ -40,7 +41,7 @@ a = Analysis([str(root / 'main.py')], pathex=[str(root)], datas=datas, binaries=
 pyz = PYZ(a.pure)
 splash_targets = []
 splash_binaries = []
-if sys.platform == 'win32':
+if sys.platform == 'win32' and os.environ.get('MAEUMNARAE_SKIP_SPLASH') != '1':
     splash = Splash(str(root / 'resources' / 'icons' / 'splash.png'),
                     binaries=a.binaries, datas=a.datas, text_pos=None,
                     minify_script=True, always_on_top=False)

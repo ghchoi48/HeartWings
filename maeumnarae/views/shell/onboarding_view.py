@@ -102,7 +102,7 @@ class OnboardingView:
                     self.controls.extend([self.password, self.confirmation])
                     if self.keyslots:
                         self.want_recovery = ui.checkbox('비밀번호 분실에 대비해 복구 키 보관')
-                        ui.label('복구 키 보관을 권장합니다. 이 단계를 건너뛰고 비밀번호를 잊으면 데이터를 복구할 수 없습니다.')
+                        ui.label('자동 백업과 복원 전 안전 백업에는 복구 키가 필요합니다. 이 단계를 건너뛰고 비밀번호를 잊으면 데이터를 복구할 수 없습니다.')
                         self.controls.append(self.want_recovery)
                         with ui.column().classes('w-full').bind_visibility_from(self.want_recovery, 'value'):
                             ui.label('비밀번호 입력 후 복구 파일을 저장하고, 복구 키는 다른 장소에 기록해 주세요.')
@@ -114,7 +114,7 @@ class OnboardingView:
                             self.controls.extend([self.recovery_input, self.upload])
                     self.button('다음', self.create_database, icon='arrow_forward')
                     self.confirmation.on('keydown.enter', self.create_database)
-                    if self.database is None and not self.keyslots:
+                    if self.database is None:
                         ui.separator()
                         self.recovery_view = BackupRestoreView(
                             Database('restore-context', self.path), 'full', lambda: self.busy, self.set_busy, initial=True)

@@ -249,6 +249,23 @@ def _backup_context(doc, dek, raw):
             "wrapped_root": _encode(AESGCM(key).encrypt(nonce, root, aad))}
 
 
+def backup_root(data, dek, binding):
+    if not binding or hashlib.sha256(data).digest() != binding[-1]:
+        raise AuthenticationError()
+    doc = _parse(data, *binding[:2])
+    _authenticate(doc, dek)
+    context = doc["backup_context"]
+    if not context:
+        raise AuthenticationError()
+    key = _derive(dek, _binary(context["salt"], 16), b"hw/live/backup-context/v1")
+    aad = _json({**_header(doc), "use": "backup-context"})
+    try:
+        return AESGCM(key).decrypt(_binary(context["nonce"], 12),
+                                   _binary(context["wrapped_root"], 48), aad)
+    except InvalidTag:
+        raise AuthenticationError() from None
+
+
 def _mac(doc, dek):
     if type(dek) is not bytes or len(dek) != 32:
         raise AuthenticationError()

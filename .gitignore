@@ -33,11 +33,15 @@
 # Track the key-slot regression suite without including local data.
 !/tests/
 /tests/*
+!/tests/test_key_rotation.py
+!/tests/test_keyslot_integration.py
 !/tests/test_key_manager.py
 !/tests/test_live_database.py
 !/tests/test_slot_management.py
 !/tests/test_backup_container.py
 !/tests/test_independent_backup.py
+!/tests/test_backup_restore.py
+!/tests/test_automatic_protection.py
 
 # Keep packaging inputs; local audits, tests, and validation reports are not build inputs.
 /packaging/*
@@ -63,6 +67,7 @@
 !/scripts/generate_wiki_search.py
 !/scripts/check_wiki.py
 !/scripts/check_keyslot_ui.py
+!/scripts/measure_keyslots.py
 # Local data and generated files are excluded even inside allowed folders.
 __pycache__/
 *.py[cod]

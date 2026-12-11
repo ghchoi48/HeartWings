@@ -57,15 +57,31 @@ def _safe(path):
 def is_new_target(path):
     candidates = (path, slots_path(path), staged_slots_path(path), _pending(path), _archive(path),
                   *(_side(path, s) for s in ("-wal", "-shm", "-journal")))
-    return not any(os.path.lexists(p) for p in candidates)
+    if any(os.path.lexists(p) for p in candidates):
+        return False
+    # A surviving rotation archive also indicates a missing live pair.
+    prefix = os.path.normcase(path.name + ".before-rotation-")
+    try:
+        with os.scandir(path.parent) as entries:
+            return not any(os.path.normcase(entry.name).startswith(prefix) for entry in entries)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
 
 
 def has_key_files(path):
     return any(os.path.lexists(p) for p in (slots_path(path), staged_slots_path(path), _pending(path), _archive(path)))
 
 
+def rotation_pending(path):
+    return slots_path(_pending(path) / "previous.db").is_file()
+
+
 def offers_recovery_unlock(path):
-    if _pending(path).exists() or not slots_path(path).is_file():
+    if _pending(path).exists():
+        return rotation_pending(path)
+    if not slots_path(path).is_file():
         return False
     try:
         _safe(slots_path(path))
@@ -78,6 +94,7 @@ class _Lease:
     """One OS lease shared by this process's live clients until the last handle releases it."""
 
     def __init__(self, path):
+        self.clients = weakref.WeakSet()
         filename = _side(path, ".key-lock")
         _safe(filename)
         stream = filename.open("a+b")
@@ -231,7 +248,7 @@ def issue_recovery_material(password):
     return data, document, code
 
 
-def _prepare(work, live, password, create, school, onboarding, recovery_material=None):
+def _prepare(work, live, password, create, school, onboarding, recovery_material=None, seed=None):
     source_path = live.path
     old_hash = None
     size = 0 if create else source_path.stat().st_size
@@ -261,7 +278,13 @@ def _prepare(work, live, password, create, school, onboarding, recovery_material
     info = km.inspect_key_file(data)
     next_path = work / "next.db"
     candidate = Database._from_dek(dek, next_path, create=True)
-    if create:
+    if create and seed is not None:
+        # Only the normalized, application-built staging DB may seed a new pair.
+        with closing(seed._connect()) as source, closing(candidate._connect()) as target:
+            source.backup(target, pages=256)
+            _same_contents(source, target)
+            _integrity(target)
+    elif create:
         candidate.initialize(school, onboarding=onboarding)
     else:
         previous = Database(password, old)
@@ -294,7 +317,7 @@ def _prepare(work, live, password, create, school, onboarding, recovery_material
     _record(work, "prepared")
 
 
-def _resume(live, password, *, allow_legacy=False):
+def _resume(live, password, *, allow_legacy=False, recovery=False):
     path = live.path
     work = _pending(path)
     slots = slots_path(path)
@@ -307,10 +330,18 @@ def _resume(live, password, *, allow_legacy=False):
     journal = json.loads(payload)
     if type(journal) is not dict:
         raise DatabaseError(_INVALID)
+    identifier = None
     if "operation_id" in journal:
         identifier = journal.pop("operation_id")
         if not isinstance(identifier, str) or str(UUID(identifier, version=4)) != identifier:
             raise DatabaseError(_INVALID)
+    rotation = "previous_slots" in journal
+    if rotation:
+        if identifier is None:
+            raise DatabaseError(_INVALID)
+        previous_slots = journal.pop("previous_slots")
+    elif recovery:
+        raise DatabaseError("보안 설정을 마치려면 비밀번호를 입력해 주세요.")
     if journal.keys() != {"old", "new", "slots"}:
         raise DatabaseError(_INVALID)
     with (work / "phase").open("rb") as stream:
@@ -329,6 +360,9 @@ def _resume(live, password, *, allow_legacy=False):
     if hashlib.sha256(data).hexdigest() != journal["slots"]:
         raise DatabaseError(_INVALID)
     old_hash = journal["old"]
+    if rotation:
+        from maeumnarae.core.key_rotation import resume_rotation
+        return resume_rotation(path, password, recovery, journal, data, previous_slots, identifier)
     if old_hash is not None and not allow_legacy:
         raise DatabaseError("기존 데이터의 보안 업데이트는 아직 지원하지 않습니다.")
     if old_hash is not None:
@@ -387,7 +421,7 @@ def _resume(live, password, *, allow_legacy=False):
 
 
 def open_live_database(password, path, *, create=False, school=None, onboarding=False,
-                       recovery_material=None, recovery=False, legacy=False, initialize=None):
+                       recovery_material=None, recovery=False, legacy=False, initialize=None, _restore_seed=None):
     """Create an explicit new pair, resume its publication, or authenticate an existing pair."""
     path = Path(path).absolute()
     live = Database(password, path)
@@ -415,9 +449,9 @@ def open_live_database(password, path, *, create=False, school=None, onboarding=
                 live._existing_only = True
                 db = live
             elif _pending(path).exists():
-                if recovery or create:
+                if create:
                     raise DatabaseError("보안 설정을 마치려면 다시 열고 비밀번호를 입력해 주세요.")
-                db = _resume(live, password)
+                db = _resume(live, password, recovery=recovery)
             elif create != is_new_target(path):
                 raise DatabaseError("데이터 파일 상태가 변경되었습니다. 다시 열어 주세요.")
             elif staged_slots_path(path).exists():
@@ -436,10 +470,11 @@ def open_live_database(password, path, *, create=False, school=None, onboarding=
                                                  ignore_cleanup_errors=True) as workspace:
                     work = Path(workspace) / "transaction"
                     work.mkdir(mode=0o700)
-                    _prepare(work, live, password, create, school, onboarding, recovery_material)
+                    _prepare(work, live, password, create, school, onboarding, recovery_material, _restore_seed)
                     _move(work, _pending(path))
                 db = _resume(live, password)
             db._process_lease = lease
+            lease.clients.add(db)
             if db.uses_keyslots:
                 db._slot_file = slots_path(path)
                 if initialize:

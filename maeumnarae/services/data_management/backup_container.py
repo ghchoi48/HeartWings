@@ -10,11 +10,12 @@ from zipfile import ZipFile, ZipInfo, ZIP_STORED, BadZipFile
 
 from maeumnarae.core import backup_keys as keys, key_manager as km
 from maeumnarae.core.database import Database, DatabaseError
-from maeumnarae.core.upload_limits import MAX_BACKUP_BYTES
+from maeumnarae.core.upload_limits import MAX_BACKUP_BYTES, MAX_CONTAINER_BYTES
 from maeumnarae.services.data_management.backup_io import CHUNK_BYTES, require_space, digest
 
-MAX_CONTAINER_BYTES = MAX_BACKUP_BYTES + 256 * 1024
 NAMES = ('manifest.json', 'keyslots.json', 'payload.db')
+# Fixed central headers and ASCII names only, without extra fields or comments.
+DIRECTORY_BYTES = sum(46 + len(name) for name in NAMES)
 INVALID = '백업 파일이 손상되었거나 지원하지 않는 형식입니다. 다른 백업 파일을 선택해 주세요.'
 
 
@@ -75,13 +76,18 @@ def _layout(stream):
     stream.seek(-22, 2)
     signature, disk, start_disk, entries_disk, entries, cd_size, cd_offset, comment = struct.unpack('<4s4H2IH', stream.read(22))
     if (signature != b'PK\x05\x06' or disk or start_disk or entries_disk != 3 or entries != 3 or
-            comment or not 0 < cd_size <= 4096 or cd_offset + cd_size != size - 22):
+            comment or cd_size != DIRECTORY_BYTES or cd_offset + cd_size != size - 22):
+        raise DatabaseError(INVALID)
+    # ZipFile can follow a ZIP64 locator on read even with allowZip64=False.
+    # Its location would overlap the final mandatory directory entry.
+    stream.seek(-42, 2)
+    if stream.read(4) == b'PK\x06\x07':
         raise DatabaseError(INVALID)
     stream.seek(0)
     archive = ZipFile(stream, 'r', allowZip64=False)
     try:
         infos = archive.infolist()
-        if tuple(i.filename for i in infos) != NAMES:
+        if tuple(i.orig_filename for i in infos) != NAMES:
             raise DatabaseError(INVALID)
         offset = 0
         for info in infos:
@@ -149,6 +155,7 @@ def inspect(path, destination, credential, operation, *, recovery=False):
                 output.flush()
                 os.fsync(output.fileno())
         database = Database._from_dek(dek, destination)
+        database._read_only = True
         with database.session() as connection:
             connection.execute('PRAGMA query_only=ON')
             connection.execute('PRAGMA trusted_schema=OFF')
@@ -158,6 +165,12 @@ def inspect(path, destination, credential, operation, *, recovery=False):
             objects = {tuple(row) for row in connection.execute(
                 "SELECT type,name FROM sqlite_master WHERE name='hw_backup_metadata'")}
             if objects != {('table', 'hw_backup_metadata')}:
+                raise DatabaseError(INVALID)
+            if connection.execute("SELECT 1 FROM sqlite_master WHERE type='view' OR "
+                                  "(type='table' AND sql NOT LIKE 'CREATE TABLE %') LIMIT 1").fetchone():
+                raise DatabaseError(INVALID)
+            if connection.execute('SELECT 1 FROM hw_backup_metadata WHERE length(CAST(metadata AS BLOB))>? LIMIT 1',
+                                  (km.MAX_FILE_BYTES,)).fetchone():
                 raise DatabaseError(INVALID)
             rows = connection.execute('SELECT id,metadata FROM hw_backup_metadata').fetchmany(2)
             if [tuple(r) for r in rows] != [(1, keys.internal_metadata(ctx, slots))]:

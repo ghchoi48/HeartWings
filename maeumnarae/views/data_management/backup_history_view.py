@@ -77,6 +77,12 @@ class BackupHistoryView:
                         self.automatic_last_success = ui.label(
                             f"최근 자동 백업: {backup_time(settings.get('last_success'))}"
                         ).classes('text-sm text-slate-500')
+                if self.database.uses_keyslots:
+                    ui.label('자동·복원 전 백업은 생성 당시 마음나래 복구 키로 열 수 있습니다. '
+                             '키를 백업과 따로 보관하고 재발급 전의 키도 보존하세요. '
+                             '복구 키를 등록하지 않으면 자동 백업과 기존 자료 복원이 중단됩니다.').classes('text-sm')
+                else:
+                    ui.label('자동·복원 전 백업을 열려면 백업 당시 마음나래 비밀번호가 필요합니다.').classes('text-sm')
                 self.automatic_enabled = ui.switch('자동 백업 사용', value=settings['enabled'])
                 self.automatic_retain = ui.select(list(range(1, MAX_RETAIN + 1)),
                                                   value=settings['retain'], label='보관할 자동 백업 개수').props('outlined').classes('w-full max-w-sm')
@@ -224,7 +230,6 @@ class BackupHistoryView:
                                                  .props('flat round dense aria-label="삭제"').tooltip('삭제'))
                 with ui.column().classes('w-full min-w-0 gap-2 py-2'):
                     ui.label(item['name']).classes('break-all text-sm')
-                    ui.label(f"앱 버전 {item['app_version']} / DB 스키마 버전 {item['schema_version']}").classes('text-sm text-slate-500')
                     ui.label(item['verification']).classes('text-sm text-slate-500')
             if not item['supported']:
                 ui.label('이 파일은 내보내거나 복원할 수 없습니다. 빈 파일이거나 512MB를 초과합니다.').classes('text-sm text-amber-700')
@@ -296,6 +301,9 @@ class BackupHistoryView:
                 'skipped': 'DB가 잠겨 있거나 다른 작업 중입니다. 잠시 후 다시 확인해 주세요.',
                 'waiting': '다음 재시도 시각을 기다리고 있습니다.',
             }
+            external = result.get('external', {})
+            if external.get('status') == 'failed':
+                ui.notify(f"외부 백업: {external['error']} 로컬 백업은 유지됩니다.", type='warning')
             ui.notify(result.get('error') or messages[result['status']],
                       type='warning' if result['status'] == 'failed' else 'info')
         finally:

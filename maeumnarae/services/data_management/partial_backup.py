@@ -15,7 +15,6 @@ from maeumnarae.core.database import (Database, DatabaseError, SCHEMA, SCHEMA_VE
                                      GOOGLE_CALENDAR_SCHEMA, SCHOOL_CALENDAR_SCHEMA, LEGACY_IMPORT_SCHEMAS)
 from maeumnarae.core.upload_limits import LEGACY_PARTIAL_BYTES as MAX_BACKUP_BYTES
 from maeumnarae.repositories.home.home_repo import HomeRepository
-from maeumnarae.services.data_management.database_maintenance import create_managed_backup
 
 KINDS = {'personal': '사용자 개인 데이터', 'counseling_school': '상담 데이터 및 학교 정보'}
 PartialBackupKind = Literal['personal', 'counseling_school']
@@ -46,10 +45,12 @@ def _schema():
             order.extend(ready)
             for name in ready:
                 del dependencies[name]
-        return columns, order
+        types = {name: {row[1]: row[2] for row in connection.execute(f'PRAGMA table_info("{name}")')}
+                 for name in names}
+        return columns, order, types
 
 
-COLUMNS, ORDER = _schema()
+COLUMNS, ORDER, TYPES = _schema()
 
 
 def partial_backup_filename(kind: PartialBackupKind, when: datetime | None = None) -> str:
@@ -128,6 +129,13 @@ def _decode(value):
     return base64.b64decode(value['blob'], validate=True)
 
 
+def _unique_object(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError('중복된 백업 항목입니다.')
+    return _decode(obj)
+
+
 def _validate(data, kind):
     # 이관 테이블을 포함하지 않던 기존 부분 백업도 복원할 수 있다.
     if isinstance(data, dict) and kind == 'counseling_school':
@@ -167,6 +175,10 @@ def _validate(data, kind):
 
 
 def _insert(connection, table, values):
+    expected = {'TEXT': str, 'INTEGER': int, 'BLOB': bytes}
+    if any(value is not None and type(value) is not expected[TYPES[table][column]]
+           for column, value in values.items()):
+        raise DatabaseError('백업에 잘못된 형식의 자료가 있습니다. 다른 파일을 선택해 주세요.')
     columns = tuple(values)
     cursor = connection.execute(f'INSERT INTO "{table}" ({",".join(columns)}) '
                                 f'VALUES ({",".join("?" for _ in columns)})', tuple(values.values()))
@@ -194,6 +206,8 @@ def _apply(connection, data, kind):
         if table in selected and table not in {'school_settings', *OPTIONAL_SCHEMAS}:
             connection.execute(f'DELETE FROM "{table}"' + _where(table, kind))
     settings = dict(zip(_columns('school_settings', kind), data['school_settings'][0]))
+    if any(type(value) is not str for key, value in settings.items() if key != 'id'):
+        raise DatabaseError('학교 설정을 확인할 수 없습니다. 다른 파일을 선택해 주세요.')
     settings.pop('id')
     connection.execute('UPDATE school_settings SET ' + ','.join(f'{c}=?' for c in settings) + ' WHERE id=1',
                        tuple(settings.values()))
@@ -245,41 +259,11 @@ def create_partial_backup(database: Database, kind: PartialBackupKind) -> bytes:
         raise DatabaseError('부분 백업을 만들지 못했습니다. 데이터와 저장 공간을 확인하세요.') from None
 
 
-def restore_partial_backup(database: Database, content: bytes, password: str, kind: PartialBackupKind) -> Path:
+def restore_partial_backup(database: Database, content: bytes, password: str, kind: PartialBackupKind,
+                           *, current_password=None, recovery=False) -> Path:
+    from maeumnarae.services.data_management.backup_files import restore_bytes
     _check_kind(kind)
-    if not content or len(content) > MAX_BACKUP_BYTES:
-        raise DatabaseError('부분 백업 파일은 비어 있지 않은 256MB 이하의 파일이어야 합니다.')
-    try:
-        with TemporaryDirectory(prefix='maeumnarae-partial-restore-') as directory:
-            path = Path(directory) / 'uploaded.db'
-            path.write_bytes(content)
-            os.chmod(path, 0o600)
-            source = Database.open_backup(password, path)
-            data, metadata, has_audio = read_legacy_partial(source, kind)
-            _validate(data, kind)
-            # 업로드 DDL을 실행하지 않고 앱 스키마의 암호화 임시 DB로 제약 조건을 검증한다.
-            staging = Database(password, Path(directory) / 'validated.db')
-            staging.initialize()
-            with staging.session(write=True) as connection:
-                _apply(connection, data, kind)
-                if has_audio:
-                    with source.session() as original:
-                        _copy_audio(original, connection)
-            with database._session_lock:
-                with database.session() as connection:
-                    _check_schema(connection)
-                recovery = create_managed_backup(database, 'before-partial-restore')
-                with database.session(write=True) as connection:
-                    _apply(connection, data, kind)
-                    if has_audio:
-                        with staging.session() as validated:
-                            _copy_audio(validated, connection)
-                database._state.generation += 1
-                database.lock()
-                return recovery
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError,
-            OverflowError, RecursionError, database.driver.DatabaseError):
-        raise DatabaseError('부분 백업을 복원하지 못했습니다. 파일, 비밀번호와 저장 공간을 확인하세요.') from None
+    return restore_bytes(database, content, password, kind, current_password=current_password, recovery=recovery)
 
 
 def read_legacy_partial(source, kind):
@@ -299,7 +283,7 @@ def read_legacy_partial(source, kind):
         has_audio = rows[0][1] == 2 and kind == 'counseling_school'
         if has_audio != (('table', 'transcript_audio') in objects):
             raise DatabaseError('녹음 백업 구조가 올바르지 않습니다.')
-        data = json.loads(rows[0][5], object_hook=_decode)
+        data = json.loads(rows[0][5], object_pairs_hook=_unique_object)
         if rows[0][2] == 6 and kind == 'counseling_school':
             for transcript in data.get('transcripts', []):
                 transcript.append(transcript[2])

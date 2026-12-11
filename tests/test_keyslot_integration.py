@@ -1,0 +1,121 @@
+﻿"""End-to-end checks with isolated synthetic DBs, including the gated migration."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+
+from maeumnarae.core import key_manager as km, live_database as live, slot_management as slots, key_rotation
+from maeumnarae.core.database import DatabaseError
+from maeumnarae.services.data_management import automatic_backup, backup_files, independent_backup
+
+
+class IntegrationTests(TestCase):
+    password = 'synthetic first password'
+    changed = 'synthetic second password'
+    restored = 'synthetic reset password'
+    rotated = 'synthetic rotation password'
+
+    def setUp(self):
+        workspace = TemporaryDirectory()
+        self.addCleanup(workspace.cleanup)
+        self.root = Path(workspace.name)
+        self.path = self.root / 'source' / 'live.db'
+
+    def open(self, secret, path=None, **kwargs):
+        db = live.open_live_database(secret, path or self.path, **kwargs)
+        self.addCleanup(db.lock)
+        return db
+
+    def restore(self, db, password, archive, secret, *, recovery=False, kind='full'):
+        binding = db._binding
+        peer = self.open(password, db.path)
+        plan = backup_files.prepare_restore(db, archive, secret, recovery=recovery, expected_kind=kind)
+        backup_files.apply_restore(db, plan, current_password=password)
+        self.assertIsNone(peer._dek)
+        self.assertIsNone(peer._process_lease)
+        result = self.open(password, db.path)
+        self.assertEqual(result._binding, binding)
+        return result
+
+    def test_new_user_and_handover(self):
+        material = live.issue_recovery_material(self.password)
+        self.open(self.password, create=True, recovery_material=material).lock()
+        db = self.open(self.password)
+        db.change_password(self.password, self.changed)
+        slots.reset_password(self.path, material[2], self.restored)
+        self.assertIsNone(db._dek)
+        db = self.open(self.restored)
+        with db.session(write=True) as con:
+            con.execute("UPDATE school_settings SET counselor_name='previous',school_name='school',neis_api_key='private'")
+            con.execute("INSERT INTO home_todos(title) VALUES('private')")
+            con.execute("INSERT INTO transcripts(filename,roles,segments,title) VALUES('test.wav','{}','[]','transcript')")
+            con.execute("INSERT INTO transcript_audio VALUES(1,0,?)", (b'audio',))
+        automatic_backup.save_automatic_backup_settings(db, enabled=True, retain=3)
+        before = Path(automatic_backup.run_automatic_backup(db)['path'])
+        plan, saved, code = key_rotation.prepare_rotation(db, self.restored, self.rotated)
+        self.addCleanup(plan.close)
+        key_rotation.confirm_rotation(db, self.restored, self.rotated, plan, saved, code)
+        db = self.open(self.rotated)
+        db = self.restore(db, self.rotated, before, material[2], recovery=True)
+        slots.verify_recovery(db, code)
+        full = independent_backup.create(db, self.root / 'full.mnbak', self.changed)
+        db = self.restore(db, self.rotated, full, self.changed)
+        part = independent_backup.create(db, self.root / 'handover.mnbak', self.changed, kind='counseling_school')
+        target_material = live.issue_recovery_material(self.password)
+        target = self.open(self.password, self.root / 'other' / 'db.db', create=True, recovery_material=target_material)
+        with target.session(write=True) as con:
+            con.execute("UPDATE school_settings SET counselor_name='next',neis_api_key='own'")
+            con.execute("INSERT INTO home_todos(title) VALUES('own task')")
+        target = self.restore(target, self.password, part, self.changed, kind='counseling_school')
+        slots.verify_recovery(target, target_material[2])
+        with target.session() as con:
+            self.assertEqual(tuple(con.execute('SELECT counselor_name,school_name,neis_api_key FROM school_settings').fetchone()),
+                             ('next', 'school', 'own'))
+            self.assertEqual([r[0] for r in con.execute('SELECT title FROM home_todos')], ['own task'])
+            self.assertEqual(con.execute('SELECT content FROM transcript_audio').fetchone()[0], b'audio')
+
+    def test_legacy_internal_conversion_and_restore(self):
+        old = '1234'
+        self.open(old, create=True, legacy=True).lock()
+        db = self.open(old, legacy=True)
+        with db.session(write=True) as con:
+            con.execute("INSERT INTO home_todos(title) VALUES('preserved')")
+        legacy = backup_files.create_local_backup(db)
+        work = self.root / 'transaction'
+        work.mkdir()
+        with db._session_lock:
+            live._prepare(work, db, old, False, None, False)
+            live._move(work, live._pending(self.path))
+            live._resume(db, old, allow_legacy=True).lock()
+        db.lock()
+        db = self.open(old)
+        with db.session() as con:
+            self.assertEqual(con.execute('SELECT title FROM home_todos').fetchone()[0], 'preserved')
+        slots.confirm_recovery(db, old, *slots.prepare_recovery(db, old))
+        for path, credential in [(legacy, old), (self.root / 'new.mnbak', self.changed)]:
+            if path != legacy:
+                independent_backup.create(db, path, credential)
+            with db.session(write=True) as con:
+                con.execute('DELETE FROM home_todos')
+            db = self.restore(db, old, path, credential)
+            with db.session() as con:
+                self.assertEqual(con.execute('SELECT title FROM home_todos').fetchone()[0], 'preserved')
+
+    def test_rotation_archive_prevents_blank_initialization(self):
+        archive = self.path.with_name(self.path.name + '.before-rotation-example')
+        archive.mkdir(parents=True)
+        self.assertFalse(live.is_new_target(self.path))
+        with self.assertRaises(DatabaseError):
+            self.open(self.password, create=True)
+        self.assertFalse(self.path.exists())
+
+    def test_damage_never_reinitializes(self):
+        self.open(self.password, create=True).lock()
+        for path in (live.slots_path(self.path), self.path):
+            original = path.read_bytes()
+            damaged = original[:-64] + bytes(64)
+            path.write_bytes(damaged)
+            with self.assertRaises((DatabaseError, km.KeyManagerError)):
+                self.open(self.password)
+            self.assertEqual(path.read_bytes(), damaged)
+            self.assertFalse(live.is_new_target(self.path))
+            path.write_bytes(original)

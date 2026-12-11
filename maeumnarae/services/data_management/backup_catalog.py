@@ -8,7 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from maeumnarae.core.database import Database, DatabaseError
-from maeumnarae.core.upload_limits import MAX_BACKUP_BYTES
+from maeumnarae.core.upload_limits import MAX_BACKUP_BYTES, MAX_CONTAINER_BYTES
 
 BACKUP_KINDS = {'personal': '개인 데이터', 'counseling_school': '상담 데이터', 'full': '전체 DB'}
 
@@ -21,9 +21,12 @@ REASONS = {
 }
 
 
-def database_id(database: Database) -> str:
+def database_id(database: Database, *, scoped=True) -> str:
     """경로 자체를 관리 파일에 남기지 않고 DB별 설정·정리 범위를 구분한다."""
-    return hashlib.sha256(os.path.normcase(str(database.path.resolve())).encode()).hexdigest()
+    identity = os.path.normcase(str(database.path.resolve()))
+    if scoped and database._binding:
+        identity += '\0' + database._binding[0]
+    return hashlib.sha256(identity.encode()).hexdigest()
 
 
 def storage_error(error: OSError) -> DatabaseError:
@@ -72,7 +75,7 @@ def record_status(database: Database, *, success: bool, at: str, reason: str, er
 
 
 def backup_path(database: Database, name: str) -> Path:
-    if not name or Path(name).name != name or not name.endswith('.db'):
+    if not name or ':' in name or Path(name).name != name or not name.endswith(('.db', '.mnbak')):
         raise DatabaseError('백업 목록에서 파일을 다시 선택해 주세요.')
     path = database.path.parent / 'backups' / name
     if path.is_symlink() or not path.is_file() or path.resolve() == database.path.resolve():
@@ -91,10 +94,10 @@ def list_backups(database: Database) -> list[dict]:
             except FileNotFoundError:
                 return []
             for path in paths:
-                if path.suffix != '.db' or path.is_symlink() or not path.is_file() or path.resolve() == database.path.resolve():
+                if path.suffix not in ('.db', '.mnbak') or path.is_symlink() or not path.is_file() or path.resolve() == database.path.resolve():
                     continue
                 stat = path.stat()
-                info = _read_json(path.with_suffix('.json'))
+                info = _read_json(path.with_suffix('.json') if path.suffix == '.db' else path.with_suffix('.mnbak.json'))
                 known = (info.get('id') == path.stem and info.get('verification') == 'verified'
                          and info.get('kind') in BACKUP_KINDS and isinstance(info.get('reason'), str)
                          and info.get('size') == stat.st_size
@@ -112,7 +115,7 @@ def list_backups(database: Database) -> list[dict]:
                     'app_version': info.get('app_version', '확인 불가') if known else '확인 불가',
                     'schema_version': info.get('schema_version', '확인 불가') if known else '확인 불가',
                     'verification': '생성 시 검증 완료' if known else '검증 정보 없음',
-                    'supported': 0 < stat.st_size <= MAX_BACKUP_BYTES,
+                    'supported': 0 < stat.st_size <= (MAX_CONTAINER_BYTES if path.suffix == '.mnbak' else MAX_BACKUP_BYTES),
                     '_mtime': stat.st_mtime_ns,
                 })
             return sorted(items, key=lambda item: item['_mtime'], reverse=True)
@@ -124,7 +127,7 @@ def export_backup(database: Database, name: str) -> bytes:
     with database._session_lock:
         try:
             path = backup_path(database, name)
-            if not 0 < path.stat().st_size <= MAX_BACKUP_BYTES:
+            if not 0 < path.stat().st_size <= (MAX_CONTAINER_BYTES if path.suffix == '.mnbak' else MAX_BACKUP_BYTES):
                 raise DatabaseError('현재 앱에서 내보내기·복원 가능한 백업은 512MB 이하입니다. 원본 백업 파일은 보존됩니다.')
             return path.read_bytes()
         except OSError as error:
@@ -136,6 +139,6 @@ def delete_backup(database: Database, name: str) -> None:
         try:
             path = backup_path(database, name)
             path.unlink()
-            path.with_suffix('.json').unlink(missing_ok=True)
+            path.with_suffix('.json' if path.suffix == '.db' else '.mnbak.json').unlink(missing_ok=True)
         except OSError as error:
             raise storage_error(error) from None

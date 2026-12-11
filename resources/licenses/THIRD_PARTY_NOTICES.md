@@ -6,7 +6,7 @@
 [manifest.json](manifest.json), 라이브러리 원문은 `libraries/`, 폰트 원문은 `fonts/`에 있습니다.
 프로그램의 설정 → 프로그램 정보에서도 등록된 고지를 확인할 수 있습니다.
 
-키 관리 모듈은 cryptography 51.0.1을 사용합니다. 이 프로젝트는 BSD-3-Clause 조건으로 고지를 수록합니다. 플랫폼별 wheel에 포함되는 OpenSSL 및 네이티브 구성요소의 고지는 설치본 검수 때 대조합니다. [라이선스 원문](libraries/cryptography-bsd.txt)
+키 관리 모듈은 cryptography 51.0.1을 사용합니다. [BSD-3-Clause 고지](libraries/cryptography-bsd.txt)를 수록합니다. Windows x64 검증 환경에서 이 모듈은 OpenSSL 4.1.1을 사용합니다. [OpenSSL Apache-2.0 원문](libraries/openssl-4-1-1.txt). 다른 플랫폼과 wheel의 네이티브 구성요소는 해당 빌드에서 다시 확인합니다.
 
 FullCalendar Standard 7.1.5와 Breezy 테마 및 한국어 로캘을 로컬로 배포합니다. Preact, @full-ui/headless-calendar 및 Temporal 관련 패키지의 고지를 함께 수록합니다. [라이선스 원문](libraries/fullcalendar-7.1.5.txt)
 
@@ -75,6 +75,8 @@ MPL 대상 파일을 수정하는 배포로 바꾸는 경우 수정 소스도 �
 ## SQLCipher 및 네이티브 구성요소
 
 SQLCipher Community Edition은 ZETETIC, LLC의 저작물입니다.
+Windows x64에서 sqlcipher3 0.6.5와 SQLCipher 4.20.0 Community를 확인했습니다.
+엔진의 OpenSSL은 3.6.0이며, Python TLS가 쓰는 [OpenSSL 3.5.9](https://github.com/openssl/openssl/blob/openssl-3.5.9/LICENSE.txt)의 라이선스 원문은 [4.1.1의 원문](libraries/openssl-4-1-1.txt)과 같습니다.
 수록한 Community Edition 원문은 상용 에디션 계약을 대신하지 않습니다.
 macOS 검증용 빌드의 SQLCipher 4.19.0 Community에는 OpenSSL 3.6.0이 정적으로 연결되어
 있으며, Python TLS용 동적 OpenSSL 3.5.7과 구분하여 두 원문·저작권 고지를 수록했습니다.

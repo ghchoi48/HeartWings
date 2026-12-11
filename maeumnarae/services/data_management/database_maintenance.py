@@ -3,7 +3,6 @@
 import os
 from datetime import datetime
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from maeumnarae.services.data_management.backup_catalog import (
@@ -33,8 +32,7 @@ def reset_counseling_data(database: Database) -> None:
                     connection.execute(f'DELETE FROM "{table}"')
             if connection.execute('PRAGMA foreign_key_check').fetchone():
                 raise DatabaseError('상담데이터 초기화 중 데이터 연결 관계를 확인하지 못했습니다.')
-        database._state.generation += 1
-        database.lock()
+        database._invalidate_sessions()
 
 
 def soft_reset_database(database: Database, counselor_name: str) -> None:
@@ -59,8 +57,7 @@ def soft_reset_database(database: Database, counselor_name: str) -> None:
             connection.execute("DELETE FROM calendars WHERE source='custom'")
             connection.execute("UPDATE school_settings SET neis_api_key='', counselor_name=? WHERE id=1", (name,))
         # 열린 다른 화면의 메모 초안이나 설정이 초기화 결과를 덮어쓰지 못하게 한다.
-        database._state.generation += 1
-        database.lock()
+        database._invalidate_sessions()
 
 
 def _check_reset_supported(database):
@@ -84,8 +81,7 @@ def reset_database(database: Database) -> None:
             finally:
                 connection.close()
             database.path.unlink()
-            database._state.generation += 1
-            database.lock()
+            database._invalidate_sessions()
         except (OSError, database.driver.DatabaseError):
             raise DatabaseError('DB를 초기화하지 못했습니다. 파일 사용 상태와 폴더 권한을 확인하세요.') from None
 
@@ -177,6 +173,12 @@ def create_managed_backup(database: Database, reason: str, *, allow_legacy: bool
         destination = folder / name
         published = False
         try:
+            if reason in ('automatic', 'before-restore', 'before-partial-restore'):
+                from maeumnarae.services.data_management import independent_backup
+                destination = destination.with_suffix('.mnbak')
+                independent_backup.create(database, destination, None, managed_reason=reason, operation=operation)
+                record_status(database, success=True, at=at, reason=reason)
+                return destination
             folder.mkdir(mode=0o700, exist_ok=True)
             require_space(folder, database.path.stat().st_size + (Path(str(database.path) + '-wal').stat().st_size if Path(str(database.path) + '-wal').exists() else 0))
             if operation:
@@ -229,39 +231,6 @@ def create_backup(database: Database) -> bytes:
         return export_backup(database, path.name)
 
 
-def restore_backup(database: Database, content: bytes, password: str) -> Path:
-    """복원 후보를 검증하고 자동 백업 후 원자적으로 교체한다."""
-    if not content or len(content) > MAX_BACKUP_BYTES:
-        raise DatabaseError('복원 파일은 비어 있지 않은 512MB 이하의 DB 파일이어야 합니다.')
-    with database._session_lock:
-        try:
-            # 같은 볼륨에서 os.replace하여 교체 중 부분 파일이 노출되지 않게 한다.
-            with TemporaryDirectory(prefix='.restore-', dir=database.path.parent,
-                                    ignore_cleanup_errors=True) as directory:
-                candidate_path = Path(directory) / 'candidate.db'
-                candidate_path.write_bytes(content)
-                os.chmod(candidate_path, 0o600)
-                candidate = Database.open_backup(password, candidate_path)
-                _verify(candidate, allow_legacy=True)
-                candidate.initialize()
-                _verify(candidate)
-                # 업로드 DB의 journal 설정과 관계없이 단일 파일을 만든다.
-                replacement = Path(directory) / 'replacement.db'
-                _snapshot(candidate, replacement)
-                recovery = create_managed_backup(database, 'before-restore')
-                connection = database._connect()
-                try:
-                    result = connection.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()
-                    if result and result[0] != 0:
-                        raise DatabaseError('DB가 사용 중입니다. 다른 창의 작업을 마친 뒤 다시 시도하세요.')
-                    mode = connection.execute('PRAGMA journal_mode=DELETE').fetchone()[0]
-                    if mode.lower() != 'delete':
-                        raise DatabaseError('DB가 사용 중이어서 복원할 수 없습니다.')
-                finally:
-                    connection.close()
-                os.replace(replacement, database.path)
-                database._state.generation += 1
-                database.lock()
-                return recovery
-        except (OSError, database.driver.DatabaseError):
-            raise DatabaseError('DB를 복원하지 못했습니다. 저장 공간과 파일 사용 상태를 확인하세요. 기존 DB는 유지됩니다.') from None
+def restore_backup(database: Database, content: bytes, password: str, *, current_password=None, recovery=False) -> Path:
+    from maeumnarae.services.data_management.backup_files import restore_bytes
+    return restore_bytes(database, content, password, 'full', current_password=current_password, recovery=recovery)

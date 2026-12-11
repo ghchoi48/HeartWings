@@ -545,6 +545,7 @@ class Database:
         self._binding = None
         self._slot_file = None
         self._existing_only = False
+        self._read_only = False
         with _states_lock:
             key = os.path.normcase(str(self.path.resolve()))
             self._state = _states.setdefault(key, _DatabaseState())
@@ -584,7 +585,7 @@ class Database:
     def open_backup(cls, password, path):
         for secret in (password, cls._backup_passphrase(password)):
             db = cls(secret, path)
-            db._existing_only = True
+            db._existing_only = db._read_only = True
             try:
                 db._connect().close()
                 return db
@@ -614,7 +615,8 @@ class Database:
                     raise DatabaseOpenError('보안 설정 파일이 변경되었습니다. 다시 열어 주세요.')
             self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             if self._existing_only:
-                connection = self.driver.connect(self.path.absolute().as_uri() + '?mode=rw', uri=True,
+                mode = '?mode=ro&immutable=1' if self._read_only else '?mode=rw'
+                connection = self.driver.connect(self.path.absolute().as_uri() + mode, uri=True,
                                                  timeout=10, isolation_level=None)
             else:
                 connection = self.driver.connect(str(self.path), timeout=10, isolation_level=None)
@@ -627,6 +629,9 @@ class Database:
             version = connection.execute('PRAGMA cipher_version').fetchone()
             if not version or not version[0]:
                 raise DatabaseOpenError('SQLCipher 암호화 지원을 확인할 수 없습니다.')
+            if self._read_only:
+                connection.execute('PRAGMA trusted_schema=OFF')
+                connection.execute('PRAGMA query_only=ON')
             connection.execute('SELECT count(*) FROM sqlite_master').fetchone()
             if self._binding is not None:
                 rows = connection.execute(
@@ -674,6 +679,19 @@ class Database:
             self._legacy_secret = self._dek = None
             self._process_lease = None
 
+    def _invalidate_sessions(self, *, keep_current=False):
+        """Caller holds the shared path lock. Drop secrets even for idle windows."""
+        self._state.generation += 1
+        lease = self._process_lease
+        if lease is not None:
+            for client in list(lease.clients):
+                if client is not self:
+                    client.lock()
+        if keep_current:
+            self._generation = self._state.generation
+        else:
+            self.lock()
+
     def change_password(self, current_password: str, new_password: str) -> None:
         """운영 형식에 맞는 변경을 수행한 뒤 새 자격을 확인한다."""
         with self._session_lock:
@@ -705,7 +723,9 @@ class Database:
             # 일부 드라이버는 rekey 실패를 예외로 전달하지 않는다.
             # 열린 연결의 캐시가 아닌 새 연결로 실제 파일의 키를 확인한다.
             try:
-                verification = Database(new_password, self.path)._connect()
+                probe = Database(new_password, self.path)
+                probe._existing_only = True
+                verification = probe._connect()
                 verification.close()
             except DatabaseError:
                 try:
@@ -716,6 +736,7 @@ class Database:
                     raise DatabaseError('DB 비밀번호 변경 결과를 확인할 수 없습니다. DB를 다시 열어 확인해 주세요.') from None
                 raise DatabaseError('비밀번호를 변경하지 못했습니다. 기존 비밀번호가 유지됩니다.') from None
             self._legacy_secret = new_password
+            self._invalidate_sessions(keep_current=True)
 
     @contextmanager
     def _transaction(self, *, write: bool = False, rebuild_schema: bool = False):

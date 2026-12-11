@@ -10,7 +10,7 @@ from maeumnarae.repositories.settings.school_settings_repo import SchoolSettings
 from maeumnarae.views.shell.onboarding_view import OnboardingView
 
 from maeumnarae.core.database import DatabaseError, default_database_path
-from maeumnarae.core.live_database import offers_recovery_unlock, is_new_target, open_live_database
+from maeumnarae.core.live_database import offers_recovery_unlock, is_new_target, open_live_database, rotation_pending
 from maeumnarae.views.settings.recovery_settings_view import build_forgot_password
 from maeumnarae.services.data_management.database_maintenance import initialize_app_database
 from maeumnarae.repositories.journals.counseling_repo import CounselingRepository
@@ -316,6 +316,9 @@ def register_page(path: Path, *, native_window: bool = False, keyslots: bool = F
                 with ui.card().classes('w-full max-w-md m-auto p-8 rounded-2xl'):
                     ui.icon('lock_outline', size='40px').classes('text-primary')
                     ui.label('학생들의 이야기를 안전하게').classes('text-xl font-bold')
+                    if rotation_pending(path):
+                        ui.label('암호화 키 교체가 중단되었습니다. 새 비밀번호나 새 복구 키로 열면 교체를 마칩니다. '
+                                 '저장 공간과 파일 권한을 확인하고 다른 창을 닫아 주세요.')
                     password = ui.input('DB 비밀번호', password=True, password_toggle_button=True).props('outlined').classes('w-full')
                     use_recovery = None
                     if offers_recovery_unlock(path):

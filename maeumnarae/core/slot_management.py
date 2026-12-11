@@ -93,8 +93,7 @@ def _publish(db, data, credential):
         live._open_pair(db.path, km.read_key_file(current), credential).lock()
     except OSError:
         raise DatabaseError('보안 설정을 저장하지 못했습니다. 파일 권한을 확인해 주세요.') from None
-    db._state.generation += 1
-    db._generation = db._state.generation
+    db._invalidate_sessions(keep_current=True)
     db._binding = new
 
 

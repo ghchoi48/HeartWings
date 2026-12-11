@@ -1,6 +1,16 @@
 {
   "libraries": [
     {
+      "name": "OpenSSL 4.1.1",
+      "version": "4.1.1",
+      "license": "Apache-2.0",
+      "source": "https://github.com/openssl/openssl/tree/openssl-4.1.1",
+      "text_file": "libraries/openssl-4-1-1.txt",
+      "license_sha256": "7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a",
+      "license_origin": "https://raw.githubusercontent.com/openssl/openssl/openssl-4.1.1/LICENSE.txt",
+      "note": "Windows x64 cryptography 51.0.1 wheel backend. Python TLS OpenSSL 3.5.9 uses the identical license text."
+    },
+    {
       "name": "cryptography",
       "license": "Apache-2.0 OR BSD-3-Clause",
       "source": "https://github.com/pyca/cryptography",
@@ -33,7 +43,8 @@
       "name": "sqlcipher3",
       "license": "Zlib",
       "source": "https://github.com/coleifer/sqlcipher3",
-      "version": "0.6.4",
+      "version": "0.6.5",
+      "note": "Windows x64 0.6.5 wheel LICENSE matches the prior 0.6.4 notice.",
       "text_file": "libraries/sqlcipher3.txt"
     },
     {
@@ -160,11 +171,11 @@
       "name": "SQLCipher Community Edition",
       "license": "BSD-3-Clause",
       "source": "https://github.com/sqlcipher/sqlcipher",
-      "license_source": "https://raw.githubusercontent.com/sqlcipher/sqlcipher/v4.19.0/LICENSE.md",
+      "license_source": "https://raw.githubusercontent.com/sqlcipher/sqlcipher/v4.20.0/LICENSE.md",
       "license_sha256": "2a2826f6acf46fa650730cf42cbb22a642be33a7ef119c9c4f4bf6daf3bef48e",
       "text_file": "libraries/sqlcipher.txt",
-      "note": "PRAGMA cipher_version 결과: 4.19.0 community. 현재 환경과 2026-10-29 macOS arm64 검증용 빌드 기록을 대조했습니다. sqlcipher3 바인딩과 별개의 엔진 고지이며, 연결된 암호화 라이브러리의 고지는 별도 점검 대상입니다.",
-      "version": "4.19.0"
+      "note": "Windows x64 4.20.0 community. The previous macOS arm64 4.19.0 build used the same license text.",
+      "version": "4.20.0"
     },
     {
       "name": "fastapi",

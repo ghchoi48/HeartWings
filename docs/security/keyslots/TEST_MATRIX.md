@@ -1,6 +1,60 @@
 # 검증 기록 및 후속 시험표
 
+## Phase 07 · 2026-12-12
+
+[최종 보고서](FINAL_REPORT.md)에 명령, 측정표, Windows 빌드 경로와 보류 항목을 기록했다. 아래 이전 단계의 ‘미실행’은 각 단계 당시의 상태다.
+
+| 범위 | 확인 결과 |
+|---|---|
+| 07-1, 07-2 | .venv/Scripts/python.exe -m unittest discover -s tests -q 중간 94개(133.964초), 최종 95개(136.239초) OK, 종료 0. tests/test_keyslot_integration.py에서 교체 전 자동 백업 전체 복원, 신규 사용자와 다른 DB 인수인계, 내부 구형 변환 및 구형·신규 백업 복원, 손상과 잔존 보존 폴더 확인. tests/test_slot_management.py에서 이전 창의 DEK와 임대 해제 확인 |
+| 07-3 | python scripts/measure_keyslots.py 종료 0. Argon2id 중앙값 97ms, 77,365,248바이트 DB 교체 3.803초, 상담·학교 복원 관측 최고 171.8MiB. 한 기기에서 측정 |
+| 07-4, 07-5 | 기본 GUI Splash 실패. 시작 이미지 제외 GUI와 CLI 빌드 및 Inno 컴파일 성공. --verify-distribution keyslots 소스·동결 실행 통과. CLI 파이프 시간 초과 후 터미널 입력 성공. 두 번들의 manifest 일치와 네이티브 모듈 확인. pip check, compileall, git diff --check 통과 |
+| 07-6, 07-7 | python scripts/check_keyslot_ui.py 기본·--backup·--restore 종료 0, 375×667 라이트·다크. 개발자 검토만 수행. 실제 업데이트·재설치와 사용자 전환 화면, macOS 및 현장 시험은 배포 전 과제 |
+
+## Phase 06-B · 2026-12-12
+
+- .venv/Scripts/python.exe -m unittest discover -s tests -q 중간 89개 통과, 최종 **91개 통과(104.747초, OK, 종료 0)**. 이전 키와 이전 복구 파일로 현재 DB 접근을 시도할 때 예상한 SQLCipher 인증 실패 진단이 출력됐다. .venv/Scripts/python.exe -m compileall -q maeumnarae tests scripts/check_keyslot_ui.py 및 git diff --check 통과.
+
+- Windows .venv/Scripts/python.exe -m unittest discover -s tests -p test_key_rotation.py -v 초기 2개 통과. SQLCipher 구 DEK 직접 개방 실패, 이전 키 파일·비밀번호와 복구 키 거부, 새 자격 성공, 상담 본문·첨부 BLOB 대조, 이전 쌍 다시 열기와 자동 백업 자격 분리 확인. 공간 부족·권한 실패는 모의 주입했다. 다른 활성 클라이언트와 확인 중 데이터 변경도 거부했다.
+- 같은 발견 명령의 -k process_death 시험 통과. 별도 프로세스에서 저널 게시, 키 파일 교체, DB 교체 직후 각각 os._exit(77)로 종료했다. 구 비밀번호 거부, 새 비밀번호로 재개, 세대 2~4와 보존 폴더 3개 확인. -k settings_rotation -k interrupted_publish 2개 통과. NiceGUI 다운로드·재업로드·동의·입력 초기화와 복구 슬롯이 없던 DB에서 게시 권한 오류 후 새 복구 키로 재개를 확인했다.
+- .venv/Scripts/python.exe scripts/check_keyslot_ui.py 종료 0. 임시 Chrome 375×667 라이트·다크에서 네 대화상자 첫 포커스, Tab 이동, 가로 넘침 없음, 취소 시 입력 비우기 확인. 카드 본문 검정/흰색 및 흰색/rgb(29,29,29). 설명과 확인 문구는 소스 대조. 실사용자 검수, 물리적 디스크 고갈·ACL 변경, 전원 차단, 대용량, macOS·동결 앱은 미실행.
+
+## Phase 06-A · 2026-12-12
+
+- Windows .venv, 합성 임시 DB로 시험했다. test_automatic_protection.py 단독 7개 통과(10.088초). 자동 생성·외부 사본 적용·안전 백업 재적용, 연속 두 DEK와 운영 DEK의 분리, 잘못된 자격, 당일 중복 방지·다음 날 무변경, 잠금, 설정 파일 손상·삭제, 복구 키 제거와 재발급, 검증 단계 취소, 로컬과 외부 보관 1개, 외부 폴더 연결 실패·재연결, 구형 비밀번호, 별도 Python 프로세스의 설정·성공 기록 유지와 후속 백업을 확인했다. 전체·부분 복원 및 재인증은 test_backup_restore.py에서 함께 검증한다.
+- 최초 test_backup_restore.py 단독 실행에서 14개 중 화면 테스트 1개 오류. 복구 슬롯 미등록으로 안전 백업을 만들지 못해 잠금 단언이 실패했고 Windows 임시 작업 폴더 잠금과 NiceGUI reconnect_timeout 진단이 뒤따랐다. 성공 경로의 테스트 DB에 복구 키를 등록하고 별도 제거 시험에서 복원 차단·원본 보존을 확인했다.
+- 중간 전체 회귀 82개와 85개는 unittest 결과 OK였으나 PowerShell에서 표준 오류 리디렉션을 사용한 명령 종료 코드는 1이었다. 리디렉션 없이 .venv/Scripts/python.exe -m unittest discover -s tests -q 재실행 결과 **86개 통과(116.484초), OK, 종료 코드 0**. SQLCipher 오인증 진단이 포함됐다. compileall과 git diff --check도 통과했다.
+- 미검증 범위는 물리적 USB 제거·정전, 다른 PC, 구형 설치본, macOS, 패키징 앱, 실제 브라우저의 수정 안내문 배치, 대용량 상한에서 재검증 비용이다. 외부 장치 분리는 임시 폴더 이름 변경으로 모사했다. 실제 사용자 자료는 사용하지 않았다.
+
+## Phase 05 · 신규 복원 및 기존 백업 호환성
+
+- 05-6 종료. Windows .venv에서 python -m unittest discover -s tests -q 79개 통과(90.681초, OK). 예상된 중복 ZIP fixture 경고, SQLCipher 오인증 진단 및 asyncio 시간 진단이 있었고 Traceback은 없었다. python scripts/check_keyslot_ui.py --backup 4조합 및 --restore 2조합 종료 0. 임시 프로필의 로컬 headless Chrome(--no-sandbox), 카드 본문 검정/흰색 및 흰색/rgb(29,29,29). python -m compileall -q maeumnarae tests scripts/check_keyslot_ui.py, git diff --check, 문서 상대 링크 확인 통과. 동일 PC 다른 폴더·서로 다른 비밀번호로 이식성을 모사했다. 물리적 다른 PC·구버전 실물·macOS·동결 앱·최대 메모리·정전·전체 접근성·실사용 검수는 미실행.
+
+- 05-6 검수. python -m unittest discover -s tests -q 79개 중 오류 2개(102.072초). 최초 설정에서 미지정 업로드가 복원용 선택기에 전달되어 대기 및 Windows 임시 잠금 정리 실패, 후속 NiceGUI 전역 초기화 오류. 업로드 문맥의 포커스 타이머 Request is not set 진단도 수정했다. 같은 명령에 -k onboarding_and_unlock -k settings_enrollment -k create_download 추가 시 3개 통과(5.425초). python scripts/check_keyslot_ui.py --restore 종료 0. Chrome 임시 프로필 375×667 라이트·다크에서 파일 선택기, 저장한 개인 백업 열기, 비밀번호 첫 포커스, 범위·인증 유지 안내, 기술 정보 숨김, 가로 넘침 없음, Tab 후 모달 안 포커스 확인.
+
+- 05-6 중간. -k create_download 1개 통과(3.328초). 설정 화면과 같은 show_backup=False 경로에서 개인 백업 생성→다운로드→점검→HTTP 업로드→미리보기→확인 전 차단→실행·재개방. -k historical -k invalid 3개 통과(7.963초), -k historical_partial -k partial_rollback 2개 통과(5.402초). 전체 1~8은 과거 열만 구성한 합성 DB, 부분 v1/5·v2/6~8은 현재 출력에서 당시 형식으로 조정한 합성 파일로 후보 검증. 실제 구버전 설치본 아님. 행 순서·버전·후보 변조, 취소, 안전 백업 재인증 실패, 실제 쓰기 뒤 오류 주입을 확인했다.
+
+- 05-5. -k full_restore -k first_install 2개 통과(5.047초). 구형/신규 전체, 새로운 비밀번호와 별도 DEK, sequence 보존. 안전 사본 재검사 연결 후 -k legacy_target -k failed_publish -k full_restore 3개 통과(11.522초). 구형 4자 대상·bytes API, 미리보기 후 변경 및 파일 교체 실패 시 대상 유지.
+
+- 05-4. -k partial 2개 통과(14.743초). 구형 v2·v3 및 신규 각 두 영역을 다른 비밀번호·DB로 복원, 대상 DEK·바인딩·슬롯 바이트·비선택 영역 확인. 대상 비밀번호와 복구 키 재개방, 안전 백업 독립 확인, 계획 재사용 및 적용 오류 거부.
+
+- 05-3. -k credentials 1개 통과(1.994초). 해당 백업 복구 키 성공, 다른 비밀번호·복구 키와 손상 파일 거부, 신규 판정 후 구형 재시도 없음. 구형 파일에 복구 키 모드 거부.
+
+- 05-2. -k detect -k untrusted 2개 통과(6.196초). 외부 뷰·추가 트리거 거부. python -m unittest discover -s tests -p test_backup_container.py -q 10개 통과(3.850초). 절대 경로·압축·중복·비정상 JSON·미지원 KDF·다른 백업의 슬롯/manifest 등 거부. 중복 생성 경고 발생.
+
+- 05-1. -k detect 1개 통과(4.972초). 확장자를 서로 바꾼 합성 6종에서 내용·메타데이터 판정, query_only 확인. 적용 미실행.
+
+2026-12-12 Windows 개발 가상환경. 합성 임시 파일만 사용. 시험 약식 명령은 `python -m unittest discover -s tests -p test_backup_restore.py -v` 뒤의 필터다.
+
 ## Phase 04 · 독립 전체·부분 백업
+
+- 04-6 최종 회귀(2026-12-12). Windows 개발 가상환경 `.\.venv\Scripts\python.exe -m unittest discover -s tests -q` **64개 통과(49.805초), OK**. SQLCipher 오인증 부정 시험의 페이지 오류와 asyncio 실행 시간 진단이 출력됐다. `python -m compileall -q maeumnarae tests scripts/check_keyslot_ui.py` 및 `git diff --check` 통과(Git 줄바꿈 경고). 임시 합성 자료만 사용했다. macOS·동결 앱·정전·실제 장치 분리·저사양 PC 미실행. Phase 05 외부 파일 복원은 미착수다.
+- 04-6 한도. `python -m unittest discover -s tests -v -k directory_and_real_size` 1개 통과(1.619초). backup_container.py와 test_backup_container.py에서 고정 길이 불일치·ZIP64 위치 표시·컨테이너 상한+1을 ZIP 판독 전 거부하고 512MiB+1 payload를 출력 생성 전에 거부했다. 초과 파일은 임시 파일 길이를 늘려 시험했다. 정확한 상한의 정상 생성·재개방은 축소 한도에서만 확인했다.
+
+- 04-6 저장·화면. `python -m unittest discover -s tests -v -k interrupted_save -k cancel_at_publication` 2개 통과(2.493초). NiceGUI 중단 반환값 주입 시 저장 성공 오표시 없음, 다운로드 준비 중단 시 로컬 사본 유지·임시 폴더 정리, 게시 직전 취소 및 게시 중 취소 차단·동명 파일과 원본 쌍 보존을 확인했다.
+- `python scripts/check_keyslot_ui.py --backup` 강화 후 전체 input을 공백 검사한 첫 실행 실패. 비밀번호 입력란으로 한정한 뒤 4조합 통과(종료 0). 임시 프로필과 합성 DB, 로컬 headless Chrome(--no-sandbox), 375×667에서 기본/추가 설정 각각 라이트·다크, 비밀번호 첫 포커스·공백, 재개방 시 접힘, 복구 키 확인란 표시, Tab 이동 및 대화상자 안 포커스, 가로 넘침 없음 확인. 카드 글자/배경은 검정/흰색 및 흰색/rgb(29,29,29). 데이터 선택·저장·닫기와 별도 보관·분실 영향·이전 키 안내, 작업 상태·취소 문구는 소스 대조. 전체 키보드 순서·명암비·스크린리더·비전문가 실사용은 미검증.
+
+- 04-6 재개(1510217, Windows 개발 가상환경). `python -m unittest discover -s tests -v -k strict_members -k internal_binding -k size_boundary -k process_exit_workspace` 4개 통과(1.538초). test_backup_container.py의 제한 멤버·내부 불일치·축소 한도 경계와 test_independent_backup.py의 별도 프로세스 종료 후 잔여물 정리 및 활성 임대 보존을 확인했다. 중복 멤버 fixture 작성 시 zipfile 경고가 발생했다. `python scripts/check_keyslot_ui.py --backup` 종료 코드 0, 375×667 라이트/다크 기본·추가 설정 4개 조합 통과. 다음은 중단 시 UI 처리와 최종 회귀다.
 
 - 04-5: `python -m unittest discover -s tests -p test_independent_backup.py -q` 9개, 9.329초, OK. 기존 6개에 WAL 미체크포인트 행, 실제 UI 다운로드→백업 전용 복구 키 재개방, 실패 시 저장 완료 알림 없음 시험을 추가했다. fixture에 학생·상담·작성자·첨부파일을 추가하여 전체/부분 보존 검증 범위를 넓혔다. UI는 명시적인 시험 preview에서만 열었고 제품 플래그는 False다.
 
@@ -154,13 +208,13 @@ with TemporaryDirectory() as tmp:
 | K1 | Argon2id/AES-GCM/HKDF 고정 벡터, 한글·따옴표·긴 기존 비밀번호, 과다 m/t/p·슬롯 수·중복 키·길이 | 표준 벡터 일치, 잘못된 형식은 KDF 호출 전 실패. 저사양 PC 시간·메모리 기록 | Phase 01 독립 시험 통과, 저사양 실측 대기 |
 | K2 | 다른 DB/슬롯/용도/세대, 바뀐 nonce·tag·슬롯 삭제/중복, 재시도·로그 캡처 | 매번 새 KEK/nonce, 변경 거부, 민감 정보 미출력 | Phase 01 독립 시험 통과, 실제 세션 로그 검증 대기 |
 | R1 | 비밀번호 분실, 슬롯 파일 누락, 복구 파일만/R만/둘 모두, 옛 복구 파일 | 유효 자료 조합만 복구, 구형 슬롯 차단, 실패 시 원본 보존. 새 비밀번호 변경에서 전체 복사·rekey 없음 | 02 신규 발급·복구 로그인 및 03 비밀번호 변경·분실 재설정·파일 누락 재구성·잘못된 자료 보존 통과. 변경 전후 DEK 동일 및 raw 경로에 복사/rekey 호출 없음 확인 |
-| R2 | DEK 유출 및 교체, 복구 키 재발급, 이전 슬롯+당시 비밀번호·이전 백업 | 교체 후 새 자료로만 현재 DB 개방, 이전 백업은 당시 자격으로 복원. 동일 DEK 재포장의 한계를 독립 검증 | 03 복구 키 재발급·제거 후 구자료 앱 접근 거부 통과. 실제 DEK 교체·이전 백업 검증 미실행 |
+| R2 | DEK 유출 및 교체, 복구 키 재발급, 이전 슬롯+당시 비밀번호·이전 백업 | 교체 후 새 자료로만 현재 DB 개방, 이전 백업은 당시 자격으로 복원. 동일 DEK 재포장의 한계를 독립 검증 | 06-B 실제 SQLCipher 교체, 구 키 거부, 보존 쌍 개방 및 교체 전후 자동 백업 키 분리 통과. 교체 전 자동 백업의 전체 복원 모의훈련은 07에서 확인 |
 | M1 | 합성 legacy schema 1~9, 기존 짧은 비밀번호, WAL 미반영 행, 녹음·첨부·관계·시퀀스 | 원본 해시·자격과 안전 사본 확인, 데이터 의미와 FK 보존 | 미실행 |
 | M2 | 준비·각 fsync/rename·내부 행 커밋·게시 후 재개방 경계의 종료, 읽기전용/공간부족, 동시 창·CLI·재시도 | 이전 또는 신규 쌍만 사용, 모호하면 정지, 복구 저널 임의 경로 거부. 오래된 전체 쌍의 탐지 한계 명시 | 미실행 |
-| B1 | 수동/자동/안전 백업 각 2개, 잠긴 앱·다른 PC, 큰 오디오, 과거 복구 키 | 키 독립, 코드만으로 이식 복원, 운영 키/루트 및 제어 행 부재, 복사 시 일정한 버퍼 | 미실행 |
-| B2 | 잘못된 태그/manifest·payload, 손상/초과/경계 크기·중복/링크/압축 항목·비표준 SQL 스키마 | 경로 밖 생성 0건, KDF·메모리/디스크 상한, 취소·오류 시 원본 유지 | 미실행 |
-| B3 | 자동 변경 없음/잠금/재시도, 이전·새 형식 혼재, 외장 장치 분리/소유 불명, 최신 사본 소실 | 재시도·보존 정책 유지, 원본·마지막 검증본 보호, 복원 초과 한도 성공 처리 금지 | 미실행 |
-| L1 | 구형 전체 1~9, 부분 v1/5·v2/6~9·v3/9와 미지원 조합. 두 영역에 서로 다른 표식·첨부·오디오/캘린더 ID 충돌 배치 | 지원 형식만 허용, 변경/보존 영역과 바이트·작성자·연결 ID·개수 비교, 전체 원본 미변경 | 현행 9의 기본 데이터만 C0. 이관 시험 미실행 |
-| L2 | 첫 실행 복원, 기존 대상 전체/부분 복원·세 종류 초기화, 검사 뒤 다른 창에서 쓰기 | 안전 사본 복원, 자격·세대 정책 일치, 계획 재사용 거부, 초기화 후 실제 transcripts/audio 동작 기록 | 미실행 |
+| B1 | 수동/자동/안전 백업 각 2개, 잠긴 앱·다른 PC, 큰 오디오, 과거 복구 키 | 키 독립, 코드만으로 이식 복원, 운영 키/루트 및 제어 행 부재, 복사 시 일정한 버퍼 | 04 수동 백업의 키 독립·제어 행 제외·복구 키 재개방·잠금 거부 통과. 자동/안전·별도 PC·대용량 메모리 실측 미실행 |
+| B2 | 잘못된 태그/manifest·payload, 손상/초과/경계 크기·중복/링크/압축 항목·비표준 SQL 스키마 | 경로 밖 생성 0건, KDF·메모리/디스크 상한, 취소·오류 시 원본 유지 | 04 컨테이너·변조·크기·취소 시험 통과. 05 외부 뷰·트리거·비정상 부분 행 거부 통과. 리소스 최대치 실측 미실행 |
+| B3 | 자동 변경 없음/잠금/재시도, 이전·새 형식 혼재, 외장 장치 분리/소유 불명, 최신 사본 소실 | 재시도·보존 정책 유지, 원본·마지막 검증본 보호, 복원 초과 한도 성공 처리 금지 | 04 수동 저장 실패·중단·동명 파일 보존 통과. 자동/혼재 목록·외장 장치 분리 미실행 |
+| L1 | 구형 전체 1~9, 부분 v1/5·v2/6~9·v3/9와 미지원 조합. 두 영역에 서로 다른 표식·첨부·오디오/캘린더 ID 충돌 배치 | 지원 형식만 허용, 변경/보존 영역과 바이트·작성자·연결 ID·개수 비교, 전체 원본 미변경 | 05 합성 전체 1~8 및 v1/5·v2/6~8 후보 검증, 9 전체 및 v2·v3 영역 교체 통과. 구형 실물·모든 ID 충돌 조합 미실행 |
+| L2 | 첫 실행 복원, 기존 대상 전체/부분 복원·세 종류 초기화, 검사 뒤 다른 창에서 쓰기 | 안전 사본 복원, 자격·세대 정책 일치, 계획 재사용 거부, 초기화 후 실제 transcripts/audio 동작 기록 | 05 첫 설치·다른 대상·안전 사본·검사 후 변경·재사용 거부 통과. 초기화 세 종류는 후속 |
 | D1 | Windows/macOS 개발/동결 앱·CLI, 폴더 권한·DLL·동시 프로세스·자동 잠금 | SQLCipher·Argon2id 로드, raw 키 재개방, 입력 해제, WAL/교체 내구성, 권한 및 비밀 로그 검사 | Windows 개발판 02의 GUI·CLI, 두 프로세스 및 잠금 시험 통과. 배포·타 플랫폼·정전은 대기 |
-| D2 | Inno 설치/업데이트, DMG 설치, 작은 화면·키보드·포커스·라이트/다크 | 비전문가가 복구 자료 저장부터 재설정·복원까지 완료. 문구와 취소 불가 구간 확인 | 02 최초 화면 및 03의 세 대화상자 작은 화면·테마·포커스 검사 통과. 설치본·전체 접근성·비전문가 실사용 미실행 |
+| D2 | Inno 설치/업데이트, DMG 설치, 작은 화면·키보드·포커스·라이트/다크 | 비전문가가 복구 자료 저장부터 재설정·복원까지 완료. 문구와 취소 불가 구간 확인 | 02 최초 화면 및 03의 세 대화상자, 04 백업 및 05 복원 미리보기의 작은 화면·테마·포커스 검사 통과. 설치본·전체 접근성·비전문가 실사용 미실행 |

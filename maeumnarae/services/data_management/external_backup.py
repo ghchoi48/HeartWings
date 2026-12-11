@@ -129,7 +129,7 @@ def save_external_backup_settings(database, *, enabled, root, retain):
 
 def _entry_path(folder, entry):
     name = entry.get('name') if isinstance(entry, dict) else None
-    if not isinstance(name, str) or Path(name).name != name or not name.startswith('copy-') or not name.endswith('.db'):
+    if not isinstance(name, str) or Path(name).name != name or not name.startswith('copy-') or not name.endswith(('.db', '.mnbak')) or ':' in name:
         return None
     path = folder / name
     if path.is_symlink() or not path.is_file():
@@ -177,6 +177,9 @@ def copy_external_backup(database, source, *, retry=False, now=None, operation=N
                 return {'status': 'waiting', 'error': state.get('last_error', ''), 'attempt': state.get('last_attempt')}
             if database.is_locked:
                 return {'status': 'skipped'}
+            source = Path(source)
+            if source.suffix not in ('.db', '.mnbak') or source.is_symlink() or not source.is_file():
+                raise DatabaseError('외부에 복사할 백업 파일을 확인해 주세요.')
             folder = _folder(database, state)
             _check_owner(folder, state)
             operation.step('외부 저장 위치에 복사·검증 중')
@@ -197,7 +200,7 @@ def copy_external_backup(database, source, *, retry=False, now=None, operation=N
             copy_file(source, temporary, limit=source.stat().st_size, operation=operation)
             if digest(temporary, operation) != source_hash or digest(source, operation) != source_hash:
                 raise DatabaseError('外부 사본이 원본과 일치하지 않습니다. 로컬 백업은 유지됩니다.')
-            destination = folder / f'copy-{uuid4().hex}.db'
+            destination = folder / f'copy-{uuid4().hex}{source.suffix}'
             with destination.open('xb'):
                 reserved = True
             os.replace(temporary, destination)
@@ -252,14 +255,21 @@ def retry_external_backup(database, *, retry=False, now=None):
         state = external_backup_state(database)
         if not state['enabled']:
             return {'status': 'disabled'}
-        items = [item for item in list_backups(database) if item['managed'] and item['kind_code'] == 'full' and item['source_id'] == database_id(database)]
+        items = [item for item in list_backups(database)
+                 if (item['name'].endswith('.db') or item['reason_code'] == 'automatic')
+                 and item['managed'] and item['kind_code'] == 'full'
+                 and item['source_id'] == database_id(database)]
         if not items:
             return {'status': 'empty'}
         if (not retry and state.get('last_source') == items[0]['name']
                 and not state.get('last_error') and not state.get('cleanup_pending')):
             return {'status': 'current'}
-        return copy_external_backup(database, database.path.parent / 'backups' / items[0]['name'], retry=retry, now=now)
-    except DatabaseError as error:
+        from maeumnarae.services.data_management.independent_backup import verified_automatic
+        name = items[0]['name']
+        if name.endswith('.mnbak') and not verified_automatic(database, name):
+            raise DatabaseError('외부에 복사할 자동 백업을 검증하지 못했습니다.')
+        return copy_external_backup(database, database.path.parent / 'backups' / name, retry=retry, now=now)
+    except (DatabaseError, OSError) as error:
         return {'status': 'failed', 'error': str(error)}
     finally:
         database._session_lock.release()

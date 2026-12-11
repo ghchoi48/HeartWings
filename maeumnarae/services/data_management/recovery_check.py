@@ -3,7 +3,7 @@ from datetime import datetime
 
 from maeumnarae.core.database import DatabaseError
 from maeumnarae.core.program_info import PROGRAM_VERSION
-from maeumnarae.core.upload_limits import MAX_BACKUP_BYTES
+from maeumnarae.core.upload_limits import MAX_CONTAINER_BYTES
 from maeumnarae.services.data_management.backup_catalog import database_id, _read_json, write_json, storage_error
 from maeumnarae.services.data_management.backup_files import prepare_restore
 from maeumnarae.services.data_management.backup_io import BackupOperation, digest
@@ -18,17 +18,17 @@ def last_recovery_check(database):
     return _read_json(_record_path(database))
 
 
-def check_recovery(database, source, password, *, file_label=None, operation=None):
+def check_recovery(database, source, password, *, file_label=None, operation=None, recovery=False):
     operation = operation or BackupOperation()
     result = {'checked_at': datetime.now().astimezone().isoformat(), 'app_version': PROGRAM_VERSION,
               'file_name': file_label or source.name, 'success': False}
     prepared = None
     try:
-        if not 0 < source.stat().st_size <= MAX_BACKUP_BYTES:
+        if not 0 < source.stat().st_size <= MAX_CONTAINER_BYTES:
             raise DatabaseError('512MB 이하의 백업 파일을 선택해 주세요.')
         operation.step('점검 대상 파일 확인 중')
         original = digest(source, operation)
-        prepared = prepare_restore(database, source, password, expected_kind=None, operation=operation, allow_missing=True)
+        prepared = prepare_restore(database, source, password, expected_kind=None, operation=operation, allow_missing=True, recovery=recovery)
         operation.step('임시 복원 DB 최종 검사 중')
         _verify(prepared.candidate, operation=operation)
         if digest(source, operation) != original:

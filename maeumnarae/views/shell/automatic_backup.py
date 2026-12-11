@@ -30,6 +30,9 @@ class AutomaticBackupMonitor:
         self.running = True
         try:
             result = await run.io_bound(run_automatic_backup, self.database)
+            external = result.get('external', {})
+            if not self.stopped and external.get('status') == 'failed':
+                ui.notify(f"외부 백업: {external['error']} 로컬 백업은 유지됩니다.", type='warning')
             if not self.stopped and result['status'] == 'failed':
                 ui.notify(f"자동 백업: {result['error']} DB 관리에서 확인하거나 재시도할 수 있습니다.",
                           type='warning')

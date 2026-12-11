@@ -193,9 +193,10 @@ class LivePageTests(unittest.IsolatedAsyncioTestCase):
                 document = (await user.download.next(timeout=10)).content
                 code = next(e.text for e in client.elements.values()
                             if isinstance(e, ui.label) and len(e.text.split('-')) == 14)
-                upload = next(iter(user.find(kind=ui.upload).elements))
+                upload = next(iter(user.find(kind=ui.upload, content='저장한 복구 파일 확인').elements))
                 response = await user.http_client.post(upload.props['url'], files={'file': ('copy.json', document)})
                 self.assertEqual(response.status_code, 200)
+                await user.should_not_see(code, retries=100)
                 user.find(kind=ui.input, content='기록한 복구 키').type(code)
                 user.find('다음').click()
                 await user.should_see('2 / 4', retries=100)

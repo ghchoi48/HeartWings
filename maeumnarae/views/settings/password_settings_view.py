@@ -63,10 +63,11 @@ def build_password_settings(database: Database) -> None:
             progress.set_visibility(False)
 
     with ui.dialog().props('persistent') as dialog, ui.card().classes('w-full max-w-md p-6 gap-4'):
-        ui.label('비밀번호 변경').classes('text-xl font-bold text-slate-800')
+        ui.label('비밀번호 변경').classes('text-xl font-bold')
         ui.label(f'새 비밀번호를 {12 if uses_slots else 4}글자 이상 입력해 주세요.')
         if uses_slots:
-            ui.label('이전 보안 설정 파일과 당시 비밀번호를 함께 가진 사람은 변경 후에도 데이터에 접근할 수 있습니다.')
+            ui.label('이전 보안 설정 파일과 당시 비밀번호를 함께 가진 사람은 변경 후에도 데이터에 접근할 수 있습니다. '
+                     '유출이 의심되면 상세 보안 설정에서 암호화 키를 교체하세요.')
         else:
             ui.label('이 DB는 이전 형식입니다. 비밀번호를 변경하면 전체 DB를 다시 암호화합니다.')
         current = ui.input('현재 비밀번호', password=True, password_toggle_button=True).props(

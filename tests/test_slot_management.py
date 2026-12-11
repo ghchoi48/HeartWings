@@ -27,6 +27,8 @@ class SlotManagementTests(unittest.TestCase):
         return document, code
 
     def test_change_keeps_key_and_rejects_old_password(self):
+        peer = live.open_live_database(self.password, self.path)
+        self.addCleanup(peer.lock)
         old = self.slots.read_bytes()
         identity = km.inspect_key_file(old)
         ctx = dict(db_id=identity.db_id, generation=identity.generation)
@@ -36,6 +38,8 @@ class SlotManagementTests(unittest.TestCase):
                 self.db.change_password(current, new)
             self.assertEqual(self.slots.read_bytes(), old)
         self.db.change_password(self.password, self.new)
+        self.assertIsNone(peer._dek)
+        self.assertIsNone(peer._process_lease)
         current = self.slots.read_bytes()
         self.assertNotEqual(old, current)
         self.assertEqual(key, km.unlock_password(current, self.new, **ctx))

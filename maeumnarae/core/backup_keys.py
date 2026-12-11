@@ -18,17 +18,33 @@ CONTEXT = {'purpose', 'container_version', 'encryption_version', 'schema_version
 KINDS = {'full', 'personal', 'counseling_school'}
 
 
-def context(kind, source_id):
+MANAGED = ('automatic', 'before-restore', 'before-partial-restore')
+
+
+class BackupRoot:
+    """Transient credential for local verification. Never serialize it."""
+
+    def __init__(self, data, dek, binding):
+        self.key = km.backup_root(data, dek, binding)
+        self.source_id = binding[0]
+
+
+def context(kind, source_id, reason=None):
     value = dict(purpose='backup', container_version=1, encryption_version=1,
                  schema_version=SCHEMA_VERSION, payload_version=1 if kind == 'full' else 3,
                  kind=kind, backup_id=str(uuid4()), source_id=source_id,
                  created_at=datetime.now(timezone.utc).isoformat(timespec='seconds'), app_version=PROGRAM_VERSION)
+    if reason is not None:
+        value['reason'] = reason
     check_context(value)
     return value
 
 
 def check_context(value):
-    km._fields(value, CONTEXT)
+    managed = isinstance(value, dict) and 'reason' in value
+    km._fields(value, CONTEXT | {'reason'} if managed else CONTEXT)
+    if managed and (value['reason'] not in MANAGED or value['kind'] != 'full'):
+        raise km.KeyFormatError()
     if (value['purpose'] != 'backup' or type(value['kind']) is not str or value['kind'] not in KINDS or
             any(type(value[k]) is not int or value[k] != expected for k, expected in
                 [('container_version', 1), ('encryption_version', 1), ('schema_version', SCHEMA_VERSION),
@@ -52,7 +68,19 @@ def mac(value, dek, ctx, label):
     return km._encode(hmac.digest(key, km._json(value), 'sha256'))
 
 
-def _kek(kind, secret, salt):
+def _kek(kind, secret, salt, ctx):
+    if kind == 'backup-root':
+        if isinstance(secret, BackupRoot):
+            if secret.source_id != ctx['source_id']:
+                raise km.AuthenticationError()
+            root = secret.key
+        else:
+            root = km._derive(km._recovery_bytes(secret), km._uuid(ctx['source_id']).bytes,
+                              b'hw/backup/root/v1')
+        return km._derive(root, salt, b'hw/backup/wrap/v1')
+    if kind == 'legacy-backup':
+        root = km._kek('password', km._password_bytes(secret), salt)
+        return km._derive(root, km._uuid(ctx['backup_id']).bytes, b'hw/backup/wrap/v1')
     if kind == 'password':
         return km._kek(kind, km._password_bytes(secret), salt)
     return km._derive(km._recovery_bytes(secret), salt, b'hw/backup/recovery/v1')
@@ -65,15 +93,24 @@ def _aad(ctx, slot):
 
 def create(ctx, password, recovery_key=None):
     check_context(ctx)
-    km._password_bytes(password, new=True)
+    if 'reason' in ctx:
+        if recovery_key is not None:
+            raise km.KeyFormatError()
+        credentials = [('backup-root' if isinstance(password, BackupRoot) else 'legacy-backup', password)]
+    else:
+        km._password_bytes(password, new=True)
+        credentials = [('password', password)]
+        if recovery_key is not None:
+            credentials.append(('recovery', recovery_key))
     dek = secrets.token_bytes(32)
     slots = []
-    for kind, secret in [('password', password)] + ([('recovery', recovery_key)] if recovery_key is not None else []):
+    for kind, secret in credentials:
+        password_based = kind in ('password', 'legacy-backup')
         salt, nonce = secrets.token_bytes(16), secrets.token_bytes(12)
         slot = dict(slot_id=str(uuid4()), type=kind, salt=km._encode(salt), nonce=km._encode(nonce),
-                    kdf='argon2id' if kind == 'password' else 'hkdf-sha256',
-                    params=dict(km._PASSWORD_PARAMS) if kind == 'password' else {})
-        slot['wrapped_dek'] = km._encode(AESGCM(_kek(kind, secret, salt)).encrypt(nonce, dek, _aad(ctx, slot)))
+                    kdf='argon2id' if password_based else 'hkdf-sha256',
+                    params=dict(km._PASSWORD_PARAMS) if password_based else {})
+        slot['wrapped_dek'] = km._encode(AESGCM(_kek(kind, secret, salt, ctx)).encrypt(nonce, dek, _aad(ctx, slot)))
         slots.append(slot)
     doc = dict(context=ctx, slots=slots)
     doc['mac'] = mac(doc, dek, ctx, b'hw/backup/keyslots/v1')
@@ -87,6 +124,15 @@ def parse(data):
     slots = doc['slots']
     if type(slots) is not list or not 1 <= len(slots) <= 2:
         raise km.KeyFormatError()
+    if 'reason' in doc['context']:
+        if len(slots) != 1 or not isinstance(slots[0], dict):
+            raise km.KeyFormatError()
+        slot = slots[0]
+        if slot.get('type') not in ('backup-root', 'legacy-backup'):
+            raise km.KeyFormatError()
+        km._check_slot({**slot, 'type': 'recovery' if slot['type'] == 'backup-root' else 'password'})
+        km._binary(doc['mac'], 32)
+        return doc
     for slot in slots:
         km._check_slot(slot)
     if ([s['type'] for s in slots] != ['password', 'recovery'][:len(slots)] or
@@ -99,11 +145,13 @@ def parse(data):
 def unlock(data, credential, *, recovery=False):
     doc = parse(data)  # Validate every slot and its KDF costs before deriving anything.
     kind = 'recovery' if recovery else 'password'
+    if 'reason' in doc['context']:
+        kind = 'backup-root' if recovery or isinstance(credential, BackupRoot) else 'legacy-backup'
     slot = next((s for s in doc['slots'] if s['type'] == kind), None)
     if slot is None:
         raise km.AuthenticationError()
     try:
-        dek = AESGCM(_kek(kind, credential, km._binary(slot['salt'], 16))).decrypt(
+        dek = AESGCM(_kek(kind, credential, km._binary(slot['salt'], 16), doc['context'])).decrypt(
             km._binary(slot['nonce'], 12), km._binary(slot['wrapped_dek'], 48), _aad(doc['context'], slot))
     except InvalidTag:
         raise km.AuthenticationError() from None

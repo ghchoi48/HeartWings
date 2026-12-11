@@ -11,6 +11,9 @@
 #ifndef SourceRoot
   #define SourceRoot SourcePath + ".."
 #endif
+#ifndef BundleDir
+  #define BundleDir SourceRoot + "\dist\maeumnarae"
+#endif
 
 [Setup]
 AppId={{C23BF272-20E9-4CB3-99D8-F15549D17098}
@@ -53,7 +56,7 @@ Type: filesandordirs; Name: "{app}\_internal"
 Type: files; Name: "{app}\maeumnarae.exe"
 
 [Files]
-Source: "{#SourceRoot}\dist\maeumnarae\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#BundleDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{userprograms}\{#AppName}"; Filename: "{app}\maeumnarae.exe"; WorkingDir: "{app}"
@@ -123,6 +126,15 @@ begin
   Result := ExpandConstant('{localappdata}\maeumnarae\data\') + Result;
 end;
 
+function PreserveKeyPair: Boolean;
+var
+  DB: String;
+begin
+  DB := DataFile(0);
+  Result := FileExists(DB + '.keyslots.json') or FileExists(DB + '.keyslots.next') or
+    DirExists(DB + '.key-update') or DirExists(DB + '.before-keyslots');
+end;
+
 function InitializeUninstall: Boolean;
 var
   Form: TSetupForm;
@@ -135,6 +147,11 @@ begin
   Result := True;
   DeleteUserData := False;
   if UninstallSilent then exit;
+  if PreserveKeyPair then begin
+    MsgBox('프로그램만 제거합니다. 상담 데이터와 보안 설정 파일은 다시 설치할 때 사용할 수 있도록 함께 보존합니다.',
+      mbInformation, MB_OK);
+    exit;
+  end;
   Paths := '';
   for I := 0 to 4 do Paths := Paths + DataFile(I) + #13#10;
 #if Ver >= EncodeVer(6, 6, 0)
@@ -190,6 +207,7 @@ var
   Filename, Failures: String;
 begin
   if (CurUninstallStep <> usPostUninstall) or not DeleteUserData or UninstallSilent then exit;
+  if PreserveKeyPair then exit;
   Failures := '';
   for I := 0 to 4 do begin
     Filename := DataFile(I);

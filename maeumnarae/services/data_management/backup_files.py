@@ -1,6 +1,7 @@
 """파일 기반 사전 검사와 단일 사용 복원 계획. 검증한 임시 파일만 적용한다."""
 
 import os
+import secrets
 from datetime import datetime
 from uuid import uuid4
 from dataclasses import dataclass
@@ -8,15 +9,17 @@ from pathlib import Path
 
 from maeumnarae.core.program_info import PROGRAM_VERSION
 from maeumnarae.core.database import Database, DatabaseError, SCHEMA_VERSION
-from maeumnarae.core.live_database import process_lease, is_new_target
-from maeumnarae.core.upload_limits import MAX_BACKUP_BYTES, LEGACY_PARTIAL_BYTES
+from maeumnarae.core import live_database as live, key_manager as km
+from maeumnarae.core.upload_limits import MAX_BACKUP_BYTES, MAX_CONTAINER_BYTES
 from maeumnarae.services.data_management.backup_io import (
     BackupOperation, BackupWorkspace, copy_file, digest, require_space,
 )
-from maeumnarae.services.data_management.database_maintenance import _verify, _snapshot, create_managed_backup
-from maeumnarae.services.data_management.backup_catalog import backup_path, list_backups, storage_error, write_json, database_id, record_status
+from maeumnarae.services.data_management.database_maintenance import _verify, create_managed_backup
+from maeumnarae.services.data_management.backup_catalog import backup_path, storage_error, write_json, database_id, record_status
 from maeumnarae.services.data_management import partial_backup as partial
-from maeumnarae.services.data_management.partial_backup_files import stream_data, read_rows, create_partial_file
+from maeumnarae.services.data_management.partial_backup_files import stream_data, create_partial_file
+from maeumnarae.services.data_management import independent_backup, restore_staging
+from maeumnarae.services.data_management.restore_source import open_source
 
 DESCRIPTIONS = {
     'full': '사용자 개인 데이터·명부·상담 기록·첨부파일·녹음·학교 정보를 모두 교체합니다. 테마·글꼴은 유지됩니다.',
@@ -35,6 +38,8 @@ class PreparedRestore:
     target_id: str
     generation: int
     revision: int
+    binding: tuple | None
+    target_signature: tuple
     consumed: bool = False
     target_missing: bool = False
 
@@ -63,7 +68,12 @@ def _summary(database, kind):
         return counts
 
 
-def prepare_restore(database, source_path: Path, password: str, *, expected_kind='full', operation=None, allow_missing=False):
+def _signature(database):
+    from maeumnarae.services.data_management.automatic_backup import _signature as file_signature
+    return tuple(tuple(entry) if entry else None for entry in file_signature(database))
+
+
+def prepare_restore(database, source_path: Path, password: str, *, expected_kind='full', operation=None, allow_missing=False, recovery=False, initial=False):
     operation = operation or BackupOperation()
     try:
         workspace = BackupWorkspace(database)
@@ -75,88 +85,47 @@ def prepare_restore(database, source_path: Path, password: str, *, expected_kind
             if database.is_locked:
                 raise DatabaseError('현재 DB를 다시 열어 주세요.')
             target_missing = not database.path.exists()
+            if initial and not live.is_new_target(database.path):
+                raise DatabaseError('이미 저장된 자료가 있습니다. 마음나래를 다시 열어 주세요.')
             if target_missing and not allow_missing:
                 raise DatabaseError('현재 DB가 없습니다. 첫 실행 화면에서 백업으로 복원해 주세요.')
+            binding = database._binding
+            signature = _signature(database)
             generation, revision = database._state.generation, database.shared_write_revision
-        operation.step('복원 파일 복사 중')
+        operation.step('백업 파일을 확인하고 있습니다.')
+        source_path = Path(source_path)
+        live._safe(source_path)
+        if not source_path.is_file() or not 0 < source_path.stat().st_size <= MAX_CONTAINER_BYTES:
+            raise DatabaseError('파일 크기를 확인하고 다른 백업 파일을 선택해 주세요.')
         require_space(workspace.path, source_path.stat().st_size * 4 + (0 if target_missing else database.path.stat().st_size))
         uploaded = workspace.path / 'uploaded.db'
-        copy_file(source_path, uploaded, limit=MAX_BACKUP_BYTES, operation=operation)
-        source = Database.open_backup(password, uploaded)
-        operation.step('비밀번호·백업 종류·무결성 검사 중')
-        with source.session() as connection:
-            connection.execute('PRAGMA query_only=ON')
-            connection.set_progress_handler(lambda: int(operation.event.is_set()), 10000)
-            tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-            is_partial = 'partial_backup' in tables
-            if [row[0] for row in connection.execute('PRAGMA integrity_check')] != ['ok']:
-                raise DatabaseError('백업 파일의 무결성 검사에 실패했습니다.')
-            metadata = {'created_at': '확인 불가', 'app_version': '확인 불가'}
-            if not is_partial:
-                if expected_kind not in (None, 'full'):
-                    raise DatabaseError('선택한 파일은 전체 DB 백업입니다. 전체 DB 복원에서 선택해 주세요.')
-                metadata['schema_version'] = connection.execute('PRAGMA user_version').fetchone()[0]
-                if 'app_db_version' in tables:
-                    row = connection.execute('SELECT version FROM app_db_version WHERE id=1').fetchone()
-                    if row:
-                        metadata['app_version'] = row[0]
-            else:
-                rows = connection.execute('SELECT version,kind,created_at,schema_version FROM partial_backup').fetchmany(2)
-                if len(rows) != 1 or rows[0]['kind'] not in partial.KINDS:
-                    raise DatabaseError('부분 백업 종류가 올바르지 않습니다.')
-                kind = rows[0]['kind']
-                if expected_kind not in (None, kind):
-                    raise DatabaseError(f'선택한 파일은 {partial.KINDS[kind]} 부분 백업입니다. 해당 복원 화면에서 선택해 주세요.')
-                metadata.update(created_at=rows[0]['created_at'], schema_version=rows[0]['schema_version'])
-                version = rows[0]['version']
-        operation.step('복원 데이터·버전 호환성 검사 중')
+        copy_file(source_path, uploaded, limit=MAX_CONTAINER_BYTES, operation=operation)
         normalized = workspace.path / 'validated.db'
-        if not is_partial:
-            _verify(source, allow_legacy=True, operation=operation)
-            source.initialize()
-            _verify(source, operation=operation)
-            _snapshot(source, normalized, operation=operation)
-            kind = 'full'
-            # 외부 파일은 파일 수정 시각을 생성 시각으로 추정하지 않는다.
-            for item in list_backups(database):
-                if item['name'] == source_path.name and source_path.parent.resolve() == (database.path.parent / 'backups').resolve() and item['managed']:
-                    metadata['created_at'] = item['created_at']
-                    break
-        else:
-            candidate = source.backup_database(normalized)
-            candidate.initialize()
-            with candidate.session(write=True) as target:
-                target.set_progress_handler(lambda: int(operation.event.is_set()), 10000)
-                if version == 3:
-                    with source.session() as incoming:
-                        incoming.execute('PRAGMA query_only=ON')
-                        data, _ = read_rows(incoming, kind, operation)
-                        partial._apply(target, data, kind)
-                        if kind == 'counseling_school':
-                            partial._copy_audio(incoming, target)
-                else:
-                    if uploaded.stat().st_size > LEGACY_PARTIAL_BYTES:
-                        raise DatabaseError('구형 부분 백업은 256MB 이하만 지원합니다.')
-                    data, _, has_audio = partial.read_legacy_partial(source, kind)
-                    partial._validate(data, kind)
-                    partial._apply(target, data, kind)
-                    del data
-                    if has_audio:
-                        with source.session() as incoming:
-                            partial._copy_audio(incoming, target)
-            _verify(candidate, operation=operation)
-        candidate = source.backup_database(normalized)
+        with open_source(uploaded, password, operation, recovery=recovery) as (source, metadata, internal):
+            kind = metadata['kind']
+            if target_missing and kind != 'full':
+                raise DatabaseError('처음 시작할 때는 전체 DB 백업 파일을 선택해 주세요.')
+            if expected_kind not in (None, kind):
+                raise DatabaseError('선택한 데이터와 백업 종류가 다릅니다. 파일을 다시 선택해 주세요.')
+            operation.step('복원할 데이터를 확인하고 있습니다.')
+            candidate = Database._from_dek(secrets.token_bytes(32), normalized, create=True)
+            if kind == 'full':
+                restore_staging.stage_full(source, candidate, metadata, operation)
+            else:
+                restore_staging.stage_partial(source, candidate, metadata, internal, operation)
+        candidate._existing_only = candidate._read_only = True
+        _verify(candidate, operation=operation)
         os.chmod(normalized, 0o600)
         operation.step('복원 내용 요약 중')
-        summary = dict(metadata, kind=kind, size=uploaded.stat().st_size,
+        summary = dict(metadata, size=uploaded.stat().st_size,
                        counts=_summary(candidate, kind), description=DESCRIPTIONS[kind],
-                       password='백업 당시 비밀번호로 다시 열어야 합니다.' if kind == 'full' else '현재 DB 비밀번호를 유지합니다.',
+                       password=('새 마음나래 비밀번호를 설정해 주세요.' if target_missing else
+                                 '현재 마음나래 비밀번호와 복구 키는 그대로 유지됩니다.'),
                        target_schema_version=SCHEMA_VERSION)
         checksum = digest(normalized, operation)
-        source.lock()
         uploaded.unlink()
         return PreparedRestore(workspace, candidate, kind, summary, checksum,
-                               str(database.path.resolve()), generation, revision, target_missing=target_missing)
+                               str(database.path.resolve()), generation, revision, binding, signature, target_missing=target_missing)
     except Exception as error:
         if candidate:
             candidate.lock()
@@ -166,22 +135,43 @@ def prepare_restore(database, source_path: Path, password: str, *, expected_kind
             raise
         if isinstance(error, OSError):
             raise storage_error(error) from None
-        raise DatabaseError('백업 사전 검사에 실패했습니다. 파일·비밀번호·버전을 확인해 주세요.') from error
+        raise DatabaseError('백업 파일을 확인할 수 없습니다. 비밀번호 또는 복구 키를 확인하고 다른 파일을 선택해 주세요.') from None
 
 
-def apply_restore(database, prepared: PreparedRestore, *, operation=None):
+def _safety_backup(database, kind, operation, current_password):
+    reason = 'before-restore' if kind == 'full' else 'before-partial-restore'
+    if database.uses_keyslots:
+        try:
+            independent_backup.authenticate_current(database, current_password or '')
+        except km.KeyManagerError:
+            raise DatabaseError('현재 마음나래 비밀번호와 보안 설정을 확인해 주세요.') from None
+    path = create_managed_backup(database, reason, enforce_limit=True, operation=operation)
+    credential = independent_backup.managed_credential(database)
+    # Exercise the real restore path before replacing any data.
+    operation.step('복원 전 백업을 다시 열어 확인하고 있습니다.')
+    probe = prepare_restore(database, path, credential, operation=operation)
+    probe.close()
+    return path
+
+
+def apply_restore(database, prepared: PreparedRestore, *, operation=None, current_password=None, new_password=None):
     operation = operation or BackupOperation()
     try:
         with database._session_lock:
             if (prepared.consumed or database.is_locked or prepared.target_id != str(database.path.resolve())
+                    or prepared.binding != database._binding
+                    or prepared.target_signature != _signature(database)
                     or prepared.generation != database._state.generation
                     or prepared.revision != database.shared_write_revision
                     or prepared.target_missing == database.path.exists()):
                 raise DatabaseError('검사 후 현재 DB가 변경되었거나 검사가 만료되었습니다. 다시 검사해 주세요.')
+            lease = live.process_lease(database)
             if prepared.target_missing:
-                lease = process_lease(database)
-                if not is_new_target(database.path):
+                if not live.is_new_target(database.path):
                     raise DatabaseError('기존 보안 설정을 확인해 주세요. 다른 경로에 복원할 수 있습니다.')
+            elif (database.uses_keyslots != live.slots_path(database.path).is_file()
+                  or (not database.uses_keyslots and live.has_key_files(database.path))):
+                raise DatabaseError('보안 설정이 변경되었습니다. 마음나래를 다시 열어 주세요.')
             operation.step('검사한 파일 일치 여부 확인 중')
             if digest(prepared.candidate.path, operation) != prepared.checksum:
                 raise DatabaseError('검사한 임시 파일이 변경되었습니다. 다시 검사해 주세요.')
@@ -192,30 +182,21 @@ def apply_restore(database, prepared: PreparedRestore, *, operation=None):
             recovery = None
             if not prepared.target_missing:
                 operation.step('복원 전 안전 백업 중')
-                recovery = create_managed_backup(database, 'before-restore' if prepared.kind == 'full' else 'before-partial-restore', operation=operation)
-            operation.step('DB 복원 적용 중 — 중단할 수 없습니다', cancelable=False)
-            if prepared.target_missing:
-                # 같은 볼륨에서 원자적으로 생성하며, 검사 후 생긴 DB는 절대 덮어쓰지 않는다.
-                os.link(prepared.candidate.path, database.path)
-            elif prepared.kind == 'full':
-                connection = database._connect()
-                try:
-                    result = connection.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()
-                    if result and result[0] != 0:
-                        raise DatabaseError('DB가 사용 중입니다. 다른 작업을 마치고 다시 시도해 주세요.')
-                    if connection.execute('PRAGMA journal_mode=DELETE').fetchone()[0].lower() != 'delete':
-                        raise DatabaseError('DB가 사용 중이어서 복원할 수 없습니다.')
-                finally:
-                    connection.close()
-                os.replace(prepared.candidate.path, database.path)
+                recovery = _safety_backup(database, prepared.kind, operation, current_password)
+            if (digest(prepared.candidate.path, operation) != prepared.checksum
+                    or prepared.revision != database.shared_write_revision):
+                raise DatabaseError('검사한 파일이 변경되었습니다. 다시 확인해 주세요.')
+            operation.step('데이터를 교체하는 동안에는 취소할 수 없습니다. 잠시 기다려 주세요.', cancelable=False)
+            if prepared.kind == 'full':
+                restore_staging.publish_full(database, prepared, new_password)
             else:
                 with prepared.candidate.session() as source, database.session(write=True) as target:
                     partial._check_schema(target)
                     partial._apply(target, stream_data(source, prepared.kind), prepared.kind)
                     if prepared.kind == 'counseling_school':
                         partial._copy_audio(source, target)
-            database._state.generation += 1
-            database.lock()
+                    live._integrity(target)
+            database._invalidate_sessions()
             return recovery
     except Exception as error:
         operation.check()
@@ -223,7 +204,7 @@ def apply_restore(database, prepared: PreparedRestore, *, operation=None):
             raise
         if isinstance(error, OSError):
             raise storage_error(error) from None
-        raise DatabaseError('복원에 실패했습니다. 기존 DB는 유지됩니다.') from error
+        raise DatabaseError('복원을 완료하지 못했습니다. 데이터를 다시 열어 확인해 주세요.') from None
     finally:
         prepared.close()
 
@@ -283,7 +264,7 @@ def prepare_download(database, *, name=None, kind='full', operation=None):
             path = workspace.path / 'backup.db'
             source = backup_path(database, name) if name else create_local_backup(database, kind=kind, operation=operation)
             operation.step('다운로드 파일 준비 중')
-            copy_file(source, path, limit=MAX_BACKUP_BYTES, operation=operation)
+            copy_file(source, path, limit=MAX_CONTAINER_BYTES, operation=operation)
             return workspace, path
     except Exception as error:
         workspace.close()
@@ -293,3 +274,15 @@ def prepare_download(database, *, name=None, kind='full', operation=None):
         if isinstance(error, OSError):
             raise storage_error(error) from None
         raise DatabaseError('백업 파일을 만들지 못했습니다.') from error
+
+
+def restore_bytes(database, content, password, kind, **options):
+    if not content or len(content) > MAX_CONTAINER_BYTES:
+        raise DatabaseError('파일 크기를 확인하고 다른 백업 파일을 선택해 주세요.')
+    with BackupWorkspace(database) as folder:
+        path = folder / 'input.db'
+        path.write_bytes(content)
+        os.chmod(path, 0o600)
+        plan = prepare_restore(database, path, password, expected_kind=kind,
+                               recovery=options.pop('recovery', False))
+        return apply_restore(database, plan, **options)

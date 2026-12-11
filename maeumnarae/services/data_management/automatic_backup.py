@@ -9,6 +9,8 @@ from maeumnarae.services.data_management.backup_catalog import (
     database_id, delete_backup, list_backups, storage_error, write_json,
 )
 from maeumnarae.services.data_management.database_maintenance import create_managed_backup
+from maeumnarae.services.data_management.external_backup import copy_external_backup, retry_external_backup
+from maeumnarae.services.data_management import independent_backup
 
 CHECK_SECONDS = 60
 RETRY_MINUTES = 15
@@ -17,7 +19,7 @@ MAX_RETAIN = 30
 
 
 def _state_path(database: Database) -> Path:
-    return database.path.parent / 'backups' / f'automatic-{database_id(database)}.json'
+    return database.path.parent / 'backups' / f'automatic-{database_id(database, scoped=False)}.json'
 
 
 def automatic_backup_state(database: Database) -> dict:
@@ -112,8 +114,12 @@ def _prune(database: Database, state: dict) -> None:
     if not any(item['name'] == latest for item in candidates):
         raise DatabaseError('최근 자동 백업 파일을 확인할 수 없어 이전 백업을 보존했습니다.')
     others = [item for item in candidates if item['name'] != latest]
-    for item in others[state['retain'] - 1:]:
-        delete_backup(database, item['name'])
+    expired = others[state['retain'] - 1:]
+    if expired and not independent_backup.verified_automatic(database, latest):
+        raise DatabaseError('최근 자동 백업을 검증할 수 없어 이전 백업을 보존했습니다.')
+    for item in expired:
+        if independent_backup.verified_automatic(database, item['name']):
+            delete_backup(database, item['name'])
 
 
 def run_automatic_backup(database: Database, *, retry: bool = False,
@@ -140,6 +146,8 @@ def run_automatic_backup(database: Database, *, retry: bool = False,
         retry_at = _timestamp(state.get('retry_after'))
         if not retry and retry_at and now < retry_at:
             return {'status': 'waiting'}
+        if database.uses_keyslots:
+            independent_backup.managed_credential(database)
         has_backup = any(item['name'] == state.get('last_backup') for item in _automatic_items(database))
         if state.get('cleanup_pending') and has_backup:
             _prune(database, state)
@@ -149,10 +157,10 @@ def run_automatic_backup(database: Database, *, retry: bool = False,
             database._state.automatic_retry_after = None
         last_success = _timestamp(state.get('last_success'))
         if has_backup and last_success and last_success.astimezone(now.tzinfo).date() == now.date():
-            return {'status': 'not_due'}
+            return {'status': 'not_due', 'external': retry_external_backup(database, retry=retry, now=now)}
         signature = _signature(database)
         if has_backup and state.get('signature') == signature:
-            return {'status': 'unchanged'}
+            return {'status': 'unchanged', 'external': retry_external_backup(database, retry=retry, now=now)}
         path = create_managed_backup(database, 'automatic', operation=operation)
         # 모든 앱 쓰기·잠금·복원과 같은 잠금 안에서 스냅샷 직후의 상태를 기록한다.
         state.update(last_success=now.isoformat(), last_attempt=now.isoformat(), last_backup=path.name,
@@ -164,7 +172,8 @@ def run_automatic_backup(database: Database, *, retry: bool = False,
         _save_state(database, state)
         database._state.automatic_retry_after = None
         database._state.automatic_backup_error = ''
-        return {'status': 'created', 'path': str(path)}
+        external = copy_external_backup(database, path, now=now, retry=retry)
+        return {'status': 'created', 'path': str(path), 'external': external}
     except (DatabaseError, OSError) as error:
         message = str(storage_error(error)) if isinstance(error, OSError) else str(error)
         retry_at = now + timedelta(minutes=RETRY_MINUTES)

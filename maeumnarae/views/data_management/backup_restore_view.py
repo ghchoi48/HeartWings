@@ -6,7 +6,7 @@ from nicegui import run, ui
 
 from maeumnarae.core.database import DatabaseError
 from maeumnarae.core.secure_upload import SecureUpload
-from maeumnarae.core.upload_limits import MAX_BACKUP_BYTES
+from maeumnarae.core.upload_limits import MAX_CONTAINER_BYTES
 from maeumnarae.services.data_management.backup_io import BackupOperation, BackupWorkspace, copy_file, require_space
 from maeumnarae.services.data_management.backup_files import (
     DESCRIPTIONS, prepare_restore, apply_restore, create_local_backup,
@@ -28,7 +28,7 @@ class BackupRestoreView:
         self.upload_workspace = self.uploaded = self.prepared = None
         self.source_created_at = None
         self.operation = None
-        self.working = self.disposed = False
+        self.working = self.disposed = self.focus_password = False
 
     def apply_busy(self, busy):
         for control in self.controls:
@@ -60,6 +60,9 @@ class BackupRestoreView:
             self.clear()
             return
         self.set_busy(False)
+        if self.focus_password:
+            self.focus_password = False
+            self.password.run_method('focus')
         self.update_progress()
         self.on_change()
 
@@ -69,10 +72,26 @@ class BackupRestoreView:
         self.prepared = None
         if hasattr(self, 'preview') and not self.disposed:
             self.preview.clear()
+            self.approval.set_visibility(False)
+            self.restore_button.set_visibility(False)
             self.confirm.value = False
             self.apply_busy(self.is_busy())
 
+    def clear_secrets(self):
+        for field in (self.password, self.target_password, self.repeat):
+            field.value = ''
+            field.update()
+
+    def change_method(self):
+        self.clear_secrets()
+        self.password.set_label('백업 복구 키' if self.use_code.value else '백업 비밀번호')
+
+    def ready(self):
+        self.credentials.set_visibility(True)
+        self.focus_password = True
+
     def clear(self):
+        self.clear_secrets()
         if self.working:
             return
         self.clear_preview()
@@ -81,7 +100,8 @@ class BackupRestoreView:
         self.upload_workspace = self.uploaded = None
         self.source_created_at = None
         if not self.disposed:
-            self.password.value = ''
+            self.use_code.value = False
+            self.credentials.set_visibility(False)
             self.selected.set_text('파일을 선택해 주세요.')
             self.upload.reset()
 
@@ -112,7 +132,7 @@ class BackupRestoreView:
         self.clear()
         self.start()
         try:
-            if not 0 < event.file.size() <= MAX_BACKUP_BYTES:
+            if not 0 < event.file.size() <= MAX_CONTAINER_BYTES:
                 raise DatabaseError('비어 있지 않은 512MB 이하의 백업을 선택해 주세요.')
             self.upload_workspace = BackupWorkspace(self.database)
             self.uploaded = self.upload_workspace.path / 'uploaded.db'
@@ -124,7 +144,7 @@ class BackupRestoreView:
                 async for chunk in event.file.iterate():
                     self.operation.check()
                     size += len(chunk)
-                    if size > MAX_BACKUP_BYTES:
+                    if size > MAX_CONTAINER_BYTES:
                         raise DatabaseError('백업 파일이 지원 크기를 초과합니다.')
                     await stream.write(chunk)
             if size != event.file.size():
@@ -132,9 +152,10 @@ class BackupRestoreView:
             self.operation.check()
             if not self.disposed:
                 self.selected.set_text(event.file.name)
+                self.ready()
         except (DatabaseError, OSError, ValueError) as error:
             if not self.disposed:
-                ui.notify(str(error), type='negative')
+                ui.notify(str(error) if isinstance(error, DatabaseError) else '파일을 읽지 못했습니다. 파일과 저장 공간을 확인해 주세요.', type='negative')
             if self.upload_workspace:
                 self.upload_workspace.close()
             self.upload_workspace = self.uploaded = None
@@ -147,7 +168,7 @@ class BackupRestoreView:
         self.clear()
         self.upload.set_visibility(False)
         self.selected.set_text(name)
-        self.steps.set_text('비밀번호 입력 → 검사·미리보기 → 최종 확인 → 복원')
+        self.steps.set_text(self.file_steps)
         self.dialog.open()
         self.start()
         try:
@@ -158,13 +179,14 @@ class BackupRestoreView:
                     item = next((item for item in list_backups(self.database) if item['name'] == name), None)
                     self.source_created_at = item['created_at'] if item and item['managed'] else None
                     copy_file(backup_path(self.database, name), self.uploaded,
-                              limit=MAX_BACKUP_BYTES, operation=self.operation)
+                              limit=MAX_CONTAINER_BYTES, operation=self.operation)
             await run.io_bound(copy)
             if not self.disposed:
                 self.selected.set_text(name)
+                self.ready()
         except (DatabaseError, OSError) as error:
             if not self.disposed:
-                ui.notify(str(error), type='negative')
+                ui.notify(str(error) if isinstance(error, DatabaseError) else '파일을 읽지 못했습니다. 파일과 저장 공간을 확인해 주세요.', type='negative')
             if self.upload_workspace:
                 self.upload_workspace.close()
             self.upload_workspace = self.uploaded = None
@@ -175,18 +197,20 @@ class BackupRestoreView:
         if self.is_busy():
             return
         if not self.uploaded or not self.password.value:
-            ui.notify('백업 파일과 해당 파일의 비밀번호를 입력해 주세요.', type='warning')
+            ui.notify('백업 파일을 선택하고 비밀번호 또는 복구 키를 입력해 주세요.', type='warning')
             return
         self.clear_preview()
         self.start()
         secret = self.password.value
-        self.password.value = ''
+        self.clear_secrets()
         try:
             if self.check_only:
                 result = await run.io_bound(check_recovery, self.database, self.uploaded, secret,
-                                            file_label=self.selected.text, operation=self.operation)
+                                            file_label=self.selected.text, operation=self.operation, recovery=self.use_code.value)
                 if self.disposed:
                     return
+                if result is None:
+                    raise DatabaseError('점검이 중단되었습니다. 다시 시도해 주세요.')
                 if result.get('record_error'):
                     ui.notify(result['record_error'], type='warning')
                 if not result['success']:
@@ -196,11 +220,16 @@ class BackupRestoreView:
             else:
                 self.prepared = await run.io_bound(prepare_restore, self.database, self.uploaded, secret,
                                                    expected_kind=None if self.auto_detect else self.kind, operation=self.operation,
-                                                   allow_missing=self.initial)
+                                                   allow_missing=self.initial, initial=self.initial, recovery=self.use_code.value)
                 if self.disposed:
                     return
+                if self.prepared is None:
+                    raise DatabaseError('확인이 중단되었습니다. 다시 시도해 주세요.')
+                self.credentials.set_visibility(False)
+                self.approval.set_visibility(True)
+                self.restore_button.set_visibility(True)
                 summary = self.prepared.summary
-            if self.source_created_at:
+            if self.source_created_at and summary['created_at'] == '확인 불가':
                 summary['created_at'] = self.source_created_at
             with self.preview:
                 ui.label('복구 점검 완료 · 현재 DB는 변경하지 않았습니다.' if self.check_only else '검증 완료 · 복원 미리보기').classes('font-semibold text-primary')
@@ -209,12 +238,11 @@ class BackupRestoreView:
                     ui.label(f'백업 종류: {kind_label}').classes('font-semibold')
                 ui.label(('복원 시 적용 범위: ' if self.check_only else '') + summary['description']).classes('text-sm')
                 ui.label(summary['password']).classes('text-sm font-semibold')
-                ui.label(f"생성 시각: {summary['created_at']} · 앱 버전: {summary['app_version']}").classes('text-sm text-slate-500')
-                ui.label(f"DB 스키마 버전: {summary['schema_version']} → {summary['target_schema_version']} · 파일: {summary['size'] / 1024 / 1024:.1f} MB").classes('text-sm text-slate-500')
+                ui.label(f"생성 시각: {summary['created_at']}").classes('text-sm')
                 for label, count in summary['counts'].items():
                     ui.label(f'{label}: {count}').classes('text-sm')
                 if not self.check_only:
-                    ui.label('위 내용으로 새 DB를 만듭니다.' if self.initial else '아래 내용으로 현재 데이터를 교체합니다. 검사 후 현재 DB가 변경되면 다시 검사해야 합니다.').classes('text-sm text-amber-700')
+                    ui.label('위 내용으로 새 DB를 만듭니다.' if self.initial else '교체 전에 현재 자료를 백업합니다. 확인 후 자료가 바뀌면 다시 검사해 주세요.').classes('text-sm text-amber-700')
         except (DatabaseError, ValueError) as error:
             if not self.disposed:
                 ui.notify(str(error), type='negative')
@@ -228,10 +256,28 @@ class BackupRestoreView:
         if not self.prepared or not self.confirm.value:
             ui.notify('파일을 검사하고 복원 미리보기를 확인한 뒤 교체 확인에 체크해 주세요.', type='warning')
             return
+        secret = self.target_password.value or ''
+        if self.initial and (len(secret) < 12 or secret != self.repeat.value):
+            ui.notify('새 비밀번호를 12글자 이상으로 두 번 똑같이 입력해 주세요.', type='warning')
+            return
+        if not self.initial and self.database.uses_keyslots and not secret:
+            ui.notify('복원 전 백업을 위해 현재 마음나래 비밀번호를 입력해 주세요.', type='warning')
+            return
+        self.clear_secrets()
         self.start()
         try:
-            restored_kind = self.prepared.kind
-            recovery = await run.io_bound(apply_restore, self.database, self.prepared, operation=self.operation)
+            def apply(plan, credential):
+                path = apply_restore(self.database, plan, operation=self.operation,
+                                     current_password=None if self.initial else credential,
+                                     new_password=credential if self.initial else None)
+                return (path,)  # Distinguish successful first install from an interrupted worker.
+
+            result = await run.io_bound(apply, self.prepared, secret)
+            secret = ''
+            if result is None:
+                self.cancel_operation()
+                raise DatabaseError('복원 결과를 확인할 수 없습니다. 마음나래를 다시 열어 주세요.')
+            recovery, = result
             self.prepared = None
             if self.disposed:
                 return
@@ -241,25 +287,27 @@ class BackupRestoreView:
             invalidate_prints()
             with ui.dialog().props('persistent') as completed, ui.card().classes('w-full max-w-xl p-6 gap-4'):
                 ui.label('DB 복원이 완료되었습니다.').classes('text-xl font-bold')
-                ui.label('백업 당시 비밀번호로 DB를 다시 열어 주세요.' if restored_kind == 'full' else '현재 DB 비밀번호로 다시 열어 주세요. 비밀번호는 변경되지 않았습니다.')
+                ui.label('새 비밀번호로 다시 열고 설정에서 복구 키를 만들어 주세요. 자동 백업과 다음 복원에 필요합니다.' if self.initial else
+                         '현재 마음나래 비밀번호로 다시 열어 주세요. 비밀번호와 복구 키는 그대로 유지됩니다.')
                 if recovery:
                     ui.label(f'복원 전 전체 DB 자동 백업: {recovery}').classes('break-all text-sm')
                 ui.button('DB 다시 열기', icon='lock_open', on_click=lambda: ui.navigate.to('/'))
             completed.open()
         except (DatabaseError, ValueError) as error:
-            self.prepared = None
+            self.clear_preview()
             if not self.disposed:
-                self.preview.clear()
-                self.confirm.value = False
+                self.ready()
                 ui.notify(str(error), type='negative')
         finally:
+            secret = ''
             self.finish()
 
     async def save_backup(self, kind, button):
         if self.is_busy():
             return
         from maeumnarae.services.data_management import independent_backup
-        if independent_backup.RELEASED:
+        if hasattr(self, 'independent_export'):
+            self.independent_export.kind.value = kind
             self.independent_export.open()
             return
         self.start()
@@ -276,7 +324,7 @@ class BackupRestoreView:
 
     def build(self, *, featured=False, show_backup=True, show_intro=True):
         from maeumnarae.services.data_management import independent_backup
-        if independent_backup.RELEASED and show_backup and not self.initial and not self.check_only:
+        if independent_backup.manual_enabled(self.database) and not self.initial and not self.check_only:
             from maeumnarae.views.data_management.independent_backup_view import IndependentBackupView
             self.independent_export = IndependentBackupView(self.database, kind=self.kind, is_busy=self.is_busy,
                 set_busy=self.set_busy, on_change=self.on_change)
@@ -290,12 +338,12 @@ class BackupRestoreView:
             ui.label(heading).classes('text-xl font-semibold' if featured else 'font-semibold text-slate-700')
             description = ('학생 명부, 상담 기록, 첨부파일과 개인 설정을 모두 백업합니다.' if featured else
                            ('백업 파일이 복원 가능한지 확인합니다. 현재 데이터는 변경하지 않습니다.' if self.check_only else
-                            ('전체 DB 백업을 선택해 새 DB를 만듭니다. 백업 당시 비밀번호가 필요합니다.' if self.initial else DESCRIPTIONS[self.kind])))
+                            ('전체 DB 백업 파일을 열고 새 마음나래 비밀번호를 설정합니다.' if self.initial else DESCRIPTIONS[self.kind])))
             if self.auto_detect:
                 description = '백업 파일을 선택하면 종류를 자동으로 확인합니다. 검사 후 복원 범위를 확인해 주세요.'
             ui.label(description).classes('text-sm text-slate-500 max-w-2xl leading-relaxed')
             if not self.check_only and not self.initial:
-                ui.label('백업할 때 설정한 비밀번호가 나중에 백업 파일을 열 때 필요합니다.' if independent_backup.RELEASED else
+                ui.label('백업할 때 설정한 비밀번호가 나중에 백업 파일을 열 때 필요합니다.' if independent_backup.manual_enabled(self.database) else
                          '백업 파일은 현재 비밀번호로 잠깁니다. 나중에 복원할 때 이 비밀번호가 필요합니다.').classes('text-sm text-slate-500 max-w-2xl')
         actions = ui.row().classes('w-full items-center gap-3')
         actions.set_visibility(show_intro or show_backup)
@@ -306,30 +354,45 @@ class BackupRestoreView:
                                      on_click=lambda e: self.save_backup(self.kind, e.sender)).props('unelevated')
         with ui.dialog().props('persistent') as self.dialog, ui.card().classes('w-full max-w-xl p-6 gap-4 max-h-[90vh] overflow-auto'):
             ui.label('백업 복구 점검' if self.check_only else ('파일로 복원' if self.auto_detect else f'{title} 복원')).classes('text-xl font-bold')
-            self.file_steps = '파일 선택 → 비밀번호 입력 → 복구 점검' if self.check_only else '파일 선택 → 검사·미리보기 → 최종 확인 → 복원'
+            self.file_steps = '파일 선택 → 비밀번호 또는 복구 키 입력 → 복구 점검' if self.check_only else '파일 선택 → 비밀번호 또는 복구 키 입력 → 데이터 확인 → 복원'
             self.steps = ui.label(self.file_steps).classes('text-sm text-slate-500')
             self.upload = SecureUpload(label='점검할 백업 파일 (512MB 이하)' if self.check_only else '복원할 백업 파일 (512MB 이하)', auto_upload=True, max_files=1,
-                                       max_file_size=MAX_BACKUP_BYTES, file_backed=True, on_upload=self.receive).props('accept=.db,.sqlite,.sqlite3').classes('w-full')
+                                       max_file_size=MAX_CONTAINER_BYTES, file_backed=True, on_upload=self.receive).props('accept=.mnbak,.db,.sqlite,.sqlite3').classes('w-full')
             self.upload.on('removed', self.remove_file)
             self.selected = ui.label('파일을 선택해 주세요.').classes('text-sm break-all')
-            ui.label('파일을 만들었을 당시의 비밀번호를 입력하세요.').classes('text-sm text-slate-500')
-            self.password = ui.input('백업 파일 비밀번호', password=True, password_toggle_button=True).props('outlined autocomplete=current-password').classes('w-full')
-            self.inspect_button = ui.button('복구 가능 여부 점검' if self.check_only else '백업 내용 확인', icon='fact_check', on_click=self.inspect)
+            with ui.column().classes('w-full gap-2') as self.credentials:
+                ui.label('이 백업을 만들 때 설정한 비밀번호를 입력해 주세요.').classes('text-sm')
+                ui.label('자동 백업이나 복원 전 백업은 아래에서 백업 당시의 복구 키를 선택하세요. '
+                         '이전 방식으로 만든 백업은 당시 비밀번호로 여세요.').classes('text-sm')
+                self.use_code = ui.checkbox('이 백업의 복구 키로 열기', on_change=self.change_method)
+                self.password = ui.input('백업 비밀번호', password=True, password_toggle_button=True).props(
+                    'outlined autocomplete=off').classes('w-full')
+                self.inspect_button = ui.button('복구 가능 여부 점검' if self.check_only else '백업 내용 확인',
+                                                icon='fact_check', on_click=self.inspect)
+            self.credentials.set_visibility(False)
             self.preview = ui.column().classes('w-full gap-1')
-            self.confirm = ui.checkbox('미리보기를 확인했으며 해당 내용으로 새 DB를 만듭니다.' if self.initial else '미리보기를 확인했으며 현재 데이터를 해당 내용으로 교체합니다.')
-            self.confirm.set_visibility(not self.check_only)
-            self.dialog_progress = ui.label('').classes('text-sm text-primary')
+            with ui.column().classes('w-full gap-2') as self.approval:
+                if self.database.uses_keyslots and not self.initial:
+                    ui.label('현재 비밀번호로 복원을 승인합니다. 복원 전 안전 백업을 열려면 현재 마음나래 복구 키가 필요합니다.').classes('text-sm')
+                self.target_password = ui.input('새 마음나래 비밀번호 (12글자 이상)' if self.initial else '현재 마음나래 비밀번호',
+                                                password=True, password_toggle_button=True).props('outlined autocomplete=off').classes('w-full')
+                self.target_password.set_visibility(self.initial or self.database.uses_keyslots)
+                self.repeat = ui.input('새 마음나래 비밀번호 확인', password=True).props('outlined autocomplete=off').classes('w-full')
+                self.repeat.set_visibility(self.initial)
+                self.confirm = ui.checkbox('확인한 자료로 마음나래를 시작합니다.' if self.initial else '확인한 범위의 기존 데이터를 교체합니다.')
+            self.approval.set_visibility(False)
+            self.dialog_progress = ui.label('').props('role=status').classes('text-sm text-primary')
             self.dialog_cancel_job = ui.button('작업 취소', on_click=self.cancel_operation).props('flat')
             self.dialog_cancel_job.set_visibility(False)
             with ui.row().classes('w-full justify-end gap-2'):
                 cancel = ui.button('닫기', on_click=self.close).props('flat')
                 self.restore_button = ui.button('복원', icon='restore', on_click=self.restore)
-                self.restore_button.set_visibility(not self.check_only)
+                self.restore_button.set_visibility(False)
         self.dialog.on('hide', self.clear)
         with actions:
             open_restore = ui.button('백업 점검' if self.check_only else ('백업으로 복원하기' if self.initial else ('파일로 복원' if featured or self.auto_detect else f'{title} 복원')), icon='fact_check' if self.check_only else 'restore', on_click=self.open_file_restore).props('outline')
         self.open_restore_button = open_restore
-        self.controls = [open_restore, self.upload, self.password, self.inspect_button,
+        self.controls = [open_restore, self.upload, self.password, self.use_code, self.target_password, self.repeat, self.inspect_button,
                          self.confirm, self.restore_button, cancel]
         if download is not None:
             self.controls.append(download)

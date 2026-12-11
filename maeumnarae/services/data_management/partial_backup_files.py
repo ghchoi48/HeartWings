@@ -94,7 +94,7 @@ def read_rows(source, kind, operation, *, authenticated_metadata=None):
     if len(rows) != 1 or tuple(rows[0][:4]) != (legacy.FORMAT, 3, SCHEMA_VERSION, kind):
         raise DatabaseError('백업 종류 또는 버전이 맞지 않습니다.')
     metadata = dict(rows[0])
-    manifest = json.loads(metadata['payload'])
+    manifest = json.loads(metadata['payload'], object_pairs_hook=legacy._unique_object)
     if (not isinstance(manifest, dict) or set(manifest) != legacy._tables(kind)
             or any(value is not True and not (value is None and table in legacy.OPTIONAL_SCHEMAS)
                    for table, value in manifest.items())):
@@ -109,9 +109,12 @@ def read_rows(source, kind, operation, *, authenticated_metadata=None):
 
     def values(table):
         seen = set()
-        for record in source.execute('SELECT payload FROM partial_rows WHERE table_name=? ORDER BY position', (table,)):
+        records = source.execute('SELECT payload,position FROM partial_rows WHERE table_name=? ORDER BY position', (table,))
+        for index, record in enumerate(records):
+            if record[1] != index:
+                raise DatabaseError('백업의 자료 순서가 올바르지 않습니다. 다른 파일을 선택해 주세요.')
             operation.check()
-            row = json.loads(record[0], object_hook=legacy._decode)
+            row = json.loads(record[0], object_pairs_hook=legacy._unique_object)
             if (not isinstance(row, list) or len(row) != len(legacy._columns(table, kind))
                     or any(type(v) not in (str, int, float, bytes, type(None))
                            or (type(v) is float and not math.isfinite(v)) for v in row)):

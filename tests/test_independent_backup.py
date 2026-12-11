@@ -1,4 +1,3 @@
-import json
 import subprocess
 import sys
 from pathlib import Path
@@ -172,6 +171,35 @@ os._exit(0)
         with self.assertRaises(DatabaseError):
             self.create()
 
+    def test_cancel_at_publication_boundary_and_competing_destination(self):
+        destination = self.root / 'final.mnbak'
+        operation = BackupOperation()
+        step = operation.step
+
+        def cancel_before(phase, **kwargs):
+            if kwargs.get('cancelable') is False:
+                operation.cancel()
+            step(phase, **kwargs)
+
+        operation.step = cancel_before
+        with self.assertRaises(BackupCancelled):
+            service.create(self.db, destination, self.backup_password, operation=operation)
+        self.assertFalse(destination.exists())
+
+        move = live._move
+        def compete(src, dst):
+            operation.cancel()
+            self.assertFalse(operation.event.is_set())
+            dst.write_bytes(b'other file')
+            move(src, dst)
+
+        operation = BackupOperation()
+        with patch.object(live, '_move', side_effect=compete), self.assertRaises(DatabaseError):
+            service.create(self.db, destination, self.backup_password, operation=operation)
+        self.assertEqual(destination.read_bytes(), b'other file')
+        self.assertFalse(list((self.root / '.work').glob('backup-work-*')))
+        self.assertEqual((self.db.path.read_bytes(), live.slots_path(self.db.path).read_bytes()), self.original)
+
     def test_wal_rows_are_included(self):
         connection = self.db._connect()
         try:
@@ -190,7 +218,47 @@ from unittest import IsolatedAsyncioTestCase
 
 
 class BackupPageTests(IsolatedAsyncioTestCase):
-    async def test_hidden_by_default_and_preview_export(self):
+    async def test_interrupted_save_and_download(self):
+        from nicegui import run, ui
+        from nicegui.testing import user_simulation
+        from maeumnarae.views.data_management import independent_backup_view as module
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            db = live.open_live_database('synthetic ui operating password', root / 'live.db', create=True)
+            try:
+                async with user_simulation() as user:
+                    views = []
+                    @ui.page('/')
+                    def page():
+                        views.append(module.IndependentBackupView(db, preview=True))
+                    client = await user.open('/')
+                    view = views[-1]
+                    io_bound = run.io_bound
+
+                    async def interrupt_download(callback, *args, **kwargs):
+                        if callback is module._prepare_download:
+                            return None
+                        return await io_bound(callback, *args, **kwargs)
+
+                    with patch.object(module, 'deliver_backup') as deliver:
+                        for interrupted in ('save', 'download'):
+                            view.open()
+                            view.password.value = view.repeat.value = 'synthetic backup password'
+                            with patch.object(run, 'io_bound', return_value=None,
+                                              side_effect=interrupt_download if interrupted == 'download' else None):
+                                await view.save()
+                            saved = interrupted == 'download'
+                            self.assertEqual(user.notify.contains('백업 파일을 이 컴퓨터에 저장했습니다.'), saved)
+                            self.assertEqual(len(list((root / 'backups').glob('*.mnbak'))), int(saved))
+                            self.assertFalse(list(root.rglob('backup-work-*')))
+                            self.assertFalse(view.working)
+                            self.assertEqual(view.password.value, '')
+                            deliver.assert_not_called()
+                    client.delete()
+            finally:
+                db.lock()
+
+    async def test_legacy_gate_and_slot_export(self):
         from nicegui import ui
         from nicegui.testing import user_simulation
         from maeumnarae.views.data_management.independent_backup_view import IndependentBackupView
@@ -200,11 +268,11 @@ class BackupPageTests(IsolatedAsyncioTestCase):
             HomeRepository(db)._ensure_storage()
             try:
                 with self.assertRaises(DatabaseError):
-                    IndependentBackupView(db)
+                    IndependentBackupView(Database('synthetic legacy', root / 'unused.db'))
                 async with user_simulation() as user:
                     views = []
                     def page():
-                        view = IndependentBackupView(db, preview=True)
+                        view = IndependentBackupView(db)
                         views.append(view)
                         ui.button('내보내기', on_click=view.open)
                     ui.page('/')(page)

@@ -14,10 +14,16 @@ from maeumnarae.views.data_management.backup_download import deliver_backup
 LABELS = {'full': '전체 DB', 'personal': '개인 데이터', 'counseling_school': '상담 데이터'}
 
 
+def _prepare_download(path, download):
+    # NiceGUI returns None when the worker is interrupted.
+    copy_file(path, download, limit=MAX_CONTAINER_BYTES)
+    return download
+
+
 class IndependentBackupView:
     def __init__(self, database, *, kind='full', preview=False, is_busy=lambda: False,
                  set_busy=lambda value: None, on_change=lambda: None):
-        if not (service.RELEASED or preview):
+        if not (service.manual_enabled(database) or preview):
             raise DatabaseError('새 백업 기능은 복원 검증을 마친 뒤 제공됩니다.')
         self.database = database
         self.is_busy, self.set_busy, self.on_change = is_busy, set_busy, on_change
@@ -32,17 +38,17 @@ class IndependentBackupView:
                 'outlined autofocus autocomplete=off').classes('w-full')
             self.repeat = ui.input('백업 비밀번호 확인', password=True, password_toggle_button=True).props(
                 'outlined autocomplete=off').classes('w-full')
-            with ui.expansion('추가 보호 설정').classes('w-full'):
+            with ui.expansion('추가 보호 설정').classes('w-full') as self.options:
                 self.reuse = ui.checkbox('현재 마음나래 비밀번호 사용', on_change=self.reuse_changed)
                 ui.label('이 옵션을 선택하면 현재 비밀번호를 다시 입력해 주세요. 같은 비밀번호가 유출되면 현재 데이터와 백업이 함께 위험해질 수 있습니다.').classes('text-sm')
                 self.recovery = ui.checkbox('이 백업 전용 복구 키 만들기', on_change=self.recovery_changed)
                 with ui.column().classes('w-full') as self.recovery_area:
-                    ui.label('비밀번호를 잊었을 때 이 백업을 열 수 있는 복구 키입니다. 따로 기록하고 다시 입력해 확인해 주세요.')
+                    ui.label('이 복구 키는 이번 백업에만 사용할 수 있습니다. 이전 백업의 복구 키도 보관해 주세요. 새 키를 따로 기록하고 다시 입력해 주세요.')
                     self.shown = ui.label().classes('break-all select-all')
                     self.confirm = ui.input('기록한 백업 복구 키', password=True, password_toggle_button=True).props(
                         'outlined autocomplete=off').classes('w-full')
                 self.recovery_area.set_visibility(False)
-            ui.label('백업 파일과 비밀번호·복구 키는 서로 다른 안전한 장소에 보관해 주세요.').classes('text-sm')
+            ui.label('비밀번호와 복구 키를 모두 잃으면 백업을 열 수 없습니다. 백업 파일과 따로 보관해 주세요.').classes('text-sm')
             self.progress = ui.label().props('role=status').classes('text-sm')
             with ui.row().classes('w-full justify-end gap-2'):
                 self.cancel_job = ui.button('작업 취소', on_click=self.cancel_operation).props('flat')
@@ -80,6 +86,7 @@ class IndependentBackupView:
     def open(self):
         if not self.working and not self.is_busy():
             self.clear()
+            self.options.close()
             self.progress.set_text('')
             self.dialog.open()
 
@@ -130,6 +137,11 @@ class IndependentBackupView:
             destination = self.database.path.parent / 'backups' / f'manual-{kind}-{uuid4().hex}.mnbak'
             path = await run.io_bound(service.create, self.database, destination, password, kind=kind,
                                       recovery_key=code, reuse_current=reuse, operation=self.operation)
+            if path is None:
+                self.cancel_operation()
+                if not self.disposed:
+                    ui.notify('저장 결과를 확인하지 못했습니다. 백업 폴더를 확인해 주세요.', type='warning')
+                return
             saved = True
             password = code = None
             if self.disposed:
@@ -138,7 +150,8 @@ class IndependentBackupView:
             ui.notify('백업 파일을 이 컴퓨터에 저장했습니다.', type='positive')
             workspace = BackupWorkspace(self.database)
             download = workspace.path / 'export.mnbak'
-            await run.io_bound(copy_file, path, download, limit=MAX_CONTAINER_BYTES)
+            if await run.io_bound(_prepare_download, path, download) is None:
+                raise DatabaseError('다운로드 준비가 중단되었습니다.')
             if self.disposed:
                 return
             deliver_backup(workspace, download, f'마음나래-{LABELS[kind]}.mnbak')

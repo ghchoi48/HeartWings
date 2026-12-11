@@ -1,4 +1,4 @@
-"""Unreleased independent backups. No restore or automatic-backup activation here."""
+"""Independent manual, scheduled and pre-restore backups."""
 
 import hashlib
 import hmac
@@ -17,6 +17,10 @@ from maeumnarae.services.data_management.backup_io import BackupOperation, Backu
 RELEASED = False
 APP_VERSION_SQL = 'CREATE TABLE app_db_version (id INTEGER PRIMARY KEY CHECK(id=1), version TEXT NOT NULL)'
 METADATA_SQL = 'CREATE TABLE hw_backup_metadata (id INTEGER PRIMARY KEY CHECK(id=1), metadata TEXT NOT NULL)'
+
+
+def manual_enabled(database):
+    return RELEASED or database.uses_keyslots
 
 
 def authenticate_current(database, password):
@@ -96,9 +100,45 @@ def _full(database, path, dek, metadata, operation):
         target.lock()
 
 
-def create(database, destination, password, *, kind='full', recovery_key=None,
+def verified_automatic(database, name):
+    # A display sidecar cannot authorize deletion of a container.
+    from maeumnarae.services.data_management.backup_catalog import backup_path
+    if name.endswith('.db'):
+        if database.uses_keyslots:
+            return False
+        try:
+            Database.open_backup(database._legacy_secret, backup_path(database, name)).lock()
+            return True
+        except DatabaseError:
+            return False
+    with BackupWorkspace(database) as workspace:
+        try:
+            ctx, probe = container.inspect(backup_path(database, name), workspace / 'verify.db',
+                                           managed_credential(database), BackupOperation())
+        except DatabaseError:
+            return False
+        probe.lock()
+        return ctx.get('reason') == 'automatic'
+
+
+def managed_credential(database):
+    if database.is_locked:
+        raise DatabaseError('DB를 다시 열어 주세요.')
+    if database.uses_keyslots:
+        try:
+            if database._slot_file:
+                return keys.BackupRoot(km.read_key_file(database._slot_file), database._dek, database._binding)
+        except (km.KeyManagerError, OSError):
+            pass
+        raise DatabaseError('백업 보호 정보를 확인할 수 없습니다. 운영 복구 키와 보안 설정을 확인해 주세요.')
+    if live.has_key_files(database.path) or not database._legacy_secret:
+        raise DatabaseError('백업 보호 정보를 확인할 수 없습니다.')
+    return database._legacy_secret
+
+
+def create(database, destination, password, *, managed_reason=None, kind='full', recovery_key=None,
            reuse_current=False, operation=None):
-    """Explicit internal/test API. Creates a new .mnbak; never overwrites a file.
+    """Create a new .mnbak without overwriting a file.
 
     recovery_key must be a newly generated, user-confirmed backup-only key.
     No credential is retained after this synchronous operation returns.
@@ -118,7 +158,9 @@ def create(database, destination, password, *, kind='full', recovery_key=None,
                 raise DatabaseError('같은 이름의 파일이 있습니다. 다른 이름으로 저장해 주세요.')
             if reuse_current:
                 authenticate_current(database, password)
-            ctx = keys.context(kind, database._binding[0] if database._binding else str(uuid4()))
+            if managed_reason is not None:
+                password = managed_credential(database)
+            ctx = keys.context(kind, database._binding[0] if database._binding else str(uuid4()), managed_reason)
             slots, dek = keys.create(ctx, password, recovery_key)
             metadata = keys.internal_metadata(ctx, slots)
             # Use the destination volume so final publication is atomic.
@@ -154,8 +196,22 @@ def create(database, destination, password, *, kind='full', recovery_key=None,
                         probe.lock()
                     probe.path.unlink()
                 # The complete encrypted container has been fsynced and independently opened.
-                operation.step('백업 파일을 저장하고 있습니다. 완료될 때까지 기다려 주세요.', cancelable=False)
+                operation.step('백업 파일을 최종 저장하는 동안에는 취소할 수 없습니다. 잠시 기다려 주세요.', cancelable=False)
                 live._move(packaged, destination)
+            if (destination.parent == database.path.absolute().parent / 'backups'
+                    and not os.path.lexists(destination.with_suffix('.mnbak.json'))):
+                from maeumnarae.services.data_management.backup_catalog import database_id, write_json
+                try:
+                    stat = destination.stat()
+                    reason = managed_reason or 'manual'
+                    write_json(destination.with_suffix('.mnbak.json'), dict(
+                        id=destination.stem, created_at=ctx['created_at'], kind=kind, reason=reason,
+                        source_id=database_id(database), size=stat.st_size, mtime_ns=stat.st_mtime_ns,
+                        app_version=ctx['app_version'], schema_version=ctx['schema_version'], verification='verified'))
+                except OSError:
+                    if managed_reason:
+                        raise
+                    pass  # The verified file remains available as an unclassified backup.
             return destination
     except Exception as error:
         operation.check()

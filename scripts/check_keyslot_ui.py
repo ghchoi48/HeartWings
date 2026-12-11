@@ -23,6 +23,10 @@ def serve(folder, port, mode='keyslots'):
     from maeumnarae.views.settings.recovery_settings_view import build_forgot_password
 
     db = open_live_database('synthetic screen password', Path(folder) / 'screen.db', create=True)
+    if mode == 'restore':
+        from maeumnarae.services.data_management import independent_backup
+        sample = independent_backup.create(db, Path(folder) / 'backups' / 'sample.mnbak',
+                                           'synthetic restore password', kind='personal')
     app.on_shutdown(db.lock)
     app.add_static_files('/app-fonts', str(ROOT / 'resources' / 'fonts'))
 
@@ -32,7 +36,13 @@ def serve(folder, port, mode='keyslots'):
         display.values['mode'] = 'light'
         display.install()
         ui.button('Theme', on_click=display.dark_mode.toggle)
-        if mode == 'backup':
+        if mode == 'restore':
+            from maeumnarae.views.data_management.backup_restore_view import BackupRestoreView
+            view = BackupRestoreView(db, 'full', lambda: view.working, lambda value: view.apply_busy(value),
+                                     auto_detect=True)
+            view.build(show_backup=False)
+            ui.button('Select sample', on_click=lambda: view.select_backup(sample.name))
+        elif mode == 'backup':
             from maeumnarae.views.data_management.independent_backup_view import IndependentBackupView
             view = IndependentBackupView(db, preview=True)
             ui.button('백업 내보내기', on_click=view.open)
@@ -96,7 +106,7 @@ async def check(folder, port, debug_port, mode='keyslots'):
             await cdp('Browser.setDownloadBehavior', behavior='allow', downloadPath=folder)
             await cdp('Page.navigate', url=f'http://127.0.0.1:{port}/')
             for _ in range(100):
-                if await js("document.body?.innerText.includes(%s)" % json.dumps('백업 내보내기' if mode == 'backup' else '비밀번호를 잊으셨나요?')):
+                if await js("document.body?.innerText.includes(%s)" % json.dumps('Select sample' if mode == 'restore' else '백업 내보내기' if mode == 'backup' else '비밀번호를 잊으셨나요?')):
                     break
                 await asyncio.sleep(.1)
             await asyncio.sleep(1)
@@ -104,31 +114,73 @@ async def check(folder, port, debug_port, mode='keyslots'):
             for theme in ('light', 'dark'):
                 if theme == 'dark':
                     await click('Theme')
+                if mode == 'restore':
+                    await click('파일로 복원')
+                    assert await js("!!document.querySelector('.q-dialog input[type=file]')")
+                    await click('닫기')
+                    await click('Select sample')
+                    for _ in range(50):
+                        if await js("document.activeElement.type==='password'"):
+                            break
+                        await asyncio.sleep(.1)
+                    assert await js("document.activeElement.type==='password' && !document.activeElement.value")
+                    await cdp('Input.insertText', text='synthetic restore password')
+                    await asyncio.sleep(.25)
+                    await click('백업 내용 확인')
+                    for _ in range(80):
+                        if await js("document.body.innerText.includes('복원 미리보기')"):
+                            break
+                        await asyncio.sleep(.1)
+                    assert await js("document.body.innerText.includes('현재 마음나래 비밀번호와 복구 키는 그대로 유지됩니다.')")
+                    assert await js("document.body.innerText.includes('개인 데이터') && !document.body.innerText.includes('스키마')")
+                    metrics = await js('''(() => {const c=document.querySelector('.q-dialog .q-card'), r=c.getBoundingClientRect();
+                        return {overflow:c.scrollWidth>c.clientWidth+1, viewport:r.left>=0 && r.right<=innerWidth,
+                        color:getComputedStyle(c).color, background:getComputedStyle(c).backgroundColor};})()''')
+                    assert not metrics['overflow'] and metrics['viewport'], metrics
+                    await js("document.querySelector('.q-dialog input[type=password]:not([disabled])').focus()")
+                    await cdp('Input.dispatchKeyEvent', type='keyDown', key='Tab', code='Tab', windowsVirtualKeyCode=9)
+                    await cdp('Input.dispatchKeyEvent', type='keyUp', key='Tab', code='Tab', windowsVirtualKeyCode=9)
+                    assert await js("!!document.activeElement.closest('.q-dialog')")
+                    print(json.dumps(dict(theme=theme, restore=True, **metrics)), flush=True)
+                    await click('닫기')
+                    continue
                 if mode == 'backup':
                     for advanced in (False, True):
                         await click('백업 내보내기')
-                        assert await js("document.activeElement.tagName==='INPUT' && document.activeElement.value===''")
+                        assert await js("""document.activeElement.type==='password' &&
+                            [...document.querySelectorAll('.q-dialog input[type=password]')].every(e=>!e.value) &&
+                            !document.querySelector('.q-dialog .q-expansion-item--expanded')""")
                         await cdp('Input.insertText', text='synthetic cancelled backup password')
                         if advanced:
                             await js("document.querySelector('.q-dialog .q-expansion-item .q-item').click()")
                             await asyncio.sleep(.3)
                             await js("[...document.querySelectorAll('.q-dialog .q-checkbox')].find(e=>e.innerText.includes('복구 키 만들기')).click()")
                             await asyncio.sleep(.3)
+                            assert await js("""[...document.querySelectorAll('.q-dialog input[type=password]')]
+                                .filter(e=>e.getClientRects().length).length===3""")
+                        await js("window.previousFocus=document.activeElement")
                         metrics = await js("""(() => {const c=document.querySelector('.q-dialog .q-card'), r=c.getBoundingClientRect();
                             return {overflow:c.scrollWidth>c.clientWidth+1, viewport:r.left>=0 && r.right<=innerWidth,
                             color:getComputedStyle(c).color, background:getComputedStyle(c).backgroundColor};})()""")
                         assert not metrics['overflow'] and metrics['viewport'], metrics
                         await cdp('Input.dispatchKeyEvent', type='keyDown', key='Tab', code='Tab', windowsVirtualKeyCode=9)
                         await cdp('Input.dispatchKeyEvent', type='keyUp', key='Tab', code='Tab', windowsVirtualKeyCode=9)
-                        assert await js("!!document.activeElement.closest('.q-dialog')")
+                        assert await js("document.activeElement!==window.previousFocus && !!document.activeElement.closest('.q-dialog')")
                         print(json.dumps(dict(theme=theme, advanced=advanced, **metrics)), flush=True)
                         await click('닫기')
                     continue
-                for label in ('비밀번호 변경', '복구 키 만들기', '비밀번호를 잊으셨나요?'):
+                if theme == 'light':
+                    await js("""[...document.querySelectorAll('.q-expansion-item .q-item')]
+                        .find(e=>e.innerText.includes('상세 보안 설정')).click()""")
+                    await asyncio.sleep(.4)
+                for label in ('비밀번호 변경', '복구 키 만들기', '비밀번호를 잊으셨나요?', '암호화 키 교체(보안 강화)'):
                     await click(label)
                     active = await js("document.activeElement.tagName")
                     assert active == 'INPUT', (label, 'initial focus', active)
                     assert await js("document.activeElement.value === ''"), (theme, label, 'reopened input must be empty')
+                    if label.startswith('암호화'):
+                        assert await js("""[...document.querySelectorAll('.q-dialog input[type=password]')]
+                            .filter(e=>e.getClientRects().length).length===3""")
                     if label == '복구 키 만들기':
                         await cdp('Input.dispatchKeyEvent', type='keyDown', key='a', code='KeyA', modifiers=2, windowsVirtualKeyCode=65)
                         await cdp('Input.dispatchKeyEvent', type='keyUp', key='a', code='KeyA', modifiers=2, windowsVirtualKeyCode=65)
@@ -165,7 +217,7 @@ async def check(folder, port, debug_port, mode='keyslots'):
 
 
 def main():
-    mode = 'backup' if '--backup' in sys.argv else 'keyslots'
+    mode = 'restore' if '--restore' in sys.argv else 'backup' if '--backup' in sys.argv else 'keyslots'
     chrome = Path(os.environ.get('PROGRAMFILES', 'C:/Program Files')) / 'Google/Chrome/Application/chrome.exe'
     if not chrome.is_file():
         raise SystemExit('Chrome is required for this optional screen check')

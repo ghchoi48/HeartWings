@@ -116,11 +116,13 @@ class ContainerTests(TestCase):
     def test_strict_members_and_compression_are_rejected_before_kdf(self):
         with ZipFile(self.path) as z:
             entries = [(i.filename, z.read(i)) for i in z.infolist()]
-        for kind in ('duplicate', 'path', 'compressed', 'extra', 'link', 'comment'):
+        for kind in ('duplicate', 'path', 'absolute', 'compressed', 'extra', 'link', 'comment'):
             path = self.root / f'{kind}.mnbak'
             with ZipFile(path, 'w') as z:
                 for index, (name, data) in enumerate(entries):
                     info = ZipInfo('../payload.db' if kind == 'path' and index == 2 else name)
+                    if kind == 'absolute' and index == 2:
+                        info.filename = '/payload.db'
                     if kind == 'duplicate' and index == 2:
                         info.filename = 'manifest.json'
                     if kind == 'extra':
@@ -136,6 +138,27 @@ class ContainerTests(TestCase):
                 with self.assertRaises(DatabaseError):
                     container.inspect(path, self.root / 'rejected.db', self.password, BackupOperation())
             self.assertFalse((self.root / 'rejected.db').exists())
+
+    def test_directory_and_real_size_limits_before_processing(self):
+        original = self.path.read_bytes()
+        invalid = self.root / 'invalid.mnbak'
+        with patch.object(container, 'ZipFile', side_effect=AssertionError('ZIP reader reached')):
+            for data in (original[:-42] + b'PK\x06\x07' + original[-38:],
+                         original[:-22] + b'x' + original[-22:-10] +
+                         (container.DIRECTORY_BYTES + 1).to_bytes(4, 'little') + original[-6:]):
+                invalid.write_bytes(data)
+                with self.assertRaises(DatabaseError):
+                    container.inspect(invalid, self.root / 'no.db', self.password, BackupOperation())
+            with invalid.open('wb') as stream:
+                stream.truncate(container.MAX_CONTAINER_BYTES + 1)
+            with self.assertRaises(DatabaseError):
+                container.inspect(invalid, self.root / 'no.db', self.password, BackupOperation())
+        with self.payload.open('r+b') as stream:
+            stream.truncate(512 * 1024 * 1024 + 1)
+        with self.assertRaisesRegex(DatabaseError, '512MB'):
+            container.write(self.root / 'over.mnbak', self.payload, self.slots, self.ctx, self.dek, BackupOperation())
+        self.assertFalse((self.root / 'over.mnbak').exists())
+        self.assertFalse((self.root / 'no.db').exists())
 
     def test_internal_binding_is_checked_even_with_valid_outer_mac(self):
         db = Database._from_dek(self.dek, self.payload)
@@ -162,3 +185,24 @@ class ContainerTests(TestCase):
         doc['context']['kind'] = []
         with self.assertRaises(km.KeyFormatError):
             keys.unlock(km._json(doc), self.password)
+
+    def test_foreign_members_invalid_json_and_algorithms(self):
+        other = keys.context('full', str(uuid4()))
+        slots, dek = keys.create(other, self.password)
+        second = self.root / 'second.mnbak'
+        container.write(second, self.payload, slots, other, dek, BackupOperation())
+        with ZipFile(self.path) as z, ZipFile(second) as other_zip:
+            entries = {name: z.read(name) for name in z.namelist()}
+            doc = json.loads(self.slots)
+            doc['slots'][0]['kdf'] = 'unsupported'
+            cases = [('keyslots.json', km._json(doc)), ('manifest.json', b'{'),
+                     ('keyslots.json', other_zip.read('keyslots.json')),
+                     ('manifest.json', other_zip.read('manifest.json'))]
+        for name, value in cases:
+            path = self.root / 'swap.mnbak'
+            with ZipFile(path, 'w') as z:
+                for member, data in entries.items():
+                    z.writestr(member, value if member == name else data)
+            with patch.object(keys, '_kek', side_effect=AssertionError('KDF reached')), self.assertRaises(DatabaseError):
+                container.inspect(path, self.root / 'no.db', self.password, BackupOperation())
+            self.assertFalse((self.root / 'no.db').exists())

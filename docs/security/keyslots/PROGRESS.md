@@ -2,13 +2,80 @@
 
 ## 현재 재개 지점
 
-**Phase 04 진행 중: 04-1 신규 컨테이너부터 시작.** 사용자 지정 범위는 독립 비밀번호/선택적 복구 키를 사용하는 전체·부분 백업이다. Phase 03 종료 때 안내한 기존 DB 변환은 이번 지시로 보류한다. 시작 HEAD는 5eb7a9b이며 위 세션의 미커밋 변경 8개와 scripts/check_keyslot_ui.py를 보존한다. Phase 05 복원 완료 전 정식 활성화하지 않는다.
+**Phase 07 검토 및 Windows 검증 완료 범위 기록 · 배포와 기본 전환 보류** (2026-12-12). [최종 보고서](FINAL_REPORT.md), [시험표](TEST_MATRIX.md), [교직원 안내](USER_GUIDE.md), [릴리스 초안](RELEASE_NOTES_DRAFT.md)을 함께 확인한다.
+
+- 07-1~2. 현재 작업 트리에서 세션 키 해제, 구형 변경 검증, 과거 폴더만 남은 경우의 신규 생성 차단, 설치 제거 시 쌍 보존을 수정했다. 합성 신규·기존 사용자·인수인계·손상 통합 시험을 추가했다. Windows 전체 회귀 95개 통과(136.239초, 종료 0).
+- 07-3~4. scripts/measure_keyslots.py로 녹음 64MiB와 첨부 8MiB를 측정했다. 기본 GUI 빌드는 init.tcl 부재로 실패했다. 시작 이미지 제외 검증 빌드와 CLI, Inno Setup 컴파일은 성공했다. 동결 GUI의 임시 생성·교체·개방과 CLI 대화형 생성·개방을 확인했다.
+- 07-5~7. 라이선스 고지·README·사용자 문서·릴리스 초안·최종 보고서를 작성하고 복원·비밀번호 안내와 다크 모드 제목을 수정했다. Chrome 화면 자동화와 개발자 검토를 진행했다. 실제 교직원 시험과 독립 보안 감사는 미실행이다.
+- **다음 재개 지점은 07-2 기존 사용자 전환과 07-4 실설치 검증이다.** 구형 변환은 비공개 내부 경로에서만 확인했다. 실제 구형 설치본, 기본 Windows 빌드, 업데이트·재설치 전후 DB와 키 파일 보존, macOS·저사양 기기·정전·현장 검증이 남아 있다. 운영 자료를 사용하지 않는다. 원격 push와 Release는 수행하지 않았다.
+
+## Phase 06-B 종료 시점
+
+**Phase 06-B 구현 완료 · 다음은 Phase 07-1.** 2026-12-12. Windows 전체 회귀 91개 통과(104.747초, 종료 코드 0). 기존 미커밋 변경을 보존했다. [시험표](TEST_MATRIX.md)의 06-B와 [설계](DESIGN.md)의 중단 복구 절차를 먼저 읽는다.
+
+- 06-B-1. core/key_rotation.py, core/live_database.py에서 임대 공유 클라이언트를 확인하고 이전 쌍을 검증한 뒤 신규 세대와 SQLCipher 파일을 게시한다. tests/test_key_rotation.py와 .gitignore 추가. 임시 합성 DB에서 구 DEK 직접 사용 실패, 새 자격 개방, 자료·백업 유지와 강제 종료 후 재개를 확인했다.
+- 06-B-2. views/settings/recovery_settings_view.py, application.py, scripts/check_keyslot_ui.py에서 일반 변경과 상세 설정의 교체를 구분했다. 재인증, 복구 파일 재선택, 코드 입력, 동의 후 교체하고 다시 로그인한다. 375×667 라이트·다크, 키보드와 NiceGUI 교체 흐름을 확인했다.
+- 06-B-3. DESIGN, DECISIONS, COMPATIBILITY, THREAT_MODEL, IMPLEMENTATION_PLAN과 화면에 보존·정리 범위와 호환 정책을 반영했다. 이전 쌍은 당시 자격으로 열린다. 과거 자료나 강제 종료 후 남은 임시 폴더를 임의 삭제하지 않는다.
+- 07-1에서 PyInstaller GUI/CLI에 동적 가져오기 모듈과 SQLCipher·cryptography 네이티브 의존성이 포함되는지, 라이선스와 동결 앱에서 합성 DB 생성·교체·중단 재개를 확인한다. 실사용 DB를 사용하지 않는다. 구형 DB 전환, 정전, macOS, 배포본은 미검증이다. 기본 전환과 배포는 보류한다.
+
+## Phase 06-A 종료 시점
+
+**Phase 06-A 구현 완료 · 다음은 Phase 06-B(미착수).** 2026-12-12. Windows 전체 회귀 86개 통과(116.484초, 종료 코드 0). 운영 DB 키 순환·변환은 구현하지 않았다. 기존 미커밋 변경을 보존했다.
+
+- [결정 기록](DECISIONS.md)의 복원 자격과 유출 범위, [시험표](TEST_MATRIX.md)의 회귀 결과와 미검증 범위를 먼저 확인한다. 자동·복원 전 백업은 .mnbak로 만들고 백업마다 DEK를 새로 발급한다. 키 슬롯 DB는 당시 운영 복구 키, 구형 DB는 당시 비밀번호로 연다. 수동 백업 정책은 유지한다.
+- core/key_manager.py·backup_keys.py에서 루트와 슬롯을 처리한다. services/data_management의 database_maintenance → independent_backup이 공통 생성 경로다. automatic_backup·external_backup·backup_catalog가 예약과 복제·정리를 담당한다. backup_files._safety_backup은 변경 전 실제 복원 준비까지 재검증한다. tests/test_automatic_protection.py와 tests/test_backup_restore.py를 함께 실행한다.
+- Phase 06-B에서 다음 사용자 지정 범위를 먼저 확인한다. 키 순환을 다룬다면 기존 db_id·세대·슬롯 바인딩, 이전 복구 키로 열리는 사본의 보존, 새 보호 정보 검증 및 중단 후 복귀 조건부터 검토한다. 자동 백업을 운영 쌍의 원자적 롤백 수단으로 간주하지 않는다.
+
+## Phase 05 종료 시점
+
+**Phase 05 완료 · 다음은 Phase 06(미착수).** 2026-12-12, main 1510217과 Phase 04 미커밋 변경을 유지했다. 작업 시작 시 AGENTS.md는 발견되지 않았다. 최종 전체 회귀 79개와 Chrome 6조합 통과. 실제 상담 자료와 사용자 DB를 사용하지 않았다. 커밋·push·배포는 하지 않았다.
+
+- 신규 수동 백업은 `manual_enabled`에 따라 키 슬롯 DB에서만 활성화했다. 구형 DB 기본 생성과 자동·외장 보관은 기존 형식 유지. 전역 `RELEASED=False`. 두 형식 모두 복원·점검 가능하며 첫 설치 복원은 신규 쌍을 사용한다. 자격 정책은 [결정 기록](DECISIONS.md), 한계와 실패 이력은 [시험표](TEST_MATRIX.md)를 따른다.
+- 변경 경로는 core의 database·live_database·secure_upload·upload_limits, data_management의 restore_source·restore_staging·backup_files·backup_container·partial_backup(_files)·database_maintenance·recovery_check·independent_backup·backup_catalog·automatic_backup·external_backup이다. 화면은 backup_restore_view·independent_backup_view·backup_history_view·onboarding_view다. .gitignore와 scripts/check_keyslot_ui.py, tests의 test_backup_restore·test_backup_container·test_independent_backup·test_live_database를 함께 확인한다.
+- **Phase 06 시작 제안**은 최초 계획 중 남은 06-3의 전체·상담·인수인계 초기화 범위 조사다. 합성 DB로 세 경로의 변경·보존 영역과 transcripts/audio 연결을 먼저 고정하고 안전 사본을 실제 복원해 본다. 다음 사용자 지정 범위를 우선한다. 기존 운영 DB 변환, 실제 DEK 교체, 자동·외장 보관 정책, 물리적 다른 PC·구형 설치본 및 정전 검증은 별도 미완료 항목이다.
+
+## Phase 05 · 신규 복원 및 기존 백업 호환성
+
+- 05-6 종료. 전체 회귀 79개 통과(90.681초). scripts/check_keyslot_ui.py의 백업 4개·복원 2개 조합 통과. 설정·최초 설정 화면과 서비스·테스트 파일 변경은 상단 요약 및 TEST_MATRIX 참조. Phase 06은 미착수.
+
+- 05-6 검수. 첫 전체 회귀에서 최초 설정 업로드 선택과 후속 화면 초기화 오류 발생. test_live_database.py에서 복구 파일 입력을 지정하고 수신 완료를 기다리도록 수정했다. backup_restore_view.py의 포커스도 작업 종료 시점으로 옮겼다. 관련 3개와 Chrome 복원 2조합 통과. 전체 회귀 재실행 중.
+
+- 05-6 중간. 화면·목록·점검 및 첫 설치 연결, 부분 행 형식·순서 검사. NiceGUI 종단 간과 Chrome 복원 검수, 구형 열 구성 및 오류 시험 통과. 자동 백업은 기존 정책 유지. 다음 전체 회귀 및 활성화 판단.
+
+- 05-5. restore_staging.py·live_database.py의 신뢰 DDL 재구성과 현재 자격으로 데이터 교체 또는 신규 쌍 게시, backup_files.py와 기존 두 bytes API 통합. 안전 백업도 재검사한다. 목록·다운로드·복구 점검 서비스와 test_backup_restore.py 보완. 다음 05-6 UI·통합 시험.
+
+- 05-4. backup_files.py·restore_staging.py·test_backup_restore.py에서 임시 난수 키 검증 DB, 안전 백업, 부분 교체 트랜잭션·무결성 검사 및 세션 만료 연결. 2개 통과. 다음 05-5 전체 복원·첫 설치.
+
+- 05-3. restore_source.open_source와 test_backup_restore.py에서 백업 전용 자격 분리 시험 통과. 다음 05-4 부분 복원.
+
+- 05-2. restore_source.py에 허용 테이블·열 및 앱 소유 트리거·인덱스 검사 추가. test_backup_container.py 10개 및 test_backup_restore.py 2개 통과. 다음 05-3 자격 분리.
+
+- 05-1. 1510217 및 미커밋 Phase 04 변경 10개 보존. restore_source.py, database.py, backup_container.py, upload_limits.py, secure_upload.py, .gitignore, test_backup_restore.py에 읽기 전용 형식 판정과 업로드 상한 분리. 6형식 판정 통과. 다음 05-2 구조 검증.
+
+2026-12-12 Windows 개발 가상환경. 합성 임시 파일만 사용. 시험 약식 명령은 `python -m unittest discover -s tests -p test_backup_restore.py -v` 뒤의 필터다.
+
+## Phase 04 종료 당시 기록
+
+**Phase 04 완료 · 다음은 Phase 05 신규 복원(미착수).** 2026-12-12 Windows 개발 환경에서 독립 전체·부분 수동 백업 회귀 포함 64개 통과(49.805초), Chrome 백업 화면 4개 조합 통과. `RELEASED=False` 유지. 기존 DB 변환과 실제 운영 키 교체, 자동·안전 백업 변경은 이번 범위 밖이다. push·배포 없음.
+
+다음 세션은 [호환성 정책](COMPATIBILITY.md)의 Phase 05 시작점을 따른다. `backup_container.inspect`의 제한 파서·인증 경계를 검토하고 외부 전체·부분 payload의 신뢰 스키마 판정과 거부 시험부터 시작한다. 신규 형식 실패 시 레거시로 재시도하지 않는다. 자체 생성물 확인만으로 운영 DB에 적용하지 않는다. 부분 복원 시 운영 비밀번호와 복구 키를 유지한다.
+
+## Phase 04 작업 이력
+
+2026-12-12 재개 시 main 1510217, status와 diff HEAD는 깨끗했고 AGENTS.md는 발견되지 않았다. 04-1~5 구현과 시험, 화면 검사 스크립트가 이미 커밋되어 있었다.
+
+- 04-6 종료. backup_container.py의 고정 중앙 디렉터리 길이·ZIP64 사전 거부를 DESIGN.md와 맞췄다. test_backup_container.py 추가 1개와 전체 회귀, compileall, git diff --check 통과. 실제 512MiB 정상 파일 전체 처리·정전·타 플랫폼은 미검증이다. 명령·환경과 실패 이력은 [시험표](TEST_MATRIX.md) 참조.
+
+- 04-6 최초 확인. 기존 미기록 시험 4개와 Chrome 백업 화면 4개 조합 통과. NiceGUI 작업 중단 시 반환값 처리와 화면 재개방, 저장 경계 추가 검증 및 최종 회귀가 남았다. 임시 합성 자료만 사용했다.
+- 04-6 저장·화면 검수. independent_backup_view.py에서 작업 중단 시 저장 성공 오표시와 미완성 다운로드 전달을 차단했다. 추가 설정 접기와 복구 키 보관 안내, independent_backup.py의 최종 저장 문구를 보완했다. test_independent_backup.py 추가 2개 및 강화한 scripts/check_keyslot_ui.py 백업 4조합 통과. 다음은 컨테이너 한도 확인과 전체 회귀다.
 
 - 04-1~02 완료. backup_keys.py와 backup_container.py에 별도 백업 문맥/AAD·슬롯/manifest MAC, ZIP_STORED 제한 파서, 암호화 내부 메타데이터 대조 구현. test_backup_container.py 5개 통과(1.758초). 독립 비밀번호/복구 키로 재개방하고 운영 슬롯 입력·과다 KDF·메타데이터/암호문 변조를 거부했다. 다음 04-3 전체 논리 복사 및 04-4 v3 스트림 연결.
 
 - 04-3~04 완료. independent_backup.py의 전체 논리 복사와 partial_backup_files.py의 선택적 독립 DEK 출력을 연결했다. 기존 부분 추출 함수·분류·행/녹음 한도는 유지했다. 시험 6개 통과(6.794초). 전체 복사 초기 시험에서 작성자 스냅샷 트리거가 이력 값을 바꿔 대조 실패했고, 앱 소유 트리거를 행 복사 후 생성하여 수정했다. 전체 행·BLOB·sequence, 부분 분류·오디오, 운영/백업2개 교차 키 거부를 확인했다. 다음 04-5 비공개 UI.
 
 - 04-5 구현·동작 시험 완료. IndependentBackupView를 RELEASED=False 아래 기존 백업 버튼에 연결했다. 기본 데이터/비밀번호/저장과 펼침 설정의 재사용·복구 키, 비밀 입력 삭제·재확인, 원자 저장 후에만 로컬 완료, 다운로드 요청과 완료 구분을 구현했다. 전용 시험 9개 통과(9.329초): UI 성공/실패·기본 미노출과 WAL·첨부 보존 포함. 다음 04-6 브라우저 검수·추가 장애/한도 시험 및 최종 회귀.
+
+## Phase 03 종료 당시 기록
 
 **Phase 03 완료.** 03-6 및 최종 회귀: `python -m unittest discover -s tests -q` **43개 통과(32.519초)**, 브라우저 검수 6개 조합 통과. 현재 세션은 여기서 종료하며 후속 구현을 시작하지 않는다.
 

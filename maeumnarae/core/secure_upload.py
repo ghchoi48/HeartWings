@@ -17,7 +17,7 @@ from nicegui.events import UiEventArguments, UploadEventArguments, MultiUploadEv
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 
-from maeumnarae.core.upload_limits import MAX_MEMORY_UPLOAD_BYTES as MAX_BACKUP_BYTES, MAX_BACKUP_BYTES as FILE_BACKUP_LIMIT
+from maeumnarae.core.upload_limits import MAX_MEMORY_UPLOAD_BYTES as MAX_BACKUP_BYTES, MAX_CONTAINER_BYTES as FILE_BACKUP_LIMIT
 from maeumnarae.services.data_management.backup_io import require_space
 
 MULTIPART_OVERHEAD = 64 * 1024

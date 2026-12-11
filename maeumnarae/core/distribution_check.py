@@ -1,4 +1,4 @@
-"""소스 또는 frozen 실행 파일에서 DB 없이 XLSB·동봉 고지를 검증한다."""
+"""소스 또는 frozen 실행 파일의 XLSB 또는 임시 합성 DB와 고지를 검증한다."""
 import argparse
 import hashlib
 from importlib.metadata import version
@@ -37,6 +37,35 @@ def verify(fixture: Path, school_year: int, period_times: dict) -> dict:
             'source_sha256': {'certifi': digest}}
 
 
+def verify_keyslots() -> dict:
+    from tempfile import TemporaryDirectory
+    import cryptography
+    from cryptography.hazmat.backends.openssl.backend import backend
+    from maeumnarae.core import live_database as live, key_rotation
+
+    notices = {item['name']: item for item in third_party_notices()['libraries']}
+    if notices['cryptography']['version'] != cryptography.__version__ or not notices['cryptography']['text']:
+        raise ValueError('cryptography 고지를 확인해 주세요.')
+    with TemporaryDirectory(prefix='heartwings-check-') as folder:
+        path = Path(folder) / 'synthetic.db'
+        first, second = 'synthetic verification', 'synthetic replacement'
+        db = live.open_live_database(first, path, create=True)
+        try:
+            with db.session() as con:
+                cipher = con.execute('PRAGMA cipher_version').fetchone()[0]
+            plan, document, code = key_rotation.prepare_rotation(db, first, second)
+            try:
+                key_rotation.confirm_rotation(db, first, second, plan, document, code)
+            finally:
+                plan.close()
+        finally:
+            db.lock()
+        live.open_live_database(second, path).lock()
+        live.open_live_database(code, path, recovery=True).lock()
+    return dict(status='passed', frozen=bool(getattr(sys, 'frozen', False)), sqlcipher=cipher,
+                cryptography=cryptography.__version__, openssl=backend.openssl_version_text())
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--verify-distribution', type=Path, required=True, metavar='XLSB')
@@ -45,7 +74,10 @@ def main() -> int:
     parser.add_argument('--period-times', default='{"1":"09:00"}', help='교시별 시작 시간 JSON')
     args = parser.parse_args()
     try:
-        result = verify(args.verify_distribution, args.school_year, json.loads(args.period_times))
+        if str(args.verify_distribution) == 'keyslots':
+            result = verify_keyslots()
+        else:
+            result = verify(args.verify_distribution, args.school_year, json.loads(args.period_times))
         code = 0
     except Exception as error:
         result = {'status': 'failed', 'error': str(error),
