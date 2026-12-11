@@ -70,7 +70,23 @@ R만으로 임의의 운영 DEK를 재생성할 수 없다. 발급 시 사용자
 6. 슬롯만 변경할 때에는 DB 전체 복사를 정상 경로에 넣지 않는다. 이전/신규 슬롯 파일을 내구 저장 → DB 내부 행을 단일 트랜잭션으로 전환 → 신규 슬롯 게시. 재시작은 두 후보 중 인증 및 현재 내부 행 해시가 일치하는 파일을 선택한다. 비밀번호 변경 중 데이터 페이지 전체 재암호화가 없다. 완료 시 메모리 세션 세대를 올리고 기존 핸들을 폐기한다.
 7. 삭제·인수인계·상담 초기화는 전체 안전 백업의 실제 복원 가능성 확인과 사용자 확인 뒤 진행한다. 인수인계에서 접근권까지 넘길 때 새 비밀번호·새 R·새 DEK를 발급한다. 이전 상담자가 가진 사본의 접근권은 회수할 수 없다. 전체 삭제도 DB와 슬롯을 한 복구 단위로 처리하고, 삭제 완료가 확인될 때까지 변경 전 사본을 보존한다.
 
-## 백업 및 복원
+## Phase 04 백업 구현 계약 (현재)
+
+최신 사용자 지시에 따라 아래 Phase 00의 운영 R/백업 루트 초안 대신 **백업별 비밀번호 필수·독립 복구 키 선택**을 구현한다. `backup_keys.py`, `backup_container.py`, `independent_backup.py`가 현재 계약이다. 운영 `backup_context`는 신규 백업에 사용하지 않는다. 복원·자동 백업의 신규 형식 활성화는 이번 범위가 아니다.
+
+- 공개 `context` 필드는 purpose=backup, container_version=1, encryption_version=1, schema_version=9, payload_version(full=1, partial=3), kind, backup_id, source_id, created_at(UTC ISO 초 단위), app_version이다. 키 슬롯 운영 DB의 source_id는 인증된 db_id, 레거시 DB는 해당 백업에서 생성한 비식별 UUID다. 파일 경로/학교/학생/교사 이름은 넣지 않는다.
+- `keyslots.json`은 context, slots, mac이다. password 한 개와 선택적 recovery 한 개만 허용하며 슬롯 구조·Argon2id 비용은 운영 v1과 같지만 문서와 AAD는 분리한다. 매 백업마다 새 32바이트 DEK, 각 슬롯마다 새 slot_id·16바이트 salt·12바이트 nonce를 만든다. 복구 HKDF info는 `hw/backup/recovery/v1`이며 AAD는 `{context,aead:aes-256-gcm,slot:<wrapped_dek 제외 필드>}`의 정규 JSON이다.
+- 슬롯 문서 MAC은 DEK에서 HKDF(salt=backup_id UUID bytes, info=`hw/backup/keyslots/v1`)로 분리한 HMAC-SHA256이다. manifest는 context, payload_size, payload_sha256, keyslots_sha256, mac을 담고 MAC의 HKDF info는 `hw/backup/manifest/v1`이다. manifest의 mac 제외 객체를 인증한다. 모든 JSON은 운영과 같은 엄격한 정규 ASCII JSON/64KiB 상한을 적용한다.
+- 암호화 payload의 `hw_backup_metadata(id=1,metadata)`에는 `{context,keyslots_sha256}`를 저장한다. 전체는 user_version=9, 부분은 기존 v3처럼 user_version=0이며 partial_backup의 schema_version=9·version=3·kind도 대조한다. 공개 문맥/슬롯 AAD/MAC/내부 행을 함께 확인한다. 자체 생성 파일 재개방 검증 함수는 외부 백업의 신뢰 스키마 판정이나 복원 구현이 아니다.
+- 전체 백업은 한 읽기 트랜잭션에서 앱 소유 DDL과 명시 열로 업무 행을 복사하고, 작성자 이력을 바꾸지 않도록 트리거는 복사 후 생성한다. 행·BLOB 해시 및 sequence·FK를 대조한다. 운영 hw_key_binding·운영 슬롯·삭제 페이지를 복사하지 않는다. 전체는 행 단위, 부분은 기존 v3 행/녹음 조각 단위로 처리한다. Python 메모리는 전체 DB 대신 현재 행 크기에 영향을 받으며 파일 포장은 1MiB 청크다.
+- 부분 백업의 `_tables/_columns/_where/stream_data` 및 `HomeRepository._ensure_storage()` 사전 정규화 정책은 기존과 같다. 최초 홈 위젯 정규화는 기존처럼 원본 DB/기기 설정의 이전 작업을 수행할 수 있다. 이미 정규화된 합성 원본에서 백업 전후 DB/슬롯 바이트 동일을 검증했다. 분류에서 임의 항목을 추가/제외하지 않는다. 첨부 20MiB 제약, 부분 행·오디오 32MiB 제한을 유지한다.
+- payload 최대 512MiB, 컨테이너 최대 512MiB+256KiB(데이터 한도를 늘린 것이 아님), JSON 각각 64KiB다. ZIP_STORED의 세 고정 멤버/순서만 허용한다. 중앙 디렉터리는 4096바이트·3항목으로 제한한 뒤 라이브러리에 전달한다. 압축·중복·경로·링크·추가 필드·주석·후행 데이터·데이터 디스크립터·ZIP64를 거부한다. 추출은 호출자 소유 새 고정 경로에만 암호화 payload를 기록한다.
+- 대상 볼륨의 제한 권한 BackupWorkspace에서 생성→fsync→비밀번호와 선택한 복구 키로 독립 재개방→덮어쓰지 않는 write-through 게시 순서다. 이전 백업을 삭제하지 않는다. 취소/실패는 임시 작업을 정리하고 강제 종료 잔여물은 OS 임대로 정리한다. 최종 게시만 취소 불가다.
+- `independent_backup.RELEASED=False`이며 기존 화면은 신규 다이얼로그를 생성하지 않는다. 명시적 내부 `preview=True`는 시험 전용이다. 사용자는 기본 데이터 선택·백업 비밀번호·저장, 선택적 재사용/복구 키만 본다. 부분 복원 시 운영 비밀번호·복구 키 유지, 4단계 복원 및 데이터 교체/보존 안내는 Phase 05에서 구현한다. 현재 구형 복원 경로에 신규 파일을 전달하지 않는다.
+
+## 백업 및 복원 (Phase 00 초안 이력)
+
+아래 운영 R 파생 자격 및 backup-recovery 단일 슬롯 제안은 Phase 04의 위 계약으로 대체되었다. 나머지 복원·배포 조건은 후속 단계 설계 참고다.
 
 이전 세대 보존 사본은 작업 기록에서 위치와 용도를 식별하고 일반 백업 자동 정리 대상에서 제외한다. 재개방 및 새 복구 자료 확인 뒤 사용자가 이전 자격으로 열 수 있는 사본의 보관·삭제를 결정한다. 유출 대응 시 이전 사본 보존의 영향을 알리고, 외부에 복제된 사본이나 SSD에서 삭제한 파일의 완전 소거를 약속하지 않는다.
 

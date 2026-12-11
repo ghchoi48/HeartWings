@@ -1,0 +1,195 @@
+"""Local Chrome screen checks using only a temporary synthetic database/profile.
+
+Run with the project Python. No real application settings or database are opened.
+"""
+import asyncio
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+
+def serve(folder, port, mode='keyslots'):
+    from nicegui import app, ui
+    from maeumnarae.core.live_database import open_live_database
+    from maeumnarae.views.settings.display_settings import DisplaySettings
+    from maeumnarae.views.settings.password_settings_view import build_password_settings
+    from maeumnarae.views.settings.recovery_settings_view import build_forgot_password
+
+    db = open_live_database('synthetic screen password', Path(folder) / 'screen.db', create=True)
+    app.on_shutdown(db.lock)
+    app.add_static_files('/app-fonts', str(ROOT / 'resources' / 'fonts'))
+
+    @ui.page('/')
+    def page():
+        display = DisplaySettings(Path(folder) / 'display.json')
+        display.values['mode'] = 'light'
+        display.install()
+        ui.button('Theme', on_click=display.dark_mode.toggle)
+        if mode == 'backup':
+            from maeumnarae.views.data_management.independent_backup_view import IndependentBackupView
+            view = IndependentBackupView(db, preview=True)
+            ui.button('백업 내보내기', on_click=view.open)
+        else:
+            build_password_settings(db)
+            build_forgot_password(db.path)
+
+    ui.run(host='127.0.0.1', port=int(port), show=False, reload=False)
+
+
+def free_port():
+    with socket.socket() as sock:
+        sock.bind(('127.0.0.1', 0))
+        return sock.getsockname()[1]
+
+
+async def check(folder, port, debug_port, mode='keyslots'):
+    import aiohttp
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=3)) as session:
+        for _ in range(150):
+            try:
+                async with session.get(f'http://127.0.0.1:{port}/') as response:
+                    response.raise_for_status()
+                async with session.get(f'http://127.0.0.1:{debug_port}/json') as response:
+                    targets = await response.json()
+                target = next(t for t in targets if t['type'] == 'page')
+                break
+            except (aiohttp.ClientError, TimeoutError, StopIteration):
+                await asyncio.sleep(.2)
+        else:
+            raise RuntimeError('Local browser/server did not start')
+        async with session.ws_connect(target['webSocketDebuggerUrl']) as ws:
+            sequence = 0
+
+            async def cdp(method, **params):
+                nonlocal sequence
+                sequence += 1
+                identifier = sequence
+                await ws.send_json(dict(id=identifier, method=method, params=params))
+                while True:
+                    message = await asyncio.wait_for(ws.receive_json(), 20)
+                    if message.get('id') == identifier:
+                        if 'error' in message:
+                            raise RuntimeError(message['error'])
+                        return message.get('result', {})
+
+            async def js(expression):
+                result = await cdp('Runtime.evaluate', expression=expression, returnByValue=True)
+                if 'exceptionDetails' in result:
+                    raise RuntimeError(result['exceptionDetails'])
+                return result['result'].get('value')
+
+            async def click(text):
+                found = await js('''(() => {const b = [...document.querySelectorAll('button')]
+                    .find(e => e.querySelector('.block')?.textContent.trim() === %s && e.getClientRects().length);
+                    if (!b) return false; b.click(); return true;})()''' % json.dumps(text))
+                assert found, text
+                await asyncio.sleep(.5)
+
+            await cdp('Emulation.setDeviceMetricsOverride', width=375, height=667, deviceScaleFactor=1, mobile=False)
+            await cdp('Browser.setDownloadBehavior', behavior='allow', downloadPath=folder)
+            await cdp('Page.navigate', url=f'http://127.0.0.1:{port}/')
+            for _ in range(100):
+                if await js("document.body?.innerText.includes(%s)" % json.dumps('백업 내보내기' if mode == 'backup' else '비밀번호를 잊으셨나요?')):
+                    break
+                await asyncio.sleep(.1)
+            await asyncio.sleep(1)
+            results = []
+            for theme in ('light', 'dark'):
+                if theme == 'dark':
+                    await click('Theme')
+                if mode == 'backup':
+                    for advanced in (False, True):
+                        await click('백업 내보내기')
+                        assert await js("document.activeElement.tagName==='INPUT' && document.activeElement.value===''")
+                        await cdp('Input.insertText', text='synthetic cancelled backup password')
+                        if advanced:
+                            await js("document.querySelector('.q-dialog .q-expansion-item .q-item').click()")
+                            await asyncio.sleep(.3)
+                            await js("[...document.querySelectorAll('.q-dialog .q-checkbox')].find(e=>e.innerText.includes('복구 키 만들기')).click()")
+                            await asyncio.sleep(.3)
+                        metrics = await js("""(() => {const c=document.querySelector('.q-dialog .q-card'), r=c.getBoundingClientRect();
+                            return {overflow:c.scrollWidth>c.clientWidth+1, viewport:r.left>=0 && r.right<=innerWidth,
+                            color:getComputedStyle(c).color, background:getComputedStyle(c).backgroundColor};})()""")
+                        assert not metrics['overflow'] and metrics['viewport'], metrics
+                        await cdp('Input.dispatchKeyEvent', type='keyDown', key='Tab', code='Tab', windowsVirtualKeyCode=9)
+                        await cdp('Input.dispatchKeyEvent', type='keyUp', key='Tab', code='Tab', windowsVirtualKeyCode=9)
+                        assert await js("!!document.activeElement.closest('.q-dialog')")
+                        print(json.dumps(dict(theme=theme, advanced=advanced, **metrics)), flush=True)
+                        await click('닫기')
+                    continue
+                for label in ('비밀번호 변경', '복구 키 만들기', '비밀번호를 잊으셨나요?'):
+                    await click(label)
+                    active = await js("document.activeElement.tagName")
+                    assert active == 'INPUT', (label, 'initial focus', active)
+                    assert await js("document.activeElement.value === ''"), (theme, label, 'reopened input must be empty')
+                    if label == '복구 키 만들기':
+                        await cdp('Input.dispatchKeyEvent', type='keyDown', key='a', code='KeyA', modifiers=2, windowsVirtualKeyCode=65)
+                        await cdp('Input.dispatchKeyEvent', type='keyUp', key='a', code='KeyA', modifiers=2, windowsVirtualKeyCode=65)
+                        await cdp('Input.insertText', text='synthetic screen password')
+                        assert await js("document.activeElement.value==='synthetic screen password'"), 'credential input'
+                        await asyncio.sleep(.3)
+                        await click('복구 파일 받기')
+                        for _ in range(100):
+                            if await js("document.body.innerText.includes('보관 확인 및 등록')"):
+                                break
+                            await asyncio.sleep(.1)
+                        assert await js("document.body.innerText.includes('보관 확인 및 등록')"), 'enrollment did not advance'
+                    if label == '비밀번호를 잊으셨나요?':
+                        await js("[...document.querySelectorAll('.q-dialog .q-expansion-item .q-item')][0].click()")
+                        await asyncio.sleep(.3)
+                    metrics = await js("""(() => {const card=document.querySelector('.q-dialog .q-card');
+                        const r=card.getBoundingClientRect();
+                        return {overflow:card.scrollWidth>card.clientWidth+1,
+                            viewport:r.left>=0 && r.right<=innerWidth,
+                            color:getComputedStyle(card).color, background:getComputedStyle(card).backgroundColor};})()""")
+                    assert not metrics['overflow'] and metrics['viewport'], (theme, label, metrics)
+                    if label != '복구 키 만들기':
+                        await cdp('Input.insertText', text='synthetic cancelled input')
+                    # Tab must move focus and stay within the modal.
+                    before = await js('document.activeElement.outerHTML')
+                    await cdp('Input.dispatchKeyEvent', type='keyDown', key='Tab', code='Tab', windowsVirtualKeyCode=9)
+                    await cdp('Input.dispatchKeyEvent', type='keyUp', key='Tab', code='Tab', windowsVirtualKeyCode=9)
+                    assert await js("!!document.activeElement.closest('.q-dialog')")
+                    assert before != await js('document.activeElement.outerHTML')
+                    results.append(dict(theme=theme, dialog=label, **metrics))
+                    print(json.dumps(results[-1], ensure_ascii=False), flush=True)
+                    await click('취소')
+                    assert await js("[...document.querySelectorAll('.q-dialog input')].every(e=>!e.value)")
+
+
+def main():
+    mode = 'backup' if '--backup' in sys.argv else 'keyslots'
+    chrome = Path(os.environ.get('PROGRAMFILES', 'C:/Program Files')) / 'Google/Chrome/Application/chrome.exe'
+    if not chrome.is_file():
+        raise SystemExit('Chrome is required for this optional screen check')
+    with TemporaryDirectory(prefix='heartwings-screen-') as folder:
+        port, debug = free_port(), free_port()
+        children = []
+        with open(Path(folder) / 'process.log', 'w', encoding='utf-8') as log:
+            try:
+                flags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
+                children.append(subprocess.Popen([sys.executable, __file__, '--serve', folder, str(port), mode],
+                    cwd=ROOT, stdout=log, stderr=log, creationflags=flags))
+                children.append(subprocess.Popen([str(chrome), '--headless=new', '--disable-gpu', '--no-sandbox', '--no-first-run',
+                    '--no-default-browser-check', f'--remote-debugging-port={debug}',
+                    f'--user-data-dir={Path(folder) / "profile"}', 'about:blank'],
+                    stdout=log, stderr=log, creationflags=flags))
+                asyncio.run(check(folder, port, debug, mode))
+            finally:
+                for child in reversed(children):
+                    child.terminate()
+                    child.wait(timeout=15)
+
+
+if __name__ == '__main__':
+    if len(sys.argv) > 1 and sys.argv[1] == '--serve':
+        serve(*sys.argv[2:])
+    else:
+        main()

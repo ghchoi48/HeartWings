@@ -29,16 +29,20 @@ def stream_data(connection, kind):
     return result
 
 
-def create_partial_file(database, kind, destination, operation):
+def create_partial_file(database, kind, destination, operation, *, backup_dek=None, metadata=None):
     legacy._check_kind(kind)
     with database._session_lock:
         HomeRepository(database)._ensure_storage()
         require_space(destination.parent, database.path.stat().st_size * 2)
         operation.step('부분 백업 생성 중')
-        backup = database.backup_database(destination)
+        backup = (Database._from_dek(backup_dek, destination, create=True) if backup_dek is not None
+                  else database.backup_database(destination))
         try:
             with database.session() as source, backup.session(write=True) as target:
                 os.chmod(destination, 0o600)
+                if metadata is not None:
+                    target.execute('CREATE TABLE hw_backup_metadata (id INTEGER PRIMARY KEY CHECK(id=1), metadata TEXT NOT NULL)')
+                    target.execute('INSERT INTO hw_backup_metadata VALUES(1,?)', (metadata,))
                 data = stream_data(source, kind)
                 target.execute('CREATE TABLE partial_backup (format TEXT, version INTEGER, schema_version INTEGER, '
                                'kind TEXT, created_at TEXT, payload TEXT)')
@@ -73,11 +77,15 @@ def create_partial_file(database, kind, destination, operation):
             backup.lock()
 
 
-def read_rows(source, kind, operation):
+def read_rows(source, kind, operation, *, authenticated_metadata=None):
     """호출자가 연 읽기 트랜잭션에서 한 번씩 소비하는 행 반복자를 반환한다."""
     objects = {tuple(row) for row in source.execute(
         "SELECT type,name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'")}
     allowed = {('table', 'partial_backup'), ('table', 'partial_rows')}
+    if authenticated_metadata is not None:
+        allowed.add(('table', 'hw_backup_metadata'))
+        if [tuple(r) for r in source.execute('SELECT id,metadata FROM hw_backup_metadata').fetchmany(2)] != [(1, authenticated_metadata)]:
+            raise DatabaseError('백업 정보와 데이터가 일치하지 않습니다.')
     if kind == 'counseling_school':
         allowed.add(('table', 'transcript_audio'))
     if objects != allowed:

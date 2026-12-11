@@ -258,6 +258,10 @@ class BackupRestoreView:
     async def save_backup(self, kind, button):
         if self.is_busy():
             return
+        from maeumnarae.services.data_management import independent_backup
+        if independent_backup.RELEASED:
+            self.independent_export.open()
+            return
         self.start()
         try:
             with backup_button_progress(button, self.operation):
@@ -271,6 +275,11 @@ class BackupRestoreView:
             self.finish()
 
     def build(self, *, featured=False, show_backup=True, show_intro=True):
+        from maeumnarae.services.data_management import independent_backup
+        if independent_backup.RELEASED and show_backup and not self.initial and not self.check_only:
+            from maeumnarae.views.data_management.independent_backup_view import IndependentBackupView
+            self.independent_export = IndependentBackupView(self.database, kind=self.kind, is_busy=self.is_busy,
+                set_busy=self.set_busy, on_change=self.on_change)
         title = {'full': '전체 DB', 'personal': '개인 데이터', 'counseling_school': '상담 데이터'}[self.kind]
         if show_intro:
             heading = ('상담 기록을 한 번에 보관하세요' if featured else
@@ -286,7 +295,8 @@ class BackupRestoreView:
                 description = '백업 파일을 선택하면 종류를 자동으로 확인합니다. 검사 후 복원 범위를 확인해 주세요.'
             ui.label(description).classes('text-sm text-slate-500 max-w-2xl leading-relaxed')
             if not self.check_only and not self.initial:
-                ui.label('백업 파일은 현재 비밀번호로 잠깁니다. 나중에 복원할 때 이 비밀번호가 필요합니다.').classes('text-sm text-slate-500 max-w-2xl')
+                ui.label('백업할 때 설정한 비밀번호가 나중에 백업 파일을 열 때 필요합니다.' if independent_backup.RELEASED else
+                         '백업 파일은 현재 비밀번호로 잠깁니다. 나중에 복원할 때 이 비밀번호가 필요합니다.').classes('text-sm text-slate-500 max-w-2xl')
         actions = ui.row().classes('w-full items-center gap-3')
         actions.set_visibility(show_intro or show_backup)
         download = None

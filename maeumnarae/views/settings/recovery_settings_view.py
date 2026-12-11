@@ -22,6 +22,10 @@ def build_recovery_settings(db):
         nonlocal candidate, saved
         candidate = saved = None
         password.value = confirm.value = ''
+        # A dialog unmount can restore the input's old client-side props.
+        # Send the empty value even when the server value is already empty.
+        password.update()
+        confirm.update()
         shown.set_text('')
         upload.reset()
         verification.set_visibility(False)
@@ -63,6 +67,7 @@ def build_recovery_settings(db):
         if busy:
             return
         busy = True
+        progress.set_visibility(True)
         apply.disable()
         cancel.disable()
         try:
@@ -95,6 +100,7 @@ def build_recovery_settings(db):
             ui.notify(str(error) if not isinstance(error, OSError) else '파일을 확인해 주세요.', type='negative')
         finally:
             busy = False
+            progress.set_visibility(False)
             apply.enable()
             cancel.enable()
 
@@ -116,15 +122,20 @@ def build_recovery_settings(db):
         history = ui.label('변경 후에는 이전 복구 키로 이 앱에서 잠금을 해제할 수 없습니다. 이전 백업용 자료는 따로 보관하세요. '
                            '이전 복구 파일과 키가 함께 유출됐다면 암호화 키 교체가 필요합니다.')
         password = _secret('현재 비밀번호')
+        password.props('autofocus')
         with ui.column().classes('w-full') as verification:
             ui.label('코드를 지금 기록하세요. 복구 파일과 키를 함께 가진 사람은 상담 데이터 전체를 열 수 있습니다. '
                      '코드를 파일로 저장하거나 인쇄하면 평문 사본이 남습니다. 서로 다른 안전한 장소에 보관하세요.')
             shown = ui.label().classes('break-all select-all')
             upload = SecureUpload(label='저장한 복구 파일 선택', max_file_size=MAX_FILE_BYTES,
-                                  auto_upload=True, on_upload=read_saved)
+                                  auto_upload=True, on_upload=read_saved).classes('w-full max-w-full')
             confirm = _secret('기록한 복구 키')
+        progress = ui.label('보안 설정을 확인하고 있습니다. 저장을 마칠 때까지 창을 닫지 마세요.').props('role=status')
+        progress.set_visibility(False)
         with ui.row().classes('w-full justify-end'):
             def close():
+                if busy:
+                    return
                 clear()
                 dialog.close()
             cancel = ui.button('취소', on_click=close).props('flat')
@@ -140,6 +151,8 @@ def build_forgot_password(path):
         nonlocal saved
         saved = None
         code.value = password.value = repeat.value = ''
+        for field in (code, password, repeat):
+            field.update()
         upload.reset()
 
     async def read_file(event):
@@ -155,6 +168,7 @@ def build_forgot_password(path):
             ui.notify('12글자 이상의 새 비밀번호와 확인 값이 일치하는지 확인해 주세요.', type='warning')
             return
         busy = True
+        progress.set_visibility(True)
         cancel.disable()
         apply.disable()
         try:
@@ -167,6 +181,7 @@ def build_forgot_password(path):
             ui.notify(str(error) if not isinstance(error, OSError) else '복구 파일을 확인해 주세요.', type='negative')
         finally:
             busy = False
+            progress.set_visibility(False)
             apply.enable()
             cancel.enable()
 
@@ -174,14 +189,19 @@ def build_forgot_password(path):
         ui.label('새 비밀번호 설정').classes('text-xl font-bold')
         ui.label('기록한 복구 키로 본인 확인 후 새 비밀번호를 설정합니다.')
         code = _secret('보관한 복구 키')
+        code.props('autofocus')
         with ui.expansion('보안 설정 파일을 잃어버렸나요?').classes('w-full'):
             ui.label('별도로 보관한 복구 파일도 선택해 주세요.')
             upload = SecureUpload(label='복구 파일 선택', max_file_size=MAX_FILE_BYTES,
-                                  auto_upload=True, on_upload=read_file)
+                                  auto_upload=True, on_upload=read_file).classes('w-full max-w-full')
         password = _secret('새 비밀번호 (12글자 이상)')
         repeat = _secret('새 비밀번호 확인')
+        progress = ui.label('새 비밀번호를 저장하고 있습니다. 저장을 마칠 때까지 창을 닫지 마세요.').props('role=status')
+        progress.set_visibility(False)
         with ui.row().classes('w-full justify-end'):
             def close():
+                if busy:
+                    return
                 clear()
                 dialog.close()
             cancel = ui.button('취소', on_click=close).props('flat')

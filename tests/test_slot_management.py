@@ -178,9 +178,10 @@ class SecurityPageTests(unittest.IsolatedAsyncioTestCase):
                     document = (await user.download.next(timeout=10)).content
                     code = next(e.text for e in client.elements.values()
                                 if isinstance(e, ui.label) and len(e.text.split('-')) == 14)
-                    upload = next(iter(user.find(kind=ui.upload).elements))
+                    upload = next(iter(field(ui.upload, '저장한 복구 파일 선택').elements))
                     response = await user.http_client.post(upload.props['url'], files={'file': ('saved.json', document)})
                     self.assertEqual(response.status_code, 200)
+                    await user.should_not_see(code, retries=100)
                     user.find(kind=ui.input, content='기록한 복구 키').type(code)
                     user.find(kind=ui.button, content='보관 확인 및 등록').click()
                     await user.should_see('복구 키가 등록되어 있습니다.', retries=100)

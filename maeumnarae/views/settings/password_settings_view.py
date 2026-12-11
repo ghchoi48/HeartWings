@@ -12,6 +12,8 @@ def build_password_settings(database: Database) -> None:
 
     def clear():
         current.value = new.value = confirmation.value = ''
+        for field in (current, new, confirmation):
+            field.update()
 
     def close():
         if busy:
@@ -41,6 +43,7 @@ def build_password_settings(database: Database) -> None:
             ui.notify('새 비밀번호는 현재 비밀번호와 다르게 입력해 주세요.', type='negative')
             return
         busy = True
+        progress.set_visibility(True)
         for element in (current, new, confirmation, button, cancel):
             element.disable()
         button.props('loading')
@@ -57,6 +60,7 @@ def build_password_settings(database: Database) -> None:
                 element.enable()
             button.props(remove='loading')
             busy = False
+            progress.set_visibility(False)
 
     with ui.dialog().props('persistent') as dialog, ui.card().classes('w-full max-w-md p-6 gap-4'):
         ui.label('비밀번호 변경').classes('text-xl font-bold text-slate-800')
@@ -66,11 +70,13 @@ def build_password_settings(database: Database) -> None:
         else:
             ui.label('이 DB는 이전 형식입니다. 비밀번호를 변경하면 전체 DB를 다시 암호화합니다.')
         current = ui.input('현재 비밀번호', password=True, password_toggle_button=True).props(
-            'outlined autocomplete=current-password').classes('w-full')
+            'outlined autofocus autocomplete=current-password').classes('w-full')
         new = ui.input('새 비밀번호', password=True, password_toggle_button=True).props(
             'outlined autocomplete=new-password').classes('w-full')
         confirmation = ui.input('새 비밀번호 확인', password=True, password_toggle_button=True).props(
             'outlined autocomplete=new-password').classes('w-full')
+        progress = ui.label('비밀번호를 변경하고 있습니다. 저장을 마칠 때까지 창을 닫지 마세요.').props('role=status')
+        progress.set_visibility(False)
         with ui.row().classes('w-full justify-end gap-2'):
             cancel = ui.button('취소', on_click=close).props('flat')
             button = ui.button('변경', icon='lock_reset', on_click=change)
