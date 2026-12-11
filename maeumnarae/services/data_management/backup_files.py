@@ -81,7 +81,7 @@ def prepare_restore(database, source_path: Path, password: str, *, expected_kind
         require_space(workspace.path, source_path.stat().st_size * 4 + (0 if target_missing else database.path.stat().st_size))
         uploaded = workspace.path / 'uploaded.db'
         copy_file(source_path, uploaded, limit=MAX_BACKUP_BYTES, operation=operation)
-        source = Database(password, uploaded)
+        source = Database.open_backup(password, uploaded)
         operation.step('비밀번호·백업 종류·무결성 검사 중')
         with source.session() as connection:
             connection.execute('PRAGMA query_only=ON')
@@ -122,7 +122,7 @@ def prepare_restore(database, source_path: Path, password: str, *, expected_kind
                     metadata['created_at'] = item['created_at']
                     break
         else:
-            candidate = Database(password, normalized)
+            candidate = source.backup_database(normalized)
             candidate.initialize()
             with candidate.session(write=True) as target:
                 target.set_progress_handler(lambda: int(operation.event.is_set()), 10000)
@@ -144,7 +144,7 @@ def prepare_restore(database, source_path: Path, password: str, *, expected_kind
                         with source.session() as incoming:
                             partial._copy_audio(incoming, target)
             _verify(candidate, operation=operation)
-        candidate = Database(password, normalized)
+        candidate = source.backup_database(normalized)
         os.chmod(normalized, 0o600)
         operation.step('복원 내용 요약 중')
         summary = dict(metadata, kind=kind, size=uploaded.stat().st_size,
@@ -210,7 +210,7 @@ def apply_restore(database, prepared: PreparedRestore, *, operation=None):
                     if prepared.kind == 'counseling_school':
                         partial._copy_audio(source, target)
             database._state.generation += 1
-            database._password = None
+            database.lock()
             return recovery
     except Exception as error:
         operation.check()

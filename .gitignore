@@ -15,14 +15,25 @@
 !/website/
 !/.github/
 
+# Version the key-management design and session handoff documents.
+!/docs/
+/docs/*
+!/docs/security/
+/docs/security/*
+!/docs/security/keyslots/
+/docs/security/keyslots/*
+!/docs/security/keyslots/*.md
+
 # Publish only the dedicated Pages workflow from this directory.
 /.github/*
 !/.github/workflows/
 /.github/workflows/*
 !/.github/workflows/pages.yml
 
-# Keep only the portable XLSB regression inputs and their tests.
+# Track the key-slot regression suite without including local data.
+!/tests/
 /tests/*
+!/tests/test_key_manager.py
 
 # Keep packaging inputs; local audits, tests, and validation reports are not build inputs.
 /packaging/*

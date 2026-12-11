@@ -35,7 +35,7 @@ def create_partial_file(database, kind, destination, operation):
         HomeRepository(database)._ensure_storage()
         require_space(destination.parent, database.path.stat().st_size * 2)
         operation.step('부분 백업 생성 중')
-        backup = Database(database._password, destination)
+        backup = database.backup_database(destination)
         try:
             with database.session() as source, backup.session(write=True) as target:
                 os.chmod(destination, 0o600)

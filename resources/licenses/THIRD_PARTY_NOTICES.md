@@ -6,6 +6,8 @@
 [manifest.json](manifest.json), 라이브러리 원문은 `libraries/`, 폰트 원문은 `fonts/`에 있습니다.
 프로그램의 설정 → 프로그램 정보에서도 등록된 고지를 확인할 수 있습니다.
 
+키 관리 모듈은 cryptography 51.0.1을 사용합니다. 이 프로젝트는 BSD-3-Clause 조건으로 고지를 수록합니다. 플랫폼별 wheel에 포함되는 OpenSSL 및 네이티브 구성요소의 고지는 설치본 검수 때 대조합니다. [라이선스 원문](libraries/cryptography-bsd.txt)
+
 FullCalendar Standard 7.1.5와 Breezy 테마 및 한국어 로캘을 로컬로 배포합니다. Preact, @full-ui/headless-calendar 및 Temporal 관련 패키지의 고지를 함께 수록합니다. [라이선스 원문](libraries/fullcalendar-7.1.5.txt)
 
 ## 이 자료의 범위

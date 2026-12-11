@@ -33,7 +33,7 @@ def reset_counseling_data(database: Database) -> None:
             if connection.execute('PRAGMA foreign_key_check').fetchone():
                 raise DatabaseError('상담데이터 초기화 중 데이터 연결 관계를 확인하지 못했습니다.')
         database._state.generation += 1
-        database._password = None
+        database.lock()
 
 
 def soft_reset_database(database: Database, counselor_name: str) -> None:
@@ -58,7 +58,7 @@ def soft_reset_database(database: Database, counselor_name: str) -> None:
             connection.execute("UPDATE school_settings SET neis_api_key='', counselor_name=? WHERE id=1", (name,))
         # 열린 다른 화면의 메모 초안이나 설정이 초기화 결과를 덮어쓰지 못하게 한다.
         database._state.generation += 1
-        database._password = None
+        database.lock()
 
 
 def reset_database(database: Database) -> None:
@@ -77,7 +77,7 @@ def reset_database(database: Database) -> None:
                 connection.close()
             database.path.unlink()
             database._state.generation += 1
-            database._password = None
+            database.lock()
         except (OSError, database.driver.DatabaseError):
             raise DatabaseError('DB를 초기화하지 못했습니다. 파일 사용 상태와 폴더 권한을 확인하세요.') from None
 
@@ -121,9 +121,11 @@ def _snapshot(database: Database, destination: Path, *, allow_legacy: bool = Fal
     try:
         os.chmod(destination, 0o600)
         source = database._connect()
-        snapshot = Database(database._password, destination)
+        snapshot = database.backup_database(destination)
         target = snapshot._connect()
         source.backup(target, pages=256, progress=(lambda *_: operation.check()) if operation else None)
+        if database.uses_keyslots:
+            target.execute('DROP TABLE hw_key_binding')
         target.close()
         target = None
         if operation:
@@ -179,7 +181,7 @@ def create_managed_backup(database: Database, reason: str, *, allow_legacy: bool
                 size = candidate.stat().st_size
                 if enforce_limit and size > MAX_BACKUP_BYTES:
                     raise DatabaseError('전체 백업이 현재 복원 지원 크기 512MB를 초과합니다. 다운로드를 만들지 않았습니다.')
-                with Database(database._password, candidate).session() as connection:
+                with database.backup_database(candidate).session() as connection:
                     schema_version = connection.execute('PRAGMA user_version').fetchone()[0]
                 if operation:
                     operation.step('백업 저장 중')
@@ -233,7 +235,7 @@ def restore_backup(database: Database, content: bytes, password: str) -> Path:
                 candidate_path = Path(directory) / 'candidate.db'
                 candidate_path.write_bytes(content)
                 os.chmod(candidate_path, 0o600)
-                candidate = Database(password, candidate_path)
+                candidate = Database.open_backup(password, candidate_path)
                 _verify(candidate, allow_legacy=True)
                 candidate.initialize()
                 _verify(candidate)
@@ -253,7 +255,7 @@ def restore_backup(database: Database, content: bytes, password: str) -> Path:
                     connection.close()
                 os.replace(replacement, database.path)
                 database._state.generation += 1
-                database._password = None
+                database.lock()
                 return recovery
         except (OSError, database.driver.DatabaseError):
             raise DatabaseError('DB를 복원하지 못했습니다. 저장 공간과 파일 사용 상태를 확인하세요. 기존 DB는 유지됩니다.') from None

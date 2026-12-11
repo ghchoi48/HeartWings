@@ -530,10 +530,19 @@ class Database:
     """연결마다 키와 외래 키를 설정한다. 비밀번호를 파일이나 로그에 쓰지 않는다."""
 
     def __init__(self, password: str, path: Path | None = None):
-        if not password or '\x00' in password:
+        if not isinstance(password, str) or not password or '\x00' in password:
             raise ValueError('비밀번호는 비어 있거나 NUL 문자를 포함할 수 없습니다.')
+        self._setup(path)
+        self._legacy_secret = password
+
+    def _setup(self, path):
         self.path = Path(path) if path is not None else default_database_path()
-        self._password = password
+        self._legacy_secret = None
+        self._dek = None
+        self._backup_secret = None
+        self._process_lease = None
+        self._binding = None
+        self._existing_only = False
         with _states_lock:
             key = os.path.normcase(str(self.path.resolve()))
             self._state = _states.setdefault(key, _DatabaseState())
@@ -547,25 +556,77 @@ class Database:
         except (ImportError, OSError):
             raise DatabaseError('SQLCipher 드라이버를 불러올 수 없습니다. 설치 안내를 확인하세요.') from None
 
+    @classmethod
+    def _from_dek(cls, dek: bytes, path: Path, *, create=False):
+        if type(dek) is not bytes or len(dek) != 32:
+            raise DatabaseOpenError('보안 설정 파일에 문제가 있습니다.')
+        result = cls.__new__(cls)
+        result._setup(path)
+        result._dek = dek
+        result._existing_only = not create
+        return result
+
+    @staticmethod
+    def _backup_passphrase(password):
+        # Transitional SQLCipher passphrase. SQLCipher supplies a new salt per file.
+        return hmac.digest(password.encode('utf-8'), b'HeartWings/legacy-backup/v1', 'sha256').hex()
+
+    def backup_database(self, path):
+        if self.is_locked:
+            raise DatabaseOpenError('DB를 다시 열어 주세요.')
+        secret = self._backup_secret or self._legacy_secret
+        if not secret:
+            raise DatabaseError('백업 자격을 확인할 수 없습니다.')
+        return Database(secret, path)
+
+    @classmethod
+    def open_backup(cls, password, path):
+        for secret in (password, cls._backup_passphrase(password)):
+            db = cls(secret, path)
+            db._existing_only = True
+            try:
+                db._connect().close()
+                return db
+            except DatabaseOpenError:
+                db.lock()
+        raise DatabaseOpenError('백업 비밀번호와 파일을 확인해 주세요.')
+
+    @property
+    def uses_keyslots(self):
+        return self._dek is not None
+
     @property
     def is_locked(self):
-        return self._password is None or self._generation != self._state.generation
+        return (self._legacy_secret is None and self._dek is None) or self._generation != self._state.generation
 
     def _connect(self):
         """키 적용 직후 실제 페이지 읽기로 암호와 암호화 지원을 확인한다."""
-        if self._password is None or self._generation != self._state.generation:
+        if (self._legacy_secret is None and self._dek is None) or self._generation != self._state.generation:
             raise DatabaseOpenError('DB가 잠겨 있습니다. 비밀번호를 입력해 다시 열어 주세요.')
         connection = None
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            connection = self.driver.connect(str(self.path), timeout=10, isolation_level=None)
+            if self._existing_only:
+                connection = self.driver.connect(self.path.absolute().as_uri() + '?mode=rw', uri=True,
+                                                 timeout=10, isolation_level=None)
+            else:
+                connection = self.driver.connect(str(self.path), timeout=10, isolation_level=None)
             # PRAGMA는 바인딩을 지원하지 않는다. 작은따옴표를 SQL 리터럴로 escape한다.
-            escaped = self._password.replace("'", "''")
-            connection.execute("PRAGMA key = '" + escaped + "'")
+            if self._dek is not None:
+                connection.execute(f"""PRAGMA key = "x'{self._dek.hex()}'" """)
+            else:
+                escaped = self._legacy_secret.replace("'", "''")
+                connection.execute("PRAGMA key = '" + escaped + "'")
             version = connection.execute('PRAGMA cipher_version').fetchone()
             if not version or not version[0]:
                 raise DatabaseOpenError('SQLCipher 암호화 지원을 확인할 수 없습니다.')
             connection.execute('SELECT count(*) FROM sqlite_master').fetchone()
+            if self._binding is not None:
+                rows = connection.execute(
+                    'SELECT db_id,generation,revision,recovery_slot,digest FROM hw_key_binding'
+                ).fetchmany(2)
+                if rows != [self._binding]:
+                    raise DatabaseOpenError('보안 설정과 데이터가 일치하지 않습니다.')
             connection.execute('PRAGMA foreign_keys = ON')
             connection.execute('PRAGMA temp_store = MEMORY')
             connection.row_factory = self.driver.Row
@@ -602,15 +663,18 @@ class Database:
     def lock(self) -> None:
         """진행 중인 트랜잭션 완료 후 키 참조를 해제하고 이후 DB 접근을 차단한다."""
         with self._session_lock:
-            self._password = None
+            self._legacy_secret = self._dek = self._backup_secret = None
+            self._process_lease = None
 
     def change_password(self, current_password: str, new_password: str) -> None:
         """SQLCipher의 자체 rekey 트랜잭션으로 키를 바꾸고 성공 후 메모리 키를 갱신한다."""
         validate_new_password(new_password)
         with self._session_lock:
-            if self._password is None:
+            if self.uses_keyslots:
+                raise DatabaseError('보안 업데이트된 데이터의 비밀번호 변경은 다음 단계에서 지원합니다.')
+            if self._legacy_secret is None:
                 raise DatabaseOpenError('DB가 잠겨 있습니다. 비밀번호를 입력해 다시 열어 주세요.')
-            if not hmac.compare_digest(current_password.encode('utf-8'), self._password.encode('utf-8')):
+            if not hmac.compare_digest(current_password.encode('utf-8'), self._legacy_secret.encode('utf-8')):
                 raise DatabaseError('현재 비밀번호가 올바르지 않습니다.')
             if current_password == new_password:
                 raise ValueError('새 비밀번호는 현재 비밀번호와 다르게 입력해 주세요.')
@@ -638,10 +702,10 @@ class Database:
                     original = self._connect()
                     original.close()
                 except DatabaseError:
-                    self._password = None
+                    self._legacy_secret = None
                     raise DatabaseError('DB 비밀번호 변경 결과를 확인할 수 없습니다. DB를 다시 열어 확인해 주세요.') from None
                 raise DatabaseError('비밀번호를 변경하지 못했습니다. 기존 비밀번호가 유지됩니다.') from None
-            self._password = new_password
+            self._legacy_secret = new_password
 
     @contextmanager
     def _transaction(self, *, write: bool = False, rebuild_schema: bool = False):
@@ -727,7 +791,8 @@ class Database:
                    prepare_version=None) -> None:
         """최신 구조를 생성하거나 기존 DB를 한 트랜잭션에서 업그레이드한다."""
         if not self.path.exists() or self.path.stat().st_size == 0:
-            validate_new_password(self._password or '')
+            if self._dek is None:
+                validate_new_password(self._legacy_secret or '')
         with self._session_lock, self._transaction(write=True, rebuild_schema=True) as connection:
             version = connection.execute('PRAGMA user_version').fetchone()[0]
             if prepare_version and 1 <= version <= SCHEMA_VERSION:
@@ -773,7 +838,8 @@ class Database:
                 "SELECT 1 FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' LIMIT 1"
             ).fetchone():
                 raise DatabaseError('지원하지 않는 DB 버전 또는 구조입니다. 새 DB 파일을 사용하세요.')
-            validate_new_password(self._password or '')
+            if self._dek is None:
+                validate_new_password(self._legacy_secret or '')
             school = SchoolSettings.model_validate(school.model_dump()) if school is not None else SchoolSettings()
             for statement in SCHEMA:
                 connection.execute(statement)

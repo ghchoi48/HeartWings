@@ -1,0 +1,129 @@
+# 검증 기록 및 후속 시험표
+
+02-1 기준선: Windows 개발 환경에서 `python -m unittest discover -s tests -q` 13개 통과, 변경된 연결·서비스 모듈 compileall 통과. 애플리케이션 Python 소스의 직접 _password 참조 검색 결과 0건.
+
+## Phase 01 · 2026-12-11
+
+Windows 개발 가상환경 Python 3.14, cryptography 51.0.1, wheel 백엔드 OpenSSL 4.1.1. 모든 자격과 파일은 합성 데이터다.
+
+| 하위 작업 | 명령 또는 방법 | 실제 결과 |
+|---|---|---|
+| 01-1 | 가상환경 pip show 및 pip check, PyPI 51.0.1 배포 JSON 조회 | 첫 설치 전 cryptography/argon2-cffi 미설치. wheel 설치 후 기존 cffi 2.1.1·pycparser 3.12 재사용. No broken requirements found. Windows AMD64·macOS arm64 wheel 확인. Intel macOS wheel 없음 |
+| 01-2 | Argon2id(length=32, iterations=3, salt=b'synthetic-vector')에 합성 입력을 넣어 timeit.repeat(number=1, repeat=7) 중앙값 측정 | 65536 KiB/1 lane 134.9 ms, 131072 KiB/1 lane 250.9 ms, 65536 KiB/4 lanes 63.1 ms. 메모리는 요청 비용이고 프로세스 최대 RSS는 미측정 |
+| 01-2~04 | `.\.venv\Scripts\python.exe -m unittest discover -s tests -v` | 13개, 1.482초, OK. 양 슬롯의 DEK 일치·자격 오류·파일 MAC/태그/nonce/salt·슬롯 교환·KDF 호출 전 거부·필수 슬롯·복구 파일·공개 벡터·wire 상호운용·fsync/replace 실패 및 기존 파일 보존 검증 |
+| 01-4 | compileall -q maeumnarae/core/key_manager.py tests/test_key_manager.py, git diff --check, git diff --exit-code HEAD -- maeumnarae/core/database.py maeumnarae/views | 통과. 라이선스 원문과 wheel의 LICENSE.BSD SHA-256 일치 |
+
+macOS·동결 앱 실행, 저사양 PC 시간/최대 메모리, 여러 프로세스에서의 DB/파일 게시·강제 종료 및 디렉터리 내구성, 실제 UI/로그 수집은 후속 검증이다.
+
+## Phase 00 기준선
+
+2026-12-11 Windows, Python 3.14 가상환경. 아래 Phase 00 결과는 기존 동작과 설계 전제를 검사한 것이다. 새 슬롯·컨테이너·UI의 구현 시험은 아직 실행하지 않았다.
+
+| 작업 | 실행/근거 | 실제 결과 |
+|---|---|---|
+| 00-1 S0 | git status --short --branch, git diff HEAD --stat, git ls-files tests packaging, rg -in으로 Python의 _password·Database(·PRAGMA key/rekey 및 서비스/UI 호출부 검색 | 시작 시 main 깨끗함. 직접 참조 전부 DESIGN 표에 기록. tests 추적 파일 없음 |
+| 00-1 S0 | .\.venv\Scripts\python.exe -m unittest discover -s tests -v | 0건, NO TESTS RAN, 종료 코드 1. BUILDING.md의 XLSB 시험 안내와 현재 체크아웃의 시험 파일 상태가 다름 |
+| 00-2 S0 | 아래 SQLCipher 실험. Zetetic 공식 API raw key 및 명시적 salt 설명과 대조 | sqlcipher3 0.6.4 / SQLCipher 4.19.0 community / SQLite 3.53.4. raw64·raw96 및 교차 키 실패 확인, 종료 코드 0. 예상된 오입력은 네이티브 HMAC 오류를 stderr에 출력 |
+| 00-3 | 경계별 현재 소스와 내부 위협 모델 대조 | 읽기 전용 정적 검토 완료. 오프라인 전체 롤백과 같은 계정 메모리 접근 한계를 기록 |
+| 00-4 C0 | 아래 합성 스키마 9 서비스 실험 | personal·counseling_school v3, full 실제 복원 및 안전 사본 존재/재개방 성공. v2 두 종류 사전 검사 성공, automatic created, 종료 코드 0 |
+| 00-5 | 문서 집합·링크 검사 및 git diff --check | 문서 8개, UTF-8, 상대 문서 링크와 줄 끝 공백 검사. 변경 범위 확인 |
+
+### Windows에서 S0와 C0를 재실행하는 방법
+
+다음 두 블록을 각각 PowerShell here-string으로 `.\.venv\Scripts\python.exe -`에 전달한다. 실행한 명령 형식은 `@'` 다음 줄에 블록 본문을 놓고 닫는 줄에 `'@ | .\.venv\Scripts\python.exe -`를 넣는 방식이다. 생성물은 TemporaryDirectory 안에만 있다. 첫 블록의 오입력 검증 시 네이티브 오류가 표시될 수 있다.
+
+```python
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from secrets import token_bytes
+from contextlib import closing
+from importlib.metadata import version
+from sqlcipher3 import dbapi2 as db
+def op(path, material):
+    c = db.connect(str(path))
+    c.execute("""PRAGMA key = "x'%s'" """ % material.hex())
+    return closing(c)
+with TemporaryDirectory() as tmp:
+    p,q,r = [Path(tmp)/n for n in ('a.db','b.db','c.db')]
+    a,b,s = token_bytes(32),token_bytes(32),token_bytes(16)
+    with op(p,a) as c:
+        print(version('sqlcipher3'), c.execute('pragma cipher_version').fetchone()[0], c.execute('select sqlite_version()').fetchone()[0])
+        c.execute('create table sample(n)')
+        c.execute('insert into sample values (7)')
+        c.execute('pragma user_version=9')
+        c.commit()
+        with op(q,b) as dest:
+            c.backup(dest)
+    with op(q,b) as c:
+        assert c.execute('select n from sample').fetchone()==(7,)
+        assert c.execute('pragma user_version').fetchone()==(9,)
+        assert not list(c.execute('pragma cipher_integrity_check'))
+    with op(p,a) as c:
+        assert c.execute('select n from sample').fetchone()==(7,)
+    assert p.read_bytes()[:16] != q.read_bytes()[:16]
+    with op(r,b+s) as c:
+        c.execute('create table sample(n)')
+        c.commit()
+    assert r.read_bytes()[:16]==s
+    for path,key in [(p,b),(q,a)]:
+        with op(path,key) as c:
+            try: c.execute('select count(*) from sqlite_master').fetchone()
+            except db.DatabaseError: continue
+            raise AssertionError('cross-open')
+    print('PASS raw64 raw96 salt cross-key backup reopen user_version integrity')
+```
+
+```python
+from tempfile import TemporaryDirectory
+from pathlib import Path
+from secrets import token_hex
+from maeumnarae.core.database import Database
+from maeumnarae.services.data_management.database_maintenance import initialize_app_database
+from maeumnarae.services.data_management.backup_files import create_local_backup, prepare_restore, apply_restore
+from maeumnarae.services.data_management.partial_backup import create_partial_backup
+from maeumnarae.services.data_management.automatic_backup import run_automatic_backup
+with TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    secret = token_hex(16)
+    def live(): return Database(secret, root/'synthetic.db')
+    db = live()
+    initialize_app_database(db)
+    for kind in ('personal','counseling_school','full'):
+        path = create_local_backup(db, kind=kind)
+        plan = prepare_restore(db,path,secret,expected_kind=kind)
+        assert plan.kind == kind
+        assert apply_restore(db,plan).is_file()
+        db = live()
+        with db.session() as c: assert c.execute('pragma user_version').fetchone()[0] == 9
+        print('file restore',kind,'PASS')
+    for kind in ('personal','counseling_school'):
+        path = root/(kind+'.db')
+        path.write_bytes(create_partial_backup(db,kind))
+        plan = prepare_restore(db,path,secret,expected_kind=kind)
+        assert plan.kind==kind
+        plan.close()
+        print('v2 preflight',kind,'PASS')
+    result = run_automatic_backup(db)
+    print('automatic',result['status'])
+    assert (db.path.parent/'backups').glob('automatic-*')
+    assert any((db.path.parent/'backups').glob('automatic-*.db'))
+    db.lock()
+```
+
+## 구현 단계별 합격 시험
+
+| ID | 환경·입력 | 관찰해야 할 결과 | 현재 상태 |
+|---|---|---|---|
+| K1 | Argon2id/AES-GCM/HKDF 고정 벡터, 한글·따옴표·긴 기존 비밀번호, 과다 m/t/p·슬롯 수·중복 키·길이 | 표준 벡터 일치, 잘못된 형식은 KDF 호출 전 실패. 저사양 PC 시간·메모리 기록 | Phase 01 독립 시험 통과, 저사양 실측 대기 |
+| K2 | 다른 DB/슬롯/용도/세대, 바뀐 nonce·tag·슬롯 삭제/중복, 재시도·로그 캡처 | 매번 새 KEK/nonce, 변경 거부, 민감 정보 미출력 | Phase 01 독립 시험 통과, 실제 세션 로그 검증 대기 |
+| R1 | 비밀번호 분실, 슬롯 파일 누락, 복구 파일만/R만/둘 모두, 옛 복구 파일 | 유효 자료 조합만 복구, 구형 슬롯 차단, 실패 시 원본 보존. 새 비밀번호 변경에서 전체 복사·rekey 없음 | 미실행 |
+| R2 | DEK 유출 및 교체, 복구 키 재발급, 이전 슬롯+당시 비밀번호·이전 백업 | 교체 후 새 자료로만 현재 DB 개방, 이전 백업은 당시 자격으로 복원. 동일 DEK 재포장의 한계를 독립 검증 | 미실행 |
+| M1 | 합성 legacy schema 1~9, 기존 짧은 비밀번호, WAL 미반영 행, 녹음·첨부·관계·시퀀스 | 원본 해시·자격과 안전 사본 확인, 데이터 의미와 FK 보존 | 미실행 |
+| M2 | 준비·각 fsync/rename·내부 행 커밋·게시 후 재개방 경계의 종료, 읽기전용/공간부족, 동시 창·CLI·재시도 | 이전 또는 신규 쌍만 사용, 모호하면 정지, 복구 저널 임의 경로 거부. 오래된 전체 쌍의 탐지 한계 명시 | 미실행 |
+| B1 | 수동/자동/안전 백업 각 2개, 잠긴 앱·다른 PC, 큰 오디오, 과거 복구 키 | 키 독립, 코드만으로 이식 복원, 운영 키/루트 및 제어 행 부재, 복사 시 일정한 버퍼 | 미실행 |
+| B2 | 잘못된 태그/manifest·payload, 손상/초과/경계 크기·중복/링크/압축 항목·비표준 SQL 스키마 | 경로 밖 생성 0건, KDF·메모리/디스크 상한, 취소·오류 시 원본 유지 | 미실행 |
+| B3 | 자동 변경 없음/잠금/재시도, 이전·새 형식 혼재, 외장 장치 분리/소유 불명, 최신 사본 소실 | 재시도·보존 정책 유지, 원본·마지막 검증본 보호, 복원 초과 한도 성공 처리 금지 | 미실행 |
+| L1 | 구형 전체 1~9, 부분 v1/5·v2/6~9·v3/9와 미지원 조합. 두 영역에 서로 다른 표식·첨부·오디오/캘린더 ID 충돌 배치 | 지원 형식만 허용, 변경/보존 영역과 바이트·작성자·연결 ID·개수 비교, 전체 원본 미변경 | 현행 9의 기본 데이터만 C0. 이관 시험 미실행 |
+| L2 | 첫 실행 복원, 기존 대상 전체/부분 복원·세 종류 초기화, 검사 뒤 다른 창에서 쓰기 | 안전 사본 복원, 자격·세대 정책 일치, 계획 재사용 거부, 초기화 후 실제 transcripts/audio 동작 기록 | 미실행 |
+| D1 | Windows/macOS 개발/동결 앱·CLI, 폴더 권한·DLL·동시 프로세스·자동 잠금 | SQLCipher·Argon2id 로드, raw 키 재개방, 입력 해제, WAL/교체 내구성, 권한 및 비밀 로그 검사 | Windows 개발 엔진만 S0 |
+| D2 | Inno 설치/업데이트, DMG 설치, 작은 화면·키보드·포커스·라이트/다크 | 비전문가가 복구 자료 저장부터 재설정·복원까지 완료. 문구와 취소 불가 구간 확인 | 미실행 |

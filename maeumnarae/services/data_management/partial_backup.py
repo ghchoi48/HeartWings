@@ -79,6 +79,7 @@ def _check_schema(connection):
     tables = {row[0] for row in connection.execute(
         "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
     tables.discard('app_db_version')
+    tables.discard('hw_key_binding')
     if tables - set(COLUMNS) or set(COLUMNS) - tables - set(OPTIONAL_SCHEMAS):
         raise DatabaseError('지원하지 않는 DB 구조입니다.')
     for table in tables:
@@ -225,7 +226,7 @@ def create_partial_backup(database: Database, kind: PartialBackupKind) -> bytes:
             _validate(data, kind)
             with TemporaryDirectory(prefix='maeumnarae-partial-') as directory:
                 path = Path(directory) / 'partial.db'
-                backup = Database(database._password, path)
+                backup = database.backup_database(path)
                 with backup.session(write=True) as connection:
                     connection.execute('CREATE TABLE partial_backup (format TEXT, version INTEGER, '
                                        'schema_version INTEGER, kind TEXT, created_at TEXT, payload TEXT)')
@@ -253,7 +254,7 @@ def restore_partial_backup(database: Database, content: bytes, password: str, ki
             path = Path(directory) / 'uploaded.db'
             path.write_bytes(content)
             os.chmod(path, 0o600)
-            source = Database(password, path)
+            source = Database.open_backup(password, path)
             data, metadata, has_audio = read_legacy_partial(source, kind)
             _validate(data, kind)
             # 업로드 DDL을 실행하지 않고 앱 스키마의 암호화 임시 DB로 제약 조건을 검증한다.
@@ -274,7 +275,7 @@ def restore_partial_backup(database: Database, content: bytes, password: str, ki
                         with staging.session() as validated:
                             _copy_audio(validated, connection)
                 database._state.generation += 1
-                database._password = None
+                database.lock()
                 return recovery
     except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError,
             OverflowError, RecursionError, database.driver.DatabaseError):

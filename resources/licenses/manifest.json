@@ -1,6 +1,14 @@
 {
   "libraries": [
     {
+      "name": "cryptography",
+      "license": "Apache-2.0 OR BSD-3-Clause",
+      "source": "https://github.com/pyca/cryptography",
+      "version": "51.0.1",
+      "text_file": "libraries/cryptography-bsd.txt",
+      "license_origin": "cryptography-51.0.1.dist-info/licenses/LICENSE.BSD"
+    },
+    {
       "name": "FullCalendar Standard",
       "license": "MIT",
       "source": "https://github.com/fullcalendar/fullcalendar/releases/tag/v7.1.5",
