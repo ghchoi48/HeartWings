@@ -208,3 +208,47 @@ class LivePageTests(unittest.IsolatedAsyncioTestCase):
                 user.find('DB 열기').click()
                 await user.should_see('2 / 4', retries=100)
                 client.delete()
+
+    async def test_authenticated_legacy_update(self):
+        from nicegui import ui
+        from nicegui.testing import user_simulation
+        from maeumnarae.application import register_page
+
+        with TemporaryDirectory() as folder, patch(
+                'maeumnarae.views.shell.update_notification.fetch_update', return_value=None):
+            path = Path(folder) / 'old.db'
+            live.open_live_database('1234', path, create=True, legacy=True, onboarding=True).lock()
+            async with user_simulation() as user:
+                register_page(path)
+                client = await user.open('/')
+                user.find(kind=ui.input, content='DB 비밀번호').type('wrong')
+                user.find(kind=ui.button, content='DB 열기').click()
+                await user.should_see('파일 상태', retries=100)
+                await user.should_not_see('마음나래 보안 시스템 업데이트')
+                user.find(kind=ui.input, content='DB 비밀번호').type('1234')
+                user.find(kind=ui.button, content='DB 열기').click()
+                await user.should_see('마음나래 보안 시스템 업데이트', retries=100)
+                user.find(kind=ui.button, content='나중에 진행').click()
+                await user.should_see('2 / 4', retries=100)
+                self.assertFalse(live.slots_path(path).exists())
+                client.delete()
+                client = await user.open('/')
+                user.find(kind=ui.input, content='DB 비밀번호').type('1234')
+                user.find(kind=ui.button, content='DB 열기').click()
+                await user.should_see('마음나래 보안 시스템 업데이트', retries=100)
+                user.find(kind=ui.button, content='보안 시스템 업데이트').click()
+                document = (await user.download.next(timeout=15)).content
+                code = next(e.text for e in client.elements.values()
+                            if isinstance(e, ui.label) and len(e.text.split('-')) == 14)
+                self.assertFalse(live.slots_path(path).exists())
+                upload = next(iter(user.find(kind=ui.upload, content='저장한 복구 파일 확인').elements))
+                response = await user.http_client.post(upload.props['url'], files={'file': ('saved.json', document)})
+                self.assertEqual(response.status_code, 200)
+                await user.should_not_see(code, retries=100)
+                user.find(kind=ui.input, content='기록한 복구 키').type(code)
+                user.find(kind=ui.button, content='복구 키 확인 및 업데이트 완료').click()
+                await user.should_see('2 / 4', retries=150)
+                client.delete()
+                live.open_live_database(code, path, recovery=True).lock()
+                live.open_live_database('1234', path).lock()
+                self.assertTrue((live._archive(path) / 'previous.db').is_file())

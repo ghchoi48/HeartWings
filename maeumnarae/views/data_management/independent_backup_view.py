@@ -1,4 +1,4 @@
-"""Independent backup dialog, hidden from product routes until restore is ready."""
+"""Full and partial encrypted backups with verified credentials."""
 
 from uuid import uuid4
 
@@ -11,7 +11,13 @@ from maeumnarae.services.data_management.backup_container import MAX_CONTAINER_B
 from maeumnarae.services.data_management.backup_io import BackupOperation, BackupWorkspace, copy_file
 from maeumnarae.views.data_management.backup_download import deliver_backup
 
-LABELS = {'full': '전체 DB', 'personal': '개인 데이터', 'counseling_school': '상담 데이터'}
+PARTIAL = {'personal': '사용자 개인 데이터', 'counseling_school': '상담·학교 데이터'}
+LABELS = {'full': '전체 데이터', **PARTIAL}
+SCOPE = {
+    'full': '개인 설정과 상담 자료, 첨부파일, 녹음을 모두 포함합니다.',
+    'personal': '개인 일정, 할 일, 상담교사 이름과 연동 정보를 포함합니다.',
+    'counseling_school': '명부, 상담 기록, 첨부파일, 녹음과 학교 정보를 포함합니다. 개인 설정과 할 일은 제외됩니다.',
+}
 
 
 def _prepare_download(path, download):
@@ -30,31 +36,48 @@ class IndependentBackupView:
         self.working = self.disposed = False
         self.operation = None
         self.recovery_code = None
-        with ui.dialog().props('persistent') as self.dialog, ui.card().classes('w-full max-w-md gap-3 max-h-[90vh] overflow-auto'):
-            ui.label('백업 파일 저장').classes('text-xl font-bold')
-            self.kind = ui.select(LABELS, value=kind, label='백업할 데이터').props('outlined').classes('w-full')
-            ui.label('나중에 백업 파일을 열 때 필요한 비밀번호입니다. 별도의 백업 비밀번호를 권장합니다.')
+        self.default_kind = kind
+        with ui.dialog().props('persistent') as self.dialog, ui.card().classes(
+                'w-full max-w-xl rounded-2xl p-5 sm:p-6 gap-3 max-h-[90vh] overflow-auto'):
+            with ui.row().classes('items-center gap-2'):
+                ui.icon('inventory_2', color='primary', size='25px')
+                self.heading = ui.label().classes('text-xl font-bold')
+            ui.separator()
+            with ui.column().classes('w-full gap-1') as self.scope:
+                ui.label('백업할 데이터').classes('font-semibold')
+                self.kind = ui.radio(LABELS, value=kind).props('dense').classes('gap-2')
+                ui.separator().classes('mt-2')
+            ui.label('백업 파일 보호 방식').classes('font-semibold')
+            self.reuse = ui.radio({False: '별도의 백업 비밀번호 설정', True: '현재 마음나래 비밀번호 사용'},
+                                  value=False).props('dense').classes('gap-2')
+            self.warning = ui.label('현재 비밀번호를 입력하세요. 같은 비밀번호가 유출되면 현재 자료와 백업이 함께 위험해집니다.').classes('text-sm')
             self.password = ui.input('백업 비밀번호 (12글자 이상)', password=True, password_toggle_button=True).props(
-                'outlined autofocus autocomplete=off').classes('w-full')
+                'outlined rounded autofocus autocomplete=off').classes('w-full')
             self.repeat = ui.input('백업 비밀번호 확인', password=True, password_toggle_button=True).props(
-                'outlined autocomplete=off').classes('w-full')
-            with ui.expansion('추가 보호 설정').classes('w-full') as self.options:
-                self.reuse = ui.checkbox('현재 마음나래 비밀번호 사용', on_change=self.reuse_changed)
-                ui.label('이 옵션을 선택하면 현재 비밀번호를 다시 입력해 주세요. 같은 비밀번호가 유출되면 현재 데이터와 백업이 함께 위험해질 수 있습니다.').classes('text-sm')
-                self.recovery = ui.checkbox('이 백업 전용 복구 키 만들기', on_change=self.recovery_changed)
-                with ui.column().classes('w-full') as self.recovery_area:
-                    ui.label('이 복구 키는 이번 백업에만 사용할 수 있습니다. 이전 백업의 복구 키도 보관해 주세요. 새 키를 따로 기록하고 다시 입력해 주세요.')
-                    self.shown = ui.label().classes('break-all select-all')
-                    self.confirm = ui.input('기록한 백업 복구 키', password=True, password_toggle_button=True).props(
-                        'outlined autocomplete=off').classes('w-full')
-                self.recovery_area.set_visibility(False)
-            ui.label('비밀번호와 복구 키를 모두 잃으면 백업을 열 수 없습니다. 백업 파일과 따로 보관해 주세요.').classes('text-sm')
+                'outlined rounded autocomplete=off').classes('w-full')
+            ui.separator()
+            self.recovery = ui.checkbox('이 백업 전용 복구 키 만들기').props('dense')
+            ui.label('비밀번호를 잊었을 때 이 파일을 열 수 있습니다. 키는 백업 파일과 따로 보관하세요.').classes('text-sm')
+            with ui.column().classes('w-full gap-2') as self.recovery_area:
+                ui.label('아래 키를 기록한 뒤 다시 입력해 주세요. 창을 닫으면 다시 볼 수 없습니다.').classes('text-sm')
+                self.shown = ui.label().classes('w-full break-all select-all font-mono')
+                self.confirm = ui.input('기록한 백업 복구 키', password=True, password_toggle_button=True).props(
+                    'outlined rounded autocomplete=off').classes('w-full')
+            with ui.column().classes('w-full app-primary-soft rounded-xl p-3 gap-1 text-sm'):
+                self.summary = ui.label().classes('font-semibold')
+                self.details = ui.label()
+                self.protection = ui.label()
             self.progress = ui.label().props('role=status').classes('text-sm')
-            with ui.row().classes('w-full justify-end gap-2'):
-                self.cancel_job = ui.button('작업 취소', on_click=self.cancel_operation).props('flat')
-                self.cancel_job.set_visibility(False)
-                self.close_button = ui.button('닫기', on_click=self.close).props('flat')
-                self.save_button = ui.button('백업 파일 저장', icon='save', on_click=self.save)
+            self.cancel_job = ui.button('작업 취소', on_click=self.cancel_operation).props('flat')
+            self.cancel_job.set_visibility(False)
+            self.save_button = ui.button('백업 파일 저장', icon='download', on_click=self.save).props(
+                'unelevated rounded').classes('w-full')
+            self.close_button = ui.button('닫기', on_click=self.close).props('flat rounded').classes('w-full')
+        self.kind.on_value_change(self.refresh)
+        self.reuse.on_value_change(self.reuse_changed)
+        self.recovery.on_value_change(self.recovery_changed)
+        for field in (self.password, self.repeat, self.confirm):
+            field.on_value_change(self.refresh)
         self.controls = [self.kind, self.password, self.repeat, self.reuse, self.recovery, self.confirm,
                          self.close_button, self.save_button]
         self.dialog.on('hide', self.clear)
@@ -70,11 +93,29 @@ class IndependentBackupView:
         self.recovery.value = self.reuse.value = False
         self.recovery_area.set_visibility(False)
 
+    def refresh(self):
+        kind = self.kind.value
+        if kind not in LABELS:
+            return
+        self.summary.set_text('백업 설정 요약 · ' + LABELS[kind])
+        self.details.set_text(SCOPE[kind])
+        protection = '현재 비밀번호' if self.reuse.value else '별도 비밀번호'
+        if self.recovery.value:
+            protection += ' + 백업 전용 복구 키'
+        self.protection.set_text('독립적인 256비트 암호화 키 · ' + protection)
+        self.warning.set_visibility(self.reuse.value)
+        self.repeat.set_visibility(not self.reuse.value)
+        password = self.password.value or ''
+        self.save_button.set_enabled(not self.working and len(password) >= 12
+                                     and (self.reuse.value or password == self.repeat.value)
+                                     and (not self.recovery.value or bool(self.confirm.value)))
+
     def reuse_changed(self):
         self.password.set_label('현재 마음나래 비밀번호 (12글자 이상)' if self.reuse.value else '백업 비밀번호 (12글자 이상)')
         self.password.value = self.repeat.value = ''
         self.password.update()
         self.repeat.update()
+        self.refresh()
 
     def recovery_changed(self):
         self.recovery_code = km.generate_recovery_key() if self.recovery.value else None
@@ -82,11 +123,18 @@ class IndependentBackupView:
         self.confirm.value = ''
         self.confirm.update()
         self.recovery_area.set_visibility(bool(self.recovery.value))
+        self.refresh()
 
-    def open(self):
+    def open(self, kind=None):
         if not self.working and not self.is_busy():
             self.clear()
-            self.options.close()
+            kind = kind or self.default_kind
+            partial = kind != 'full'
+            self.kind.set_options(PARTIAL if partial else {'full': LABELS['full']}, value=kind)
+            self.scope.set_visibility(partial)
+            self.heading.set_text('부분 백업 생성' if partial else '전체 백업 생성')
+            self.save_button.set_text('부분 백업 생성' if partial else '백업 파일 저장')
+            self.refresh()
             self.progress.set_text('')
             self.dialog.open()
 
@@ -116,7 +164,7 @@ class IndependentBackupView:
         password, code = self.password.value or '', self.recovery_code
         try:
             km._password_bytes(password, new=True)
-            if password != self.repeat.value:
+            if not self.reuse.value and password != self.repeat.value:
                 raise ValueError('백업 비밀번호와 확인 값이 일치하는지 확인해 주세요.')
             if self.recovery.value and (not code or km._recovery_bytes(code) != km._recovery_bytes(self.confirm.value)):
                 raise ValueError('기록한 백업 복구 키를 다시 확인해 주세요.')
@@ -173,6 +221,7 @@ class IndependentBackupView:
                 self.clear()
                 for control in self.controls:
                     control.enable()
+                self.refresh()
                 self.set_busy(False)
                 self.update_progress()
                 self.on_change()

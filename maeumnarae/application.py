@@ -8,6 +8,7 @@ from nicegui import app, native, run, ui
 from maeumnarae.repositories.settings.onboarding_repo import OnboardingRepository
 from maeumnarae.repositories.settings.school_settings_repo import SchoolSettingsRepository
 from maeumnarae.views.shell.onboarding_view import OnboardingView
+from maeumnarae.views.shell.security_update_view import show_security_update
 
 from maeumnarae.core.database import DatabaseError, default_database_path
 from maeumnarae.core.live_database import offers_recovery_unlock, is_new_target, open_live_database, rotation_pending
@@ -345,7 +346,7 @@ def register_page(path: Path, *, native_window: bool = False, keyslots: bool = F
                         button.props('loading')
                         try:
                             def open_database():
-                                database = open_live_database(secret, path, legacy=not keyslots,
+                                database = open_live_database(secret, path, legacy=True,
                                     recovery=recovery, initialize=initialize_app_database)
                                 step = OnboardingRepository(database).get()
                                 settings = SchoolSettingsRepository(database).get()
@@ -360,12 +361,20 @@ def register_page(path: Path, *, native_window: bool = False, keyslots: bool = F
                             button.props(remove='loading')
                             busy = False
                         password.value = ''
-                        if step and step != 'complete':
+                        def enter(opened):
+                            if step and step != 'complete':
+                                root.clear()
+                                with root:
+                                    OnboardingView(path, start, opened, step, settings).build()
+                            else:
+                                start(opened)
+
+                        if database.uses_keyslots:
+                            enter(database)
+                        else:
                             root.clear()
                             with root:
-                                OnboardingView(path, start, database, step, settings).build()
-                        else:
-                            start(database)
+                                show_security_update(database, enter)
 
                     button = ui.button('DB 열기', icon='lock_open', on_click=unlock).classes('w-full')
                     password.on('keydown.enter', unlock)

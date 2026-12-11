@@ -248,7 +248,8 @@ def issue_recovery_material(password):
     return data, document, code
 
 
-def _prepare(work, live, password, create, school, onboarding, recovery_material=None, seed=None):
+def _prepare(work, live, password, create, school, onboarding, recovery_material=None, seed=None,
+             *, enroll=False):
     source_path = live.path
     old_hash = None
     size = 0 if create else source_path.stat().st_size
@@ -296,6 +297,11 @@ def _prepare(work, live, password, create, school, onboarding, recovery_material
             _integrity(target)
         # Apply supported application schema upgrades only to the verified candidate.
         candidate.initialize()
+        if enroll:
+            ctx = dict(db_id=info.db_id, generation=info.generation)
+            code = km.generate_recovery_key()
+            data = km.change_slot(data, dek, 'recovery', code, **ctx)
+            info = km.inspect_key_file(data)
     with candidate.session(write=True) as con:
         con.execute(_BIND_SQL)
         con.execute("INSERT INTO hw_key_binding VALUES (1,?,?,?,?,?)", _binding(info))
@@ -315,6 +321,8 @@ def _prepare(work, live, password, create, school, onboarding, recovery_material
                                     "slots": hashlib.sha256(data).hexdigest()}), encoding="ascii")
     _sync(manifest)
     _record(work, "prepared")
+    if enroll and not create:
+        return km.export_recovery_file(data, dek, **ctx), code
 
 
 def _resume(live, password, *, allow_legacy=False, recovery=False):
@@ -451,7 +459,7 @@ def open_live_database(password, path, *, create=False, school=None, onboarding=
             elif _pending(path).exists():
                 if create:
                     raise DatabaseError("보안 설정을 마치려면 다시 열고 비밀번호를 입력해 주세요.")
-                db = _resume(live, password, recovery=recovery)
+                db = _resume(live, password, allow_legacy=True, recovery=recovery)
             elif create != is_new_target(path):
                 raise DatabaseError("데이터 파일 상태가 변경되었습니다. 다시 열어 주세요.")
             elif staged_slots_path(path).exists():

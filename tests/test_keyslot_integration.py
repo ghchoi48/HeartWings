@@ -2,8 +2,9 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import patch
 
-from maeumnarae.core import key_manager as km, live_database as live, slot_management as slots, key_rotation
+from maeumnarae.core import key_manager as km, live_database as live, slot_management as slots, key_rotation, key_migration
 from maeumnarae.core.database import DatabaseError
 from maeumnarae.services.data_management import automatic_backup, backup_files, independent_backup
 
@@ -107,6 +108,45 @@ class IntegrationTests(TestCase):
         with self.assertRaises(DatabaseError):
             self.open(self.password, create=True)
         self.assertFalse(self.path.exists())
+
+    def test_migration_rollback_and_restart(self):
+        db = self.open('1234', create=True, legacy=True)
+        with db.session(write=True) as con:
+            con.execute("INSERT INTO home_todos(title) VALUES('original')")
+        plan, document, code = key_migration.prepare(db)
+        self.addCleanup(plan.close)
+        with self.assertRaises(km.AuthenticationError):
+            key_migration.apply(db, plan, document, km.generate_recovery_key())
+        peer = self.open('1234', legacy=True)
+        with self.assertRaisesRegex(DatabaseError, '다른 창'):
+            key_migration.apply(db, plan, document, code)
+        peer.lock()
+        with db.session(write=True) as con:
+            con.execute("INSERT INTO home_todos(title) VALUES('later')")
+        with self.assertRaisesRegex(DatabaseError, '바뀌'):
+            key_migration.apply(db, plan, document, code)
+        self.assertFalse(live.has_key_files(self.path))
+        plan.close()
+        plan, document, code = key_migration.prepare(db)
+        self.addCleanup(plan.close)
+        move = live._move
+
+        def interrupt(src, dst, **options):
+            if dst == self.path:
+                raise PermissionError()
+            move(src, dst, **options)
+
+        with patch.object(live, '_move', interrupt), self.assertRaises(DatabaseError):
+            key_migration.apply(db, plan, document, code)
+        self.assertTrue(db.is_locked)
+        self.assertFalse(live.is_new_target(self.path))
+        with self.assertRaises((DatabaseError, km.KeyManagerError)):
+            self.open('wrong', legacy=True)
+        reopened = self.open('1234', legacy=True)
+        slots.verify_recovery(reopened, code)
+        with reopened.session() as con:
+            self.assertEqual([r[0] for r in con.execute('SELECT title FROM home_todos ORDER BY id')],
+                             ['original', 'later'])
 
     def test_damage_never_reinitializes(self):
         self.open(self.password, create=True).lock()
