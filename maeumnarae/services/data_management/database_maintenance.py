@@ -17,6 +17,7 @@ from maeumnarae.core.database import Database, DatabaseError, SCHEMA_VERSION, LE
 
 def reset_counseling_data(database: Database) -> None:
     """학교·개인 설정을 보존하고 명부와 상담 관련 데이터를 한 트랜잭션으로 삭제한다."""
+    _check_reset_supported(database)
     with database._session_lock:
         with database.session(write=True) as connection:
             # 참조하는 기록부터 삭제하여 외래 키 검사를 유지한다.
@@ -38,6 +39,7 @@ def reset_counseling_data(database: Database) -> None:
 
 def soft_reset_database(database: Database, counselor_name: str) -> None:
     """상담 기록을 보존하고 인수인계 대상 설정만 초기화한다."""
+    _check_reset_supported(database)
     name = counselor_name.strip()
     if not name or len(name) > 100 or '\x00' in name:
         raise ValueError('새 상담교사 이름을 1~100자로 입력해 주세요.')
@@ -61,8 +63,14 @@ def soft_reset_database(database: Database, counselor_name: str) -> None:
         database.lock()
 
 
+def _check_reset_supported(database):
+    if database.uses_keyslots:
+        raise DatabaseError('이 데이터의 초기화는 보안 백업 기능이 준비된 후 사용할 수 있습니다.')
+
+
 def reset_database(database: Database) -> None:
     """사용 중인 작업을 마친 후 DB를 삭제하고 기존 인스턴스의 접근을 차단한다."""
+    _check_reset_supported(database)
     with database._session_lock:
         try:
             connection = database._connect()
@@ -124,8 +132,6 @@ def _snapshot(database: Database, destination: Path, *, allow_legacy: bool = Fal
         snapshot = database.backup_database(destination)
         target = snapshot._connect()
         source.backup(target, pages=256, progress=(lambda *_: operation.check()) if operation else None)
-        if database.uses_keyslots:
-            target.execute('DROP TABLE hw_key_binding')
         target.close()
         target = None
         if operation:

@@ -9,7 +9,9 @@ from maeumnarae.repositories.settings.onboarding_repo import OnboardingRepositor
 from maeumnarae.repositories.settings.school_settings_repo import SchoolSettingsRepository
 from maeumnarae.views.shell.onboarding_view import OnboardingView
 
-from maeumnarae.core.database import Database, DatabaseError, default_database_path
+from maeumnarae.core.database import DatabaseError, default_database_path
+from maeumnarae.core.live_database import offers_recovery_unlock, is_new_target, open_live_database
+from maeumnarae.views.settings.recovery_settings_view import build_forgot_password
 from maeumnarae.services.data_management.database_maintenance import initialize_app_database
 from maeumnarae.repositories.journals.counseling_repo import CounselingRepository
 from maeumnarae.repositories.students.student_repo import StudentRepository
@@ -21,7 +23,7 @@ from maeumnarae.core.app_fonts import register_fonts
 from maeumnarae.views.shell.update_notification import StartupUpdateCheck
 
 
-def register_page(path: Path, *, native_window: bool = False) -> None:
+def register_page(path: Path, *, native_window: bool = False, keyslots: bool = False) -> None:
     """페이지마다 비밀번호를 입력받는다. 전역으로 잠금 해제된 저장소를 공유하지 않는다."""
     register_fonts()
 
@@ -48,7 +50,7 @@ def register_page(path: Path, *, native_window: bool = False) -> None:
                          '<script src="/calendar-v7/fullcalendar.global.js"></script>'
                          '<script src="/calendar-v7/themes/breezy/global.js"></script>'
                          '<script src="/calendar-v7/locales-all/global.js"></script>')
-        first_run = not path.exists()
+        first_run = is_new_target(path)
         ui.colors(primary=DEFAULT_PRIMARY, secondary='#64748b')
         ui.add_css('''
             .app-calendar {
@@ -291,9 +293,11 @@ def register_page(path: Path, *, native_window: bool = False) -> None:
 
             async def lock_database():
                 from maeumnarae.views.journals.attachment_preview import close_previews
-                close_previews(ui.context.client)
-                await run.io_bound(database.lock)
-                ui.navigate.to('/')
+                try:
+                    close_previews(ui.context.client)
+                finally:
+                    await run.io_bound(database.lock)
+                    ui.navigate.to('/')
 
             AppLayout(StudentRepository(database), CounselingRepository(database),
                       ReportingRepository(database), on_lock=lock_database,
@@ -307,13 +311,18 @@ def register_page(path: Path, *, native_window: bool = False) -> None:
 
         with root:
             if first_run:
-                OnboardingView(path, start).build()
+                OnboardingView(path, start, keyslots=keyslots).build()
             else:
                 with ui.card().classes('w-full max-w-md m-auto p-8 rounded-2xl'):
                     ui.icon('lock_outline', size='40px').classes('text-primary')
                     ui.label('학생들의 이야기를 안전하게').classes('text-xl font-bold')
-                    ui.label('상담 DB 비밀번호를 입력해 주세요.').classes('text-slate-500')
                     password = ui.input('DB 비밀번호', password=True, password_toggle_button=True).props('outlined').classes('w-full')
+                    use_recovery = None
+                    if offers_recovery_unlock(path):
+                        def change_method(event):
+                            password.value = ''
+                            password.set_label('복구 키' if event.value else 'DB 비밀번호')
+                        use_recovery = ui.checkbox('복구 키로 열기', on_change=change_method)
                     busy = False
 
                     async def unlock():
@@ -322,21 +331,24 @@ def register_page(path: Path, *, native_window: bool = False) -> None:
                             return
                         secret = password.value or ''
                         if not secret:
-                            ui.notify('비밀번호를 입력해 주세요.', type='warning')
+                            ui.notify('잠금 해제에 사용할 정보를 입력해 주세요.', type='warning')
                             return
-                        if not path.exists():
+                        if is_new_target(path):
                             ui.navigate.to('/')
                             return
                         busy = True
+                        password.value = ''
+                        recovery = bool(use_recovery and use_recovery.value)
                         button.props('loading')
                         try:
                             def open_database():
-                                database = Database(secret, path)
-                                initialize_app_database(database)
+                                database = open_live_database(secret, path, legacy=not keyslots,
+                                    recovery=recovery, initialize=initialize_app_database)
                                 step = OnboardingRepository(database).get()
                                 settings = SchoolSettingsRepository(database).get()
                                 return database, step, settings
                             database, step, settings = await run.io_bound(open_database)
+                            ui.context.client.on_delete(database.lock)
                         except (DatabaseError, ValueError) as error:
                             ui.notify(str(error), type='negative')
                             password.value = ''
@@ -354,6 +366,7 @@ def register_page(path: Path, *, native_window: bool = False) -> None:
 
                     button = ui.button('DB 열기', icon='lock_open', on_click=unlock).classes('w-full')
                     password.on('keydown.enter', unlock)
+                    build_forgot_password(path)
         ui.timer(0.5, update_check.check, once=True)
 
 
@@ -361,6 +374,7 @@ def main() -> None:
     """기본은 네이티브 창. --browser로 브라우저 모드를 선택한다."""
     parser = argparse.ArgumentParser(description='마음나래 상담 관리')
     parser.add_argument('--db', type=Path, default=default_database_path())
+    parser.add_argument('--keyslots', action='store_true', help='새 DB에 보안 설정 사용 (시험용)')
     parser.add_argument('--port', type=int, default=None, help='생략 시 네이티브는 빈 포트, 브라우저는 8080')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--native', dest='native', action='store_true', help='데스크톱 창으로 실행 (기본)')
@@ -374,7 +388,7 @@ def main() -> None:
     if args.native:
         configure_native(args.db.parent / 'window-settings.json')
     port = args.port if args.port is not None else native.find_open_port() if args.native else 8080
-    register_page(args.db, native_window=args.native)
+    register_page(args.db, native_window=args.native, keyslots=args.keyslots)
     ui.run(title='마음나래', favicon=str(ICON_PATH), host='127.0.0.1', port=port,
            native=args.native, window_size=(1440, 1000) if args.native else None,
            reload=not args.native and not getattr(sys, 'frozen', False), language='ko-KR',

@@ -100,8 +100,8 @@ def build_settings(display: DisplaySettings | None = None,
                     with settings_card('자동 잠금', 'timer',
                                        '일정 시간 조작이 없으면 DB를 잠급니다.', '즉시 적용'):
                         auto_lock.build_controls()
-                with settings_card('비밀번호 설정', 'lock_outline',
-                                   '상담 기록을 보호하는 비밀번호를 관리하세요.', 'DB 비밀번호'):
+                with settings_card('보안 설정', 'lock_outline',
+                                   '상담 기록을 여는 방법을 관리하세요.'):
                     if database is not None:
                         build_password_settings(database)
             with ui.tab_panel('db').classes('p-0'):

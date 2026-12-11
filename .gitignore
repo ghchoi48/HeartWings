@@ -34,6 +34,8 @@
 !/tests/
 /tests/*
 !/tests/test_key_manager.py
+!/tests/test_live_database.py
+!/tests/test_slot_management.py
 
 # Keep packaging inputs; local audits, tests, and validation reports are not build inputs.
 /packaging/*

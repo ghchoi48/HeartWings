@@ -1,6 +1,7 @@
 """SQLCipher 연결, 트랜잭션 및 스키마 관리. 평문 SQLite 대체는 금지한다."""
 
 import os
+import hashlib
 import hmac
 import sys
 from contextlib import contextmanager
@@ -8,6 +9,7 @@ from importlib import import_module
 from pathlib import Path
 from threading import Lock, RLock
 from weakref import WeakValueDictionary
+from maeumnarae.core import key_manager
 from maeumnarae.core.models import SchoolSettings, current_school_year
 
 SCHEMA_VERSION = 9
@@ -539,9 +541,9 @@ class Database:
         self.path = Path(path) if path is not None else default_database_path()
         self._legacy_secret = None
         self._dek = None
-        self._backup_secret = None
         self._process_lease = None
         self._binding = None
+        self._slot_file = None
         self._existing_only = False
         with _states_lock:
             key = os.path.normcase(str(self.path.resolve()))
@@ -574,10 +576,9 @@ class Database:
     def backup_database(self, path):
         if self.is_locked:
             raise DatabaseOpenError('DB를 다시 열어 주세요.')
-        secret = self._backup_secret or self._legacy_secret
-        if not secret:
-            raise DatabaseError('백업 자격을 확인할 수 없습니다.')
-        return Database(secret, path)
+        if self.uses_keyslots:
+            raise DatabaseError('이 데이터의 백업은 보안 백업 기능이 준비된 후 사용할 수 있습니다.')
+        return Database(self._legacy_secret, path)
 
     @classmethod
     def open_backup(cls, password, path):
@@ -605,6 +606,12 @@ class Database:
             raise DatabaseOpenError('DB가 잠겨 있습니다. 비밀번호를 입력해 다시 열어 주세요.')
         connection = None
         try:
+            if self._slot_file is not None:
+                if not self._slot_file.is_file():
+                    raise DatabaseOpenError('보안 설정 파일이 없습니다. 복구 자료를 확인해 주세요.')
+                data = key_manager.read_key_file(self._slot_file)
+                if hashlib.sha256(data).digest() != self._binding[-1]:
+                    raise DatabaseOpenError('보안 설정 파일이 변경되었습니다. 다시 열어 주세요.')
             self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             if self._existing_only:
                 connection = self.driver.connect(self.path.absolute().as_uri() + '?mode=rw', uri=True,
@@ -623,15 +630,16 @@ class Database:
             connection.execute('SELECT count(*) FROM sqlite_master').fetchone()
             if self._binding is not None:
                 rows = connection.execute(
-                    'SELECT db_id,generation,revision,recovery_slot,digest FROM hw_key_binding'
+                    'SELECT id,db_id,generation,revision,recovery_slot,digest FROM hw_key_binding'
                 ).fetchmany(2)
-                if rows != [self._binding]:
+                if (rows != [(1, *self._binding)] or
+                        connection.execute('PRAGMA user_version').fetchone()[0] != SCHEMA_VERSION):
                     raise DatabaseOpenError('보안 설정과 데이터가 일치하지 않습니다.')
             connection.execute('PRAGMA foreign_keys = ON')
             connection.execute('PRAGMA temp_store = MEMORY')
             connection.row_factory = self.driver.Row
             return connection
-        except (self.driver.DatabaseError, OSError):
+        except (self.driver.DatabaseError, OSError, key_manager.KeyManagerError):
             if connection is not None:
                 connection.close()
             raise DatabaseOpenError('DB를 열 수 없습니다. 비밀번호, 파일 상태와 접근 권한을 확인하세요.') from None
@@ -663,15 +671,17 @@ class Database:
     def lock(self) -> None:
         """진행 중인 트랜잭션 완료 후 키 참조를 해제하고 이후 DB 접근을 차단한다."""
         with self._session_lock:
-            self._legacy_secret = self._dek = self._backup_secret = None
+            self._legacy_secret = self._dek = None
             self._process_lease = None
 
     def change_password(self, current_password: str, new_password: str) -> None:
-        """SQLCipher의 자체 rekey 트랜잭션으로 키를 바꾸고 성공 후 메모리 키를 갱신한다."""
-        validate_new_password(new_password)
+        """운영 형식에 맞는 변경을 수행한 뒤 새 자격을 확인한다."""
         with self._session_lock:
             if self.uses_keyslots:
-                raise DatabaseError('보안 업데이트된 데이터의 비밀번호 변경은 다음 단계에서 지원합니다.')
+                from maeumnarae.core.slot_management import change_password
+                change_password(self, current_password, new_password)
+                return
+            validate_new_password(new_password)
             if self._legacy_secret is None:
                 raise DatabaseOpenError('DB가 잠겨 있습니다. 비밀번호를 입력해 다시 열어 주세요.')
             if not hmac.compare_digest(current_password.encode('utf-8'), self._legacy_secret.encode('utf-8')):

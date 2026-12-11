@@ -1,0 +1,209 @@
+import subprocess
+import sys
+import unittest
+import asyncio
+from contextlib import redirect_stdout
+from io import StringIO
+from unittest.mock import patch
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from maeumnarae.core import live_database as live
+from maeumnarae.core.database import DatabaseError
+from maeumnarae import cli
+
+
+class LiveDatabaseTests(unittest.TestCase):
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name) / '상담 시험.db'
+        self.password = 'synthetic password'
+
+    def open(self, **kwargs):
+        db = live.open_live_database(self.password, self.path, **kwargs)
+        self.addCleanup(db.lock)
+        return db
+
+    def test_binding_checked_on_every_connection(self):
+        db = self.open(create=True)
+        with db.session(write=True) as con:
+            con.execute('UPDATE hw_key_binding SET revision=revision+1')
+        with self.assertRaises(DatabaseError), db.session():
+            pass
+        with self.assertRaises(DatabaseError):
+            self.open()
+
+    def test_unsupported_schema_and_other_slots_are_preserved(self):
+        db = self.open(create=True)
+        original = live.slots_path(self.path).read_bytes()
+        other, _ = live.km.create_key_file(self.password)
+        live.slots_path(self.path).write_bytes(other)
+        with self.assertRaises(DatabaseError), db.session(write=True):
+            pass
+        with self.assertRaises(DatabaseError):
+            self.open()
+        self.assertEqual(live.slots_path(self.path).read_bytes(), other)
+        live.slots_path(self.path).write_bytes(original)
+        with db.session(write=True) as con:
+            con.execute('PRAGMA user_version=100')
+        with self.assertRaises(DatabaseError):
+            self.open()
+        self.assertEqual(live.slots_path(self.path).read_bytes(), original)
+
+    def test_recovery_confirmation_precedes_publication(self):
+        data, document, code = live.issue_recovery_material(self.password)
+        saved = self.path.with_suffix('.recovery')
+        saved.write_bytes(document)
+        for invalid in ((data, b'{}', code), (data, saved.read_bytes(), 'incorrect')):
+            with self.assertRaises(ValueError):
+                self.open(create=True, recovery_material=invalid)
+            self.assertTrue(live.is_new_target(self.path))
+        self.open(create=True, recovery_material=(data, saved.read_bytes(), code)).lock()
+        recovered = live.open_live_database(code, self.path, recovery=True)
+        with recovered.session() as con:
+            self.assertEqual(con.execute('SELECT COUNT(*) FROM students').fetchone()[0], 0)
+        recovered.lock()
+
+    def test_resume_interrupted_new_publication(self):
+        move = live._move
+        def interrupt(source, destination, **kwargs):
+            if destination == self.path:
+                raise OSError('interrupted')
+            move(source, destination, **kwargs)
+        with patch.object(live, '_move', interrupt), self.assertRaises(DatabaseError):
+            self.open(create=True)
+        self.assertFalse(self.path.exists())
+        self.assertFalse(live.is_new_target(self.path))
+        with self.assertRaises(ValueError):
+            live.open_live_database('incorrect', self.path)
+        journal_phase = live._pending(self.path) / 'phase'
+        saved = journal_phase.read_bytes()
+        journal_phase.write_bytes(b'unknown')
+        with self.assertRaises(DatabaseError):
+            self.open()
+        self.assertFalse(self.path.exists())
+        journal_phase.write_bytes(saved)
+        self.open().lock()
+        self.assertTrue(self.path.is_file())
+
+    def run_cli(self, argv, inputs, *, terminal=False):
+        output = StringIO()
+        with patch.object(sys, 'argv', ['init_db.py', '--db', str(self.path), *argv]), \
+                patch.object(cli, 'getpass', side_effect=inputs), redirect_stdout(output), \
+                patch.object(output, 'isatty', return_value=terminal):
+            result = cli.main()
+        self.assertNotIn(self.password, output.getvalue())
+        return result
+
+    def test_cli_creation_unlock_and_empty_file(self):
+        self.assertEqual(self.run_cli(['--keyslots'], [self.password] * 2), 0)
+        self.assertEqual(self.run_cli([], ['incorrect']), 1)
+        self.assertEqual(self.run_cli([], [self.password]), 0)
+        slots = live.slots_path(self.path)
+        slots.unlink()
+        contents = self.path.read_bytes()
+        self.assertEqual(self.run_cli([], [self.password]), 1)
+        self.assertEqual(self.path.read_bytes(), contents)
+        self.path = self.path.with_suffix('.empty')
+        self.path.touch()
+        self.assertEqual(self.run_cli([], [self.password]), 1)
+        self.assertEqual(self.path.stat().st_size, 0)
+
+    def test_cli_legacy_keeps_short_password_and_format(self):
+        self.assertEqual(self.run_cli([], ['1234'] * 2), 0)
+        self.assertEqual(self.run_cli([], ['1234']), 0)
+        self.assertFalse(live.has_key_files(self.path))
+
+    def test_cli_recovery_file_roundtrip(self):
+        code = live.km.generate_recovery_key()
+        recovery_file = self.path.with_suffix('.recovery')
+        with patch.object(live.km, 'generate_recovery_key', return_value=code):
+            status = self.run_cli(['--keyslots', '--recovery-file', str(recovery_file)],
+                                  [self.password, self.password, code], terminal=True)
+        self.assertEqual(status, 0)
+        self.assertTrue(recovery_file.is_file())
+        self.assertEqual(self.run_cli(['--recovery'], [code]), 0)
+
+    def test_idle_timeout_releases_live_handle(self):
+        from maeumnarae.views.shell.auto_lock import AutoLock
+        from maeumnarae.core.settings_store import SettingsStore
+        db = self.open(create=True)
+        async def lock():
+            db.lock()
+        timer = AutoLock(SettingsStore(None), lock, clock=lambda: 0)
+        timer.clock = lambda: timer.minutes * 60
+        asyncio.run(timer.tick())
+        with self.assertRaises(DatabaseError), db.session():
+            pass
+
+    def test_missing_member_never_recreates_pair(self):
+        self.open(create=True).lock()
+        self.path.unlink()
+        slots = live.slots_path(self.path)
+        original = slots.read_bytes()
+        for create in (True, False):
+            with self.assertRaises(DatabaseError):
+                self.open(create=create)
+        self.assertEqual(slots.read_bytes(), original)
+        self.assertFalse(self.path.exists())
+
+    def test_process_lease_lasts_until_both_clients_lock(self):
+        first = self.open(create=True)
+        second = self.open()
+        first.lock()
+        with self.assertRaises(DatabaseError), first.session():
+            pass
+        script = """
+import sys
+from pathlib import Path
+from maeumnarae.core.live_database import open_live_database
+from maeumnarae.core.database import DatabaseError
+try:
+    open_live_database('synthetic password', Path(sys.argv[1])).lock()
+except DatabaseError as error:
+    if '다른 프로그램' in str(error):
+        sys.exit(3)
+    raise
+"""
+        def attempt():
+            return subprocess.run([sys.executable, '-c', script, str(self.path)],
+                                  capture_output=True, timeout=30).returncode
+        self.assertEqual(attempt(), 3)
+        second.lock()
+        self.assertEqual(attempt(), 0)
+
+
+class LivePageTests(unittest.IsolatedAsyncioTestCase):
+    async def test_onboarding_and_unlock(self):
+        from nicegui import ui
+        from nicegui.testing import user_simulation
+        from maeumnarae.application import register_page
+
+        with TemporaryDirectory() as folder, patch(
+                'maeumnarae.views.shell.update_notification.fetch_update', return_value=None):
+            path = Path(folder) / 'preview.db'
+            async with user_simulation() as user:
+                register_page(path, keyslots=True)
+                client = await user.open('/')
+                secret = 'synthetic password'
+                user.find(kind=ui.input, content='DB 비밀번호').type(secret)
+                user.find('비밀번호 분실에 대비해 복구 키 보관').click()
+                user.find('복구 파일 받기').click()
+                document = (await user.download.next(timeout=10)).content
+                code = next(e.text for e in client.elements.values()
+                            if isinstance(e, ui.label) and len(e.text.split('-')) == 14)
+                upload = next(iter(user.find(kind=ui.upload).elements))
+                response = await user.http_client.post(upload.props['url'], files={'file': ('copy.json', document)})
+                self.assertEqual(response.status_code, 200)
+                user.find(kind=ui.input, content='기록한 복구 키').type(code)
+                user.find('다음').click()
+                await user.should_see('2 / 4', retries=100)
+                self.assertTrue(live.slots_path(path).is_file())
+                client.delete()
+                client = await user.open('/')
+                user.find('복구 키로 열기').click()
+                user.find(kind=ui.input, content='복구 키').type(code)
+                user.find('DB 열기').click()
+                await user.should_see('2 / 4', retries=100)
+                client.delete()

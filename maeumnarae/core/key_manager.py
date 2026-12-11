@@ -315,6 +315,10 @@ def unlock_password(data, password, *, db_id, generation):
     return dek
 
 
+def verify_key_file(data, dek, *, db_id, generation):
+    _authenticate(_parse(data, db_id, generation), dek)
+
+
 def unlock_recovery(data, code, *, db_id, generation):
     doc = _parse(data, db_id, generation)
     dek = _unwrap(doc, _slot(doc, "recovery"), _recovery_bytes(code))
@@ -367,6 +371,26 @@ def open_recovery_file(data, code, *, db_id, generation, slot_id):
     if slot["type"] != "recovery" or slot["slot_id"] != slot_id:
         raise KeyFormatError()
     return _unwrap(doc, slot, _recovery_bytes(code))
+
+
+def recovery_identity(data):
+    """Unauthenticated hints for locating the encrypted binding after unwrapping."""
+    doc = _object(data)
+    _fields(doc, _HEADER | {"slot"})
+    _check_header(doc, doc["db_id"], doc["key_generation"])
+    _check_slot(doc["slot"])
+    if doc["slot"]["type"] != "recovery":
+        raise KeyFormatError()
+    return doc["db_id"], doc["key_generation"], doc["slot"]["slot_id"]
+
+
+def rebuild_from_recovery(data, code, password, *, db_id, generation, slot_id, revision):
+    dek = open_recovery_file(data, code, db_id=db_id, generation=generation, slot_id=slot_id)
+    saved = _object(data)
+    doc = {**_header(saved), "slot_revision": revision + 1}
+    doc["slots"] = [_wrap(doc, "password", _password_bytes(password, new=True), dek), saved["slot"]]
+    doc["backup_context"] = _backup_context(doc, dek, _recovery_bytes(code))
+    return _seal(doc, dek)
 
 
 def read_key_file(path: Path):

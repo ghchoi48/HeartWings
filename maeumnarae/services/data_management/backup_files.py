@@ -8,6 +8,7 @@ from pathlib import Path
 
 from maeumnarae.core.program_info import PROGRAM_VERSION
 from maeumnarae.core.database import Database, DatabaseError, SCHEMA_VERSION
+from maeumnarae.core.live_database import process_lease, is_new_target
 from maeumnarae.core.upload_limits import MAX_BACKUP_BYTES, LEGACY_PARTIAL_BYTES
 from maeumnarae.services.data_management.backup_io import (
     BackupOperation, BackupWorkspace, copy_file, digest, require_space,
@@ -177,6 +178,10 @@ def apply_restore(database, prepared: PreparedRestore, *, operation=None):
                     or prepared.revision != database.shared_write_revision
                     or prepared.target_missing == database.path.exists()):
                 raise DatabaseError('검사 후 현재 DB가 변경되었거나 검사가 만료되었습니다. 다시 검사해 주세요.')
+            if prepared.target_missing:
+                lease = process_lease(database)
+                if not is_new_target(database.path):
+                    raise DatabaseError('기존 보안 설정을 확인해 주세요. 다른 경로에 복원할 수 있습니다.')
             operation.step('검사한 파일 일치 여부 확인 중')
             if digest(prepared.candidate.path, operation) != prepared.checksum:
                 raise DatabaseError('검사한 임시 파일이 변경되었습니다. 다시 검사해 주세요.')

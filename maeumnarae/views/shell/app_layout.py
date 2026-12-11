@@ -146,14 +146,16 @@ class AppLayout:
 
     async def lock_database(self) -> None:
         self.automatic_backup.stop()
-        await self.clear_transcripts()
-        self.calendar_window.stop()
-        invalidate_prints(self.panels['home'].client)
-        if self.on_lock is not None:
-            await self.on_lock()
-        else:
-            await run.io_bound(self.students.database.lock)
-            ui.navigate.to('/')
+        try:
+            await self.clear_transcripts()
+            self.calendar_window.stop()
+            invalidate_prints(self.panels['home'].client)
+        finally:
+            if self.on_lock is not None:
+                await self.on_lock()
+            else:
+                await run.io_bound(self.students.database.lock)
+                ui.navigate.to('/')
 
     async def clear_transcripts(self):
         if self.transcripts.save_task is not None:

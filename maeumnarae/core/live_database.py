@@ -11,6 +11,7 @@ import weakref
 from contextlib import closing, contextmanager
 from itertools import zip_longest
 from pathlib import Path
+from uuid import UUID, uuid4
 
 from maeumnarae.core import key_manager as km
 from maeumnarae.core.database import Database, DatabaseError, DatabaseOpenError, SCHEMA_VERSION
@@ -29,6 +30,10 @@ def _side(path, suffix):
 
 def slots_path(path):
     return _side(path, ".keyslots.json")
+
+
+def staged_slots_path(path):
+    return _side(path, ".keyslots.next")
 
 
 def _pending(path):
@@ -50,9 +55,23 @@ def _safe(path):
 
 
 def is_new_target(path):
-    candidates = (path, slots_path(path), _pending(path), _archive(path),
+    candidates = (path, slots_path(path), staged_slots_path(path), _pending(path), _archive(path),
                   *(_side(path, s) for s in ("-wal", "-shm", "-journal")))
     return not any(os.path.lexists(p) for p in candidates)
+
+
+def has_key_files(path):
+    return any(os.path.lexists(p) for p in (slots_path(path), staged_slots_path(path), _pending(path), _archive(path)))
+
+
+def offers_recovery_unlock(path):
+    if _pending(path).exists() or not slots_path(path).is_file():
+        return False
+    try:
+        _safe(slots_path(path))
+        return km.inspect_key_file(km.read_key_file(slots_path(path))).recovery_slot_id is not None
+    except (DatabaseError, km.KeyManagerError):
+        return False
 
 
 class _Lease:
@@ -74,6 +93,16 @@ class _Lease:
             stream.close()
             raise DatabaseError("다른 프로그램에서 데이터를 사용하고 있습니다. 닫은 뒤 다시 시도해 주세요.") from None
         self._close = weakref.finalize(self, stream.close)
+
+
+def process_lease(database):
+    """Caller holds the path's session lock and keeps the result until access ends."""
+    ref = getattr(database._state, "process_lease", None)
+    lease = ref() if ref else None
+    if lease is None:
+        lease = _Lease(database.path)
+        database._state.process_lease = weakref.ref(lease)
+    return lease
 
 
 def _sync_dir(path):
@@ -118,9 +147,8 @@ def _sync(path):
 
 
 def _record(folder, phase):
-    tmp = folder / "phase.tmp"
-    _safe(tmp)
-    with tmp.open("wb") as stream:
+    with tempfile.NamedTemporaryFile(dir=folder, prefix="phase-", delete=False) as stream:
+        tmp = Path(stream.name)
         stream.write(phase.encode("ascii"))
         stream.flush()
         os.fsync(stream.fileno())
@@ -181,17 +209,29 @@ def _binding(info):
     return (info.db_id, info.generation, info.revision, info.recovery_slot_id, info.digest)
 
 
-def _open_pair(path, data, password):
-    info = km.inspect_key_file(data)
-    dek = km.unlock_password(data, password, db_id=info.db_id, generation=info.generation)
+def _bound_database(path, dek, info):
     db = Database._from_dek(dek, path)
     db._binding = _binding(info)
-    db._connect().close()  # actual page read and binding check, even for an existing handle
-    db._backup_secret = Database._backup_passphrase(password)
+    db._connect().close()
     return db
 
 
-def _prepare(work, live, password, create, school, onboarding):
+def _open_pair(path, data, password, *, recovery=False):
+    info = km.inspect_key_file(data)
+    unlock = km.unlock_recovery if recovery else km.unlock_password
+    dek = unlock(data, password, db_id=info.db_id, generation=info.generation)
+    return _bound_database(path, dek, info)
+
+
+def issue_recovery_material(password):
+    code = km.generate_recovery_key()
+    data, dek = km.create_key_file(password, recovery_key=code)
+    info = km.inspect_key_file(data)
+    document = km.export_recovery_file(data, dek, db_id=info.db_id, generation=info.generation)
+    return data, document, code
+
+
+def _prepare(work, live, password, create, school, onboarding, recovery_material=None):
     source_path = live.path
     old_hash = None
     size = 0 if create else source_path.stat().st_size
@@ -212,7 +252,12 @@ def _prepare(work, live, password, create, school, onboarding):
                 raise DatabaseError(_INVALID)
         _record(work, "backup")
 
-    data, dek = km.create_key_file(password, existing_password=not create)
+    if recovery_material is None:
+        data, dek = km.create_key_file(password, existing_password=not create)
+    else:
+        data, saved_file, confirmed_code = recovery_material
+        info = km.inspect_key_file(data)
+        dek = km.unlock_password(data, password, db_id=info.db_id, generation=info.generation)
     info = km.inspect_key_file(data)
     next_path = work / "next.db"
     candidate = Database._from_dek(dek, next_path, create=True)
@@ -231,6 +276,10 @@ def _prepare(work, live, password, create, school, onboarding):
     with candidate.session(write=True) as con:
         con.execute(_BIND_SQL)
         con.execute("INSERT INTO hw_key_binding VALUES (1,?,?,?,?,?)", _binding(info))
+    if recovery_material is not None:
+        restored = km.open_recovery_file(saved_file, confirmed_code, db_id=info.db_id,
+                                         generation=info.generation, slot_id=info.recovery_slot_id)
+        _bound_database(next_path, restored, info).lock()
     km.save_key_file(work / "slots", data, dek, db_id=info.db_id, generation=info.generation)
     reopened = _open_pair(next_path, data, password)
     with reopened.session() as con:
@@ -239,13 +288,13 @@ def _prepare(work, live, password, create, school, onboarding):
     candidate.lock()
     _sync(next_path)
     manifest = work / "manifest"
-    manifest.write_text(json.dumps({"old": old_hash, "new": _hash(next_path),
+    manifest.write_text(json.dumps({"operation_id": str(uuid4()), "old": old_hash, "new": _hash(next_path),
                                     "slots": hashlib.sha256(data).hexdigest()}), encoding="ascii")
     _sync(manifest)
     _record(work, "prepared")
 
 
-def _resume(live, password):
+def _resume(live, password, *, allow_legacy=False):
     path = live.path
     work = _pending(path)
     slots = slots_path(path)
@@ -256,7 +305,17 @@ def _resume(live, password):
     if len(payload) > 1024:
         raise DatabaseError(_INVALID)
     journal = json.loads(payload)
-    if type(journal) is not dict or journal.keys() != {"old", "new", "slots"}:
+    if type(journal) is not dict:
+        raise DatabaseError(_INVALID)
+    if "operation_id" in journal:
+        identifier = journal.pop("operation_id")
+        if not isinstance(identifier, str) or str(UUID(identifier, version=4)) != identifier:
+            raise DatabaseError(_INVALID)
+    if journal.keys() != {"old", "new", "slots"}:
+        raise DatabaseError(_INVALID)
+    with (work / "phase").open("rb") as stream:
+        phase = stream.read(32)
+    if phase not in (b"prepared", b"original-preserved", b"slots-published", b"database-published", b"verified"):
         raise DatabaseError(_INVALID)
     for key in ("old", "new", "slots"):
         if key == "old" and journal[key] is None:
@@ -270,6 +329,8 @@ def _resume(live, password):
     if hashlib.sha256(data).hexdigest() != journal["slots"]:
         raise DatabaseError(_INVALID)
     old_hash = journal["old"]
+    if old_hash is not None and not allow_legacy:
+        raise DatabaseError("기존 데이터의 보안 업데이트는 아직 지원하지 않습니다.")
     if old_hash is not None:
         if _hash(work / "previous.db") != old_hash:
             raise DatabaseError(_INVALID)
@@ -325,28 +386,49 @@ def _resume(live, password):
     return db
 
 
-def open_live_database(password, path, *, create=False, school=None, onboarding=False):
-    """Explicit create, otherwise authenticate and migrate/resume the existing database."""
+def open_live_database(password, path, *, create=False, school=None, onboarding=False,
+                       recovery_material=None, recovery=False, legacy=False, initialize=None):
+    """Create an explicit new pair, resume its publication, or authenticate an existing pair."""
     path = Path(path).absolute()
     live = Database(password, path)
     with live._session_lock:
         try:
-            for part in (*reversed(path.parents), path, slots_path(path), _pending(path), _archive(path)):
+            for part in (*reversed(path.parents), path, slots_path(path), staged_slots_path(path), _pending(path), _archive(path),
+                         *(_side(path, s) for s in ("-wal", "-shm", "-journal"))):
                 _safe(part)
             path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            ref = getattr(live._state, "process_lease", None)
-            lease = ref() if ref else None
-            if lease is None:
-                lease = _Lease(path)
-                live._state.process_lease = weakref.ref(lease)
-            if _pending(path).exists():
+            lease = process_lease(live)
+            if legacy and not has_key_files(path):
+                if create != is_new_target(path) or recovery:
+                    raise DatabaseError(_INVALID)
+                if not create:
+                    if not path.is_file() or not path.stat().st_size:
+                        raise DatabaseError(_INVALID)
+                    live._existing_only = True
+                    with live.session() as con:
+                        _legacy_schema(con)
+                # Initialize under the lease before exposing a new path to other clients.
+                if initialize:
+                    initialize(live, school, onboarding=onboarding)
+                else:
+                    live.initialize(school, onboarding=onboarding)
+                live._existing_only = True
+                db = live
+            elif _pending(path).exists():
+                if recovery or create:
+                    raise DatabaseError("보안 설정을 마치려면 다시 열고 비밀번호를 입력해 주세요.")
                 db = _resume(live, password)
             elif create != is_new_target(path):
                 raise DatabaseError("데이터 파일 상태가 변경되었습니다. 다시 열어 주세요.")
+            elif staged_slots_path(path).exists():
+                from maeumnarae.core.slot_management import resume_slot_update
+                db = resume_slot_update(path, password, recovery=recovery)
             elif slots_path(path).exists():
-                db = _open_pair(path, km.read_key_file(slots_path(path)), password)
+                db = _open_pair(path, km.read_key_file(slots_path(path)), password, recovery=recovery)
+                with db.session() as connection:
+                    _integrity(connection)
             else:
-                if _archive(path).exists() or (not create and not path.is_file()):
+                if not create or recovery or _archive(path).exists():
                     raise DatabaseError(_INVALID)
                 # Private preparation never changes the live pair. Only a fully verified directory
                 # can become the fixed, restart-visible publication journal.
@@ -354,10 +436,14 @@ def open_live_database(password, path, *, create=False, school=None, onboarding=
                                                  ignore_cleanup_errors=True) as workspace:
                     work = Path(workspace) / "transaction"
                     work.mkdir(mode=0o700)
-                    _prepare(work, live, password, create, school, onboarding)
+                    _prepare(work, live, password, create, school, onboarding, recovery_material)
                     _move(work, _pending(path))
                 db = _resume(live, password)
             db._process_lease = lease
+            if db.uses_keyslots:
+                db._slot_file = slots_path(path)
+                if initialize:
+                    initialize(db)
             return db
         except (km.KeyManagerError, DatabaseError):
             raise
