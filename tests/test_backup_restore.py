@@ -339,9 +339,15 @@ class RestorePageTests(IsolatedAsyncioTestCase):
                         self.assertEqual(export.heading.text, '개인 데이터 백업 생성')
                         await user.should_not_see('백업할 데이터')
                         export.password.value = export.repeat.value = secret
-                        await export.save()
-                        document = (await user.download.next(timeout=10)).content
+                        with patch.object(ui.download, 'from_url') as download:
+                            await export.save()
+                            download.assert_not_called()
                         item, = list_backups(db)
+                        from maeumnarae.views.data_management.backup_history_view import BackupHistoryView
+                        history = BackupHistoryView(db, lambda: view.working, view.apply_busy)
+                        history.build()
+                        await history.export(item)
+                        document = (await user.download.next(timeout=10)).content
                         self.assertEqual(item['kind_code'], 'personal')
                         self.assertRegex(item['name'], r'^사용자요청-수동-개인-[0-9]{14}\.mnbak$')
                         path = root / 'backups' / item['name']

@@ -41,6 +41,7 @@
 !/tests/test_backup_container.py
 !/tests/test_independent_backup.py
 !/tests/test_backup_restore.py
+!/tests/test_database_reset.py
 !/tests/test_automatic_protection.py
 
 # Keep packaging inputs; local audits, tests, and validation reports are not build inputs.

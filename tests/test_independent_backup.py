@@ -218,7 +218,7 @@ from unittest import IsolatedAsyncioTestCase
 
 
 class BackupPageTests(IsolatedAsyncioTestCase):
-    async def test_interrupted_save_and_download(self):
+    async def test_interrupted_save(self):
         from nicegui import run, ui
         from nicegui.testing import user_simulation
         from maeumnarae.views.data_management import independent_backup_view as module
@@ -233,32 +233,21 @@ class BackupPageTests(IsolatedAsyncioTestCase):
                         views.append(module.IndependentBackupView(db, preview=True))
                     client = await user.open('/')
                     view = views[-1]
-                    io_bound = run.io_bound
-
-                    async def interrupt_download(callback, *args, **kwargs):
-                        if callback is module._prepare_download:
-                            return None
-                        return await io_bound(callback, *args, **kwargs)
-
-                    with patch.object(module, 'deliver_backup') as deliver:
-                        for interrupted in ('save', 'download'):
-                            view.open()
-                            view.password.value = view.repeat.value = 'synthetic backup password'
-                            with patch.object(run, 'io_bound', return_value=None,
-                                              side_effect=interrupt_download if interrupted == 'download' else None):
-                                await view.save()
-                            saved = interrupted == 'download'
-                            self.assertEqual(user.notify.contains('백업 파일을 이 컴퓨터에 저장했습니다.'), saved)
-                            self.assertEqual(len(list((root / 'backups').glob('*.mnbak'))), int(saved))
-                            self.assertFalse(list(root.rglob('backup-work-*')))
-                            self.assertFalse(view.working)
-                            self.assertEqual(view.password.value, '')
-                            deliver.assert_not_called()
+                    view.open()
+                    view.password.value = view.repeat.value = 'synthetic backup password'
+                    with patch.object(run, 'io_bound', return_value=None):
+                        await view.save()
+                    self.assertFalse(user.notify.contains('백업 파일을 이 컴퓨터에 저장했습니다.'))
+                    self.assertFalse(list((root / 'backups').glob('*.mnbak')))
+                    self.assertFalse(list(root.rglob('backup-work-*')))
+                    self.assertFalse(view.working)
+                    self.assertEqual(view.password.value, '')
                     client.delete()
             finally:
                 db.lock()
 
-    async def test_legacy_gate_and_slot_export(self):
+    async def test_legacy_gate_and_local_slot_backup(self):
+        import asyncio
         from nicegui import ui
         from nicegui.testing import user_simulation
         from maeumnarae.views.data_management.independent_backup_view import IndependentBackupView
@@ -271,8 +260,9 @@ class BackupPageTests(IsolatedAsyncioTestCase):
                     IndependentBackupView(Database('synthetic legacy', root / 'unused.db'))
                 async with user_simulation() as user:
                     views = []
+                    finished = asyncio.Event()
                     def page():
-                        view = IndependentBackupView(db)
+                        view = IndependentBackupView(db, on_change=finished.set)
                         views.append(view)
                         ui.button('내보내기', on_click=view.open)
                     ui.page('/')(page)
@@ -288,18 +278,34 @@ class BackupPageTests(IsolatedAsyncioTestCase):
                     view.recovery.value = True
                     code = view.recovery_code
                     self.assertTrue(code)
-                    view.confirm.value = code
-                    user.find(kind=ui.button, content='백업 파일 저장').click()
-                    result = await user.download.next(timeout=20)
-                    self.assertTrue(result.content.startswith(b'PK'))
+                    self.assertFalse(view.save_button.enabled)
+                    await view.save()
+                    self.assertFalse(list((root / 'backups').glob('*.mnbak')))
+                    user.find('복구 키 PDF 내려받기').click()
+                    guide = (await user.download.next(timeout=10)).content
+                    self.assertTrue(guide.startswith(b'%PDF-'))
+                    self.assertFalse(view.save_button.enabled)
+                    user.find('복구 키 PDF를 안전한 곳에 저장했습니다.').click()
+                    self.assertTrue(view.save_button.enabled)
+                    view.recovery.value = False
+                    view.recovery.value = True
+                    self.assertNotEqual(code, view.recovery_code)
+                    self.assertFalse(view.save_button.enabled)
+                    code = view.recovery_code
+                    user.find('복구 키 PDF 내려받기').click()
+                    self.assertNotEqual((await user.download.next(timeout=10)).content, guide)
+                    user.find('복구 키 PDF를 안전한 곳에 저장했습니다.').click()
+                    with patch.object(ui.download, 'from_url') as download:
+                        user.find(kind=ui.button, content='전체 백업 생성').click()
+                        await asyncio.wait_for(finished.wait(), timeout=20)
+                        self.assertFalse(view.dialog.value)
+                        download.assert_not_called()
                     self.assertTrue(user.notify.contains('백업 파일을 이 컴퓨터에 저장했습니다.'))
                     self.assertIsNone(view.recovery_code)
                     self.assertEqual(view.password.value, '')
                     paths = list((root / 'backups').glob('*.mnbak'))
                     self.assertEqual(len(paths), 1)
-                    from urllib.parse import unquote
                     self.assertRegex(paths[0].name, r'^사용자요청-수동-전체-[0-9]{14}\.mnbak$')
-                    self.assertIn(paths[0].name, unquote(result.headers['content-disposition']))
                     ctx, probe = container.inspect(paths[0], root / 'recovered.db', code, BackupOperation(), recovery=True)
                     probe.lock()
                     client.delete()

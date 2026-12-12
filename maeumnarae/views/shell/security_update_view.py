@@ -8,18 +8,20 @@ from maeumnarae.core import key_migration, recovery_pdf
 from maeumnarae.core.database import DatabaseError
 from maeumnarae.core.key_manager import MIN_PASSWORD_LENGTH
 from maeumnarae.core.settings_store import SettingsStore
+from maeumnarae.views.shared.recovery_download import RecoveryDownload
 from maeumnarae.views.shell.auto_lock import AutoLock
 
 
-def show_security_update(database, enter):
-    plan = recovery = document = None
+def show_security_update(database, enter, *, header):
+    plan = recovery = None
     busy = disposed = False
 
     def discard():
-        nonlocal plan, recovery, document
+        nonlocal plan, recovery
         if plan:
             plan.close()
-        plan = recovery = document = None
+        plan = recovery = None
+        guide.reset()
 
     def dispose():
         nonlocal disposed
@@ -35,13 +37,11 @@ def show_security_update(database, enter):
     auto_lock = AutoLock(SettingsStore(database.path.parent / 'display-settings.json'), lock)
 
     def finish(opened):
-        auto_lock.locked = True
-        auto_lock.timer.deactivate()
+        auto_lock.uninstall()
         enter(opened)
 
-    def download():
-        if document and not disposed:
-            ui.download.content(document, recovery_pdf.FILENAME, media_type='application/pdf')
+    def refresh():
+        submit.set_enabled(not disposed and not busy and (not plan or guide.ready))
 
     def phase(name):
         if disposed:
@@ -56,8 +56,8 @@ def show_security_update(database, enter):
             progress.set_text(messages[name])
 
     async def proceed():
-        nonlocal plan, busy, document, recovery
-        if busy or disposed:
+        nonlocal plan, busy, recovery
+        if busy or disposed or (plan and not guide.ready):
             return
         if not plan:
             if len(password.value or '') < MIN_PASSWORD_LENGTH:
@@ -70,7 +70,8 @@ def show_security_update(database, enter):
                 repeat.run_method('focus')
                 return
         busy = True
-        for control in (submit, retry, password, repeat):
+        guide.set_disabled(True)
+        for control in (submit, password, repeat):
             control.disable()
         phase('recovery' if plan else 'backup')
         progress_row.set_visibility(True)
@@ -101,7 +102,7 @@ def show_security_update(database, enter):
                 shown.set_text(recovery)
                 enrollment.set_visibility(True)
                 submit.set_text('업데이트 완료')
-                download()
+                guide.reset(recovery, document)
             else:
                 result = await run.io_bound(key_migration.apply, database, plan, recovery)
                 if result is None:
@@ -127,7 +128,9 @@ def show_security_update(database, enter):
                 discard()
             else:
                 progress_row.set_visibility(False)
-                for control in (submit, retry, password, repeat):
+                guide.set_disabled(False)
+                refresh()
+                for control in (password, repeat):
                     control.enable()
         if result:
             shown.set_text('')
@@ -135,15 +138,13 @@ def show_security_update(database, enter):
             finish(result)
 
     ui.context.client.on_delete(dispose)
+    auto_lock.install_header(header)
     with ui.card().classes('w-full max-w-2xl m-auto shrink-0 rounded-2xl p-5 sm:p-7 gap-3 sm:gap-4').style('word-break: keep-all'):
         with ui.row().classes('items-center flex-nowrap gap-3'):
             ui.icon('verified_user', size='32px', color='primary')
             with ui.column().classes('gap-1 grow min-w-0'):
                 ui.label('마음나래 보안 시스템 업데이트').classes('text-xl font-bold leading-snug')
                 subtitle = ui.label('비밀번호 변경 · 최초 1회').classes('text-sm opacity-80')
-            lock_button = ui.button(icon='lock_outline', on_click=auto_lock.lock).props(
-                'flat dense aria-label="잠금"').tooltip('자동 잠금까지 남은 시간')
-            auto_lock.install(lock_button)
         with ui.column().classes('w-full gap-3') as intro:
             ui.label('기존과 다른 비밀번호를 설정해 주세요. 상담 기록과 첨부파일, 설정은 유지됩니다.').classes('leading-relaxed')
             with ui.grid(columns=None).classes('w-full grid-cols-1 sm:grid-cols-2 gap-3'):
@@ -167,7 +168,7 @@ def show_security_update(database, enter):
                     markers.append(ui.icon('radio_button_unchecked', size='18px').classes('opacity-50'))
                     ui.label(title)
         with intro:
-            ui.label('복구 키 PDF가 자동으로 저장됩니다. 작업 중에는 창을 닫지 마세요. '
+            ui.label('다음 단계에서 복구 키 PDF를 내려받아야 업데이트를 완료할 수 있습니다. '
                      '업데이트한 자료는 이전 버전에서 열 수 없습니다.').classes(
                          'app-primary-soft rounded-lg p-3 text-sm leading-relaxed')
         with ui.column().classes('w-full gap-3') as enrollment:
@@ -175,7 +176,7 @@ def show_security_update(database, enter):
             ui.label('PDF에 아래 복구 키가 그대로 적혀 있습니다. 비밀번호를 잊으면 이 키를 입력하세요. '
                      'PDF를 다른 사람과 공유하지 말고 상담 자료와 분리해 보관하세요.').classes('leading-relaxed')
             shown = ui.label().classes('w-full app-primary-soft rounded-lg p-3 select-all break-all font-mono')
-            retry = ui.button('복구 키 PDF 다시 받기', icon='download', on_click=download).props('flat dense')
+            guide = RecoveryDownload(database.path, refresh)
             ui.label('업데이트를 완료하면 새 비밀번호와 복구 키가 적용됩니다.').classes('text-sm')
         enrollment.set_visibility(False)
         with ui.row().classes('items-center gap-2 flex-nowrap').props('role=status') as progress_row:

@@ -4,7 +4,7 @@ import unittest
 import asyncio
 from contextlib import redirect_stdout
 from io import StringIO
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -180,6 +180,14 @@ except DatabaseError as error:
 
 
 class LivePageTests(unittest.IsolatedAsyncioTestCase):
+    def assert_header_lock(self, client):
+        from nicegui import ui
+        locks = [e for e in client.elements.values() if isinstance(e, ui.button)
+                 and e.props.get('aria-label') == 'DB 잠금']
+        self.assertEqual(len(locks), 1)
+        self.assertIsInstance(locks[0].parent_slot.parent, ui.header)
+        self.assertRegex(locks[0].text, r'^\d{2}:\d{2}$')
+
     async def test_onboarding_and_unlock(self):
         from nicegui import ui
         from nicegui.testing import user_simulation
@@ -189,19 +197,33 @@ class LivePageTests(unittest.IsolatedAsyncioTestCase):
                 'maeumnarae.views.shell.update_notification.fetch_update', return_value=None):
             path = Path(folder) / 'preview.db'
             async with user_simulation() as user:
-                register_page(path, keyslots=True)
+                register_page(path)
                 client = await user.open('/')
                 secret = 'synthetic password'
                 user.find(kind=ui.input, content='DB 비밀번호').type(secret)
-                user.find('비밀번호 분실에 대비해 복구 키 보관').click()
-                user.find('복구 키 PDF 받기').click()
+                with patch.object(ui.download, 'content') as download:
+                    user.find(kind=ui.button, content='다음').click()
+                    await user.should_see('2 / 5 · 복구 키 보관', retries=100)
+                    download.assert_not_called()
+                create = next(e for e in client.elements.values() if isinstance(e, ui.button) and e.text == 'DB 만들기')
+                self.assertFalse(create.enabled)
+                user.find('복구 키 PDF 내려받기').click()
                 document = (await user.download.next(timeout=10)).content
                 code = next(e.text for e in client.elements.values()
                             if isinstance(e, ui.label) and len(e.text.split('-')) == 14)
                 self.assertTrue(document.startswith(b'%PDF-'))
-                user.find(kind=ui.input, content='기록한 복구 키').type(code)
-                user.find('다음').click()
-                await user.should_see('2 / 4', retries=100)
+                await user.should_see('2 / 5 · 복구 키 보관')
+                self.assertTrue(live.is_new_target(path))
+                await user.should_not_see('기록한 복구 키')
+                user.find('복구 키 PDF 다시 받기').click()
+                self.assertEqual((await user.download.next(timeout=5)).content, document)
+                self.assertFalse(create.enabled)
+                self.assertTrue(live.is_new_target(path))
+                user.find('복구 키 PDF를 안전한 곳에 저장했습니다.').click()
+                self.assertTrue(create.enabled)
+                user.find('DB 만들기').click()
+                await user.should_see('3 / 5', retries=100)
+                self.assert_header_lock(client)
                 self.assertTrue(live.slots_path(path).is_file())
                 client.delete()
                 client = await user.open('/')
@@ -209,7 +231,7 @@ class LivePageTests(unittest.IsolatedAsyncioTestCase):
                 user.find(kind=ui.input, content='DB 비밀번호').type(code)
                 user.find('DB 열기').click()
                 await user.should_see('비밀번호가 올바르지 않습니다.', retries=100)
-                await user.should_not_see('2 / 4')
+                await user.should_not_see('3 / 5')
                 user.find('비밀번호를 잊으셨나요?').click()
                 replacement = 'reset123'
                 user.find(kind=ui.input, content='보관한 복구 키').type(code)
@@ -217,10 +239,79 @@ class LivePageTests(unittest.IsolatedAsyncioTestCase):
                 user.find(kind=ui.input, content='새 비밀번호 확인').type(replacement)
                 user.find(kind=ui.button, content='새 비밀번호 설정').click()
                 await user.should_see('새 비밀번호를 설정했습니다.', retries=100)
-                await user.should_not_see('2 / 4')
+                await user.should_not_see('3 / 5')
                 user.find(kind=ui.input, content='DB 비밀번호').type(replacement)
                 user.find('DB 열기').click()
-                await user.should_see('2 / 4', retries=100)
+                await user.should_see('3 / 5', retries=100)
+                self.assert_header_lock(client)
+                client.delete()
+
+    async def test_native_recovery_save_cancel_failure_and_success(self):
+        from nicegui import app, ui
+        from nicegui.testing import user_simulation
+        from maeumnarae.views.shell.onboarding_view import OnboardingView
+
+        with TemporaryDirectory() as folder:
+            db = Path(folder) / 'new.db'
+            old = Path(folder) / 'old.pdf'
+            old.write_bytes(b'existing')
+            pdf = Path(folder) / 'key.pdf'
+            window = AsyncMock()
+            window.create_file_dialog.side_effect = [None, str(old), (str(pdf),)]
+            async with user_simulation() as user:
+                views = []
+                @ui.page('/')
+                def page():
+                    with patch.object(app.native, 'main_window', window):
+                        view = OnboardingView(db, lambda opened: opened.lock(), header=ui.header())
+                        view.build()
+                    views.append(view)
+                client = await user.open('/')
+                view = views[0]
+                with client:
+                    view.password.value = view.confirmation.value = 'testpass'
+                    await view.prepare()
+                    window.create_file_dialog.assert_not_called()
+                    self.assertFalse(view.create_button.enabled)
+                    await view.guide.download()
+                    self.assertFalse(view.create_button.enabled)
+                    await view.guide.download()
+                    self.assertEqual(old.read_bytes(), b'existing')
+                    self.assertFalse(view.create_button.enabled)
+                    await view.create_database()
+                    self.assertTrue(live.is_new_target(db))
+                    await view.guide.download()
+                    self.assertEqual(pdf.read_bytes(), view.guide.document)
+                    self.assertTrue(view.create_button.enabled)
+                    await view.create_database()
+                    self.assertTrue(live.slots_path(db).is_file())
+                client.delete()
+
+    async def test_pdf_failure_and_abandoned_setup_leave_no_db(self):
+        from nicegui import ui
+        from nicegui.testing import user_simulation
+        from maeumnarae.application import register_page
+        from maeumnarae.core import recovery_pdf
+
+        with TemporaryDirectory() as folder, patch(
+                'maeumnarae.views.shell.update_notification.fetch_update', return_value=None):
+            path = Path(folder) / 'fresh.db'
+            async with user_simulation() as user:
+                register_page(path)
+                client = await user.open('/')
+                user.find(kind=ui.input, content='DB 비밀번호').type('testpass')
+                with patch.object(recovery_pdf, 'create', side_effect=ValueError('PDF 생성 실패')):
+                    user.find(kind=ui.button, content='다음').click()
+                    await user.should_see('PDF 생성 실패', retries=100)
+                self.assertTrue(live.is_new_target(path))
+                user.find(kind=ui.button, content='다음').click()
+                await user.should_see('2 / 5 · 복구 키 보관', retries=100)
+                user.find('복구 키 PDF 내려받기').click()
+                await user.download.next(timeout=10)
+                client.delete()
+                self.assertTrue(live.is_new_target(path))
+                client = await user.open('/')
+                await user.should_see('1 / 5 · DB 비밀번호 설정')
                 client.delete()
 
     async def test_authenticated_legacy_update(self):
@@ -242,8 +333,9 @@ class LivePageTests(unittest.IsolatedAsyncioTestCase):
                 user.find(kind=ui.input, content='기존 비밀번호').type('1234')
                 user.find(kind=ui.button, content='DB 열기').click()
                 await user.should_see('마음나래 보안 시스템 업데이트', retries=100)
+                self.assert_header_lock(client)
                 await user.should_not_see('나중에 진행')
-                await user.should_not_see('2 / 4')
+                await user.should_not_see('3 / 5')
                 submit = user.find(kind=ui.button, content='보안 시스템 업데이트')
                 submit.click()
                 await user.should_see('새 비밀번호를 8글자 이상 입력해 주세요.')
@@ -253,9 +345,14 @@ class LivePageTests(unittest.IsolatedAsyncioTestCase):
                 await user.should_see('새 비밀번호가 일치하지 않습니다.')
                 self.assertFalse(live.slots_path(path).exists())
                 user.find(kind=ui.input, content='새 비밀번호 확인').type('newpass8')
-                submit.click()
+                with patch.object(ui.download, 'content') as automatic:
+                    submit.click()
+                    await user.should_see('백업과 무결성 검사를 마쳤습니다.', retries=150)
+                    automatic.assert_not_called()
+                finish = next(e for e in client.elements.values() if isinstance(e, ui.button) and e.text == '업데이트 완료')
+                self.assertFalse(finish.enabled)
+                user.find('복구 키 PDF 내려받기').click()
                 document = (await user.download.next(timeout=15)).content
-                await user.should_see('백업과 무결성 검사를 마쳤습니다.')
                 user.find(kind=ui.button, content='복구 키 PDF 다시 받기').click()
                 self.assertEqual((await user.download.next(timeout=5)).content, document)
                 code = next(e.text for e in client.elements.values()
@@ -264,8 +361,12 @@ class LivePageTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(document.startswith(b'%PDF-'))
                 await user.should_not_see('저장한 복구 파일 확인')
                 await user.should_not_see('기록한 복구 키')
+                self.assertFalse(finish.enabled)
+                user.find('복구 키 PDF를 안전한 곳에 저장했습니다.').click()
+                self.assertTrue(finish.enabled)
                 user.find(kind=ui.button, content='업데이트 완료').click()
-                await user.should_see('2 / 4', retries=150)
+                await user.should_see('3 / 5', retries=150)
+                self.assert_header_lock(client)
                 client.delete()
                 with self.assertRaises(live.km.AuthenticationError):
                     live.open_live_database(code, path)

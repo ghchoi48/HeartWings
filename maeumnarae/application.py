@@ -28,7 +28,7 @@ from maeumnarae.core.app_fonts import register_fonts
 from maeumnarae.views.shell.update_notification import StartupUpdateCheck
 
 
-def register_page(path: Path, *, native_window: bool = False, keyslots: bool = False) -> None:
+def register_page(path: Path, *, native_window: bool = False, keyslots: bool = True) -> None:
     """페이지마다 비밀번호를 입력받는다. 전역으로 잠금 해제된 저장소를 공유하지 않는다."""
     register_fonts()
 
@@ -316,7 +316,7 @@ def register_page(path: Path, *, native_window: bool = False, keyslots: bool = F
 
         with root:
             if first_run:
-                OnboardingView(path, start, keyslots=keyslots).build()
+                OnboardingView(path, start, header=header, keyslots=keyslots).build()
             else:
                 with ui.card().classes('w-full max-w-md m-auto p-8 rounded-2xl'):
                     ui.icon('lock_outline', size='40px').classes('text-primary')
@@ -381,7 +381,7 @@ def register_page(path: Path, *, native_window: bool = False, keyslots: bool = F
                             if step and step != 'complete':
                                 root.clear()
                                 with root:
-                                    OnboardingView(path, start, opened, step, settings).build()
+                                    OnboardingView(path, start, opened, step, settings, header=header).build()
                             else:
                                 start(opened)
 
@@ -390,7 +390,7 @@ def register_page(path: Path, *, native_window: bool = False, keyslots: bool = F
                         else:
                             root.clear()
                             with root:
-                                show_security_update(database, enter)
+                                show_security_update(database, enter, header=header)
 
                     button = ui.button('DB 열기', icon='lock_open', on_click=unlock).classes('w-full')
                     password.on('keydown.enter', unlock)
@@ -403,7 +403,8 @@ def main() -> None:
     """기본은 네이티브 창. --browser로 브라우저 모드를 선택한다."""
     parser = argparse.ArgumentParser(description='마음나래 상담 관리')
     parser.add_argument('--db', type=Path, default=default_database_path())
-    parser.add_argument('--keyslots', action='store_true', help='새 DB에 보안 설정 사용 (시험용)')
+    # Older launchers may still pass this flag. New desktop DBs always use key slots.
+    parser.add_argument('--keyslots', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--port', type=int, default=None, help='생략 시 네이티브는 빈 포트, 브라우저는 8080')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--native', dest='native', action='store_true', help='데스크톱 창으로 실행 (기본)')
@@ -417,7 +418,7 @@ def main() -> None:
     if args.native:
         configure_native(args.db.parent / 'window-settings.json')
     port = args.port if args.port is not None else native.find_open_port() if args.native else 8080
-    register_page(args.db, native_window=args.native, keyslots=args.keyslots)
+    register_page(args.db, native_window=args.native)
     ui.run(title='마음나래', favicon=str(ICON_PATH), host='127.0.0.1', port=port,
            native=args.native, window_size=(1440, 1000) if args.native else None,
            reload=not args.native and not getattr(sys, 'frozen', False), language='ko-KR',

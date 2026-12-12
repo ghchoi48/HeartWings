@@ -4,6 +4,7 @@ import os
 from datetime import datetime
 from pathlib import Path
 
+from maeumnarae.core import backup_keys, live_database as live
 from maeumnarae.core.live_database import _move
 from maeumnarae.services.data_management.backup_names import available_path, backup_filename
 from maeumnarae.services.data_management.backup_catalog import (
@@ -17,7 +18,6 @@ from maeumnarae.core.database import Database, DatabaseError, SCHEMA_VERSION, LE
 
 def reset_counseling_data(database: Database) -> None:
     """학교·개인 설정을 보존하고 명부와 상담 관련 데이터를 한 트랜잭션으로 삭제한다."""
-    _check_reset_supported(database)
     with database._session_lock:
         with database.session(write=True) as connection:
             # 참조하는 기록부터 삭제하여 외래 키 검사를 유지한다.
@@ -38,7 +38,6 @@ def reset_counseling_data(database: Database) -> None:
 
 def soft_reset_database(database: Database, counselor_name: str) -> None:
     """상담 기록을 보존하고 인수인계 대상 설정만 초기화한다."""
-    _check_reset_supported(database)
     name = counselor_name.strip()
     if not name or len(name) > 100 or '\x00' in name:
         raise ValueError('새 상담교사 이름을 1~100자로 입력해 주세요.')
@@ -61,29 +60,68 @@ def soft_reset_database(database: Database, counselor_name: str) -> None:
         database._invalidate_sessions()
 
 
-def _check_reset_supported(database):
-    if database.uses_keyslots:
-        raise DatabaseError('이 데이터의 초기화는 보안 백업 기능이 준비된 후 사용할 수 있습니다.')
+def _save_reset_archives(path: Path, backup: Path) -> None:
+    """Keep migration and rotation originals outside the new live DB namespace."""
+    prefix = os.path.normcase(path.name + '.before-rotation-')
+    archives = [entry for entry in path.parent.iterdir()
+                if entry == live._archive(path) or os.path.normcase(entry.name).startswith(prefix)]
+    for entry in archives:
+        live._safe(entry)
+        # Do not relocate unrelated folders that happen to share the archive prefix.
+        if not entry.is_dir() or not (entry / 'manifest').is_file():
+            raise DatabaseError('이전 보안 업데이트 사본을 확인해 주세요.')
+    if archives:
+        folder = backup.with_suffix('.archives')
+        folder.mkdir(mode=0o700)
+        for entry in archives:
+            _move(entry, folder / entry.name)
 
 
-def reset_database(database: Database) -> None:
-    """사용 중인 작업을 마친 후 DB를 삭제하고 기존 인스턴스의 접근을 차단한다."""
-    _check_reset_supported(database)
+def reset_database(database: Database) -> Path:
+    """Verify a restorable full backup before retiring the live pair under its lease."""
+    from maeumnarae.services.data_management import backup_files, independent_backup
+
     with database._session_lock:
+        path = database.path
+        slots = live.slots_path(path)
+        staged = live.reset_slots_path(path)
+        if database.is_locked or not path.is_file():
+            raise DatabaseError('DB를 다시 열어 주세요.')
+        if database.uses_keyslots and (not database._binding or not database._binding[3]):
+            raise DatabaseError('초기화 전 백업에 복구 키가 필요합니다. 보안 설정에서 복구 키를 먼저 만들어 주세요.')
         try:
-            connection = database._connect()
+            # Retain the OS lease even after invalidating the last client.
+            lease = live.process_lease(database)
+            for part in (path, slots, staged, live.staged_slots_path(path), live._pending(path)):
+                live._safe(part)
+            if (database.uses_keyslots != slots.is_file() or staged.exists()
+                    or live.staged_slots_path(path).exists() or live._pending(path).exists()):
+                raise DatabaseError('보안 설정이 변경되었습니다. 마음나래를 다시 열어 주세요.')
+            credential = independent_backup.managed_credential(database)
+            backup = create_managed_backup(database, 'before-reset')
+            probe = backup_files.prepare_restore(database, backup, credential)
+            probe.close()
+            with live._exclusive(database):
+                _save_reset_archives(path, backup)
+            if any(os.path.lexists(live._side(path, suffix)) for suffix in ('-wal', '-shm', '-journal')):
+                raise DatabaseError('DB가 사용 중입니다. 다른 창을 닫고 다시 시도해 주세요.')
             try:
-                result = connection.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()
-                if result and result[0] != 0:
-                    raise DatabaseError('DB가 사용 중입니다. 다른 창의 작업을 마친 뒤 다시 시도하세요.')
-                mode = connection.execute('PRAGMA journal_mode=DELETE').fetchone()[0]
-                if mode.lower() != 'delete':
-                    raise DatabaseError('DB가 사용 중이어서 초기화할 수 없습니다.')
-            finally:
-                connection.close()
-            database.path.unlink()
+                if database.uses_keyslots:
+                    _move(slots, staged, replace=True)
+                path.unlink()
+            except OSError:
+                if staged.exists() and path.exists() and not slots.exists():
+                    _move(staged, slots, replace=True)
+                raise
             database._invalidate_sessions()
+            live._sync_dir(path.parent)
+            if staged.exists():
+                staged.unlink()
+                live._sync_dir(path.parent)
+            return backup
         except (OSError, database.driver.DatabaseError):
+            if database.is_locked:
+                raise DatabaseError('DB 삭제 후 정리가 중단되었습니다. 마음나래를 다시 실행해 주세요.') from None
             raise DatabaseError('DB를 초기화하지 못했습니다. 파일 사용 상태와 폴더 권한을 확인하세요.') from None
 
 
@@ -173,7 +211,7 @@ def create_managed_backup(database: Database, reason: str, *, allow_legacy: bool
         folder = database.path.parent / 'backups'
         published = False
         try:
-            if reason in ('automatic', 'before-restore', 'before-partial-restore'):
+            if reason in backup_keys.MANAGED:
                 from maeumnarae.services.data_management import independent_backup
                 destination = independent_backup.create(
                     database, destination=None, password=None, managed_reason=reason, operation=operation, when=when)

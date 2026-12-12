@@ -38,6 +38,14 @@ def build_database_settings(database: Database, on_roster_import=None) -> None:
         full_view.apply_busy(value)
         protection.apply_busy(value)
 
+    def show_reset():
+        if busy:
+            return
+        if database.uses_keyslots and not database._binding[3]:
+            ui.notify('초기화 전 백업에 복구 키가 필요합니다. 보안 설정에서 복구 키를 먼저 만들어 주세요.', type='warning')
+            return
+        reset_dialog.open()
+
     def close_reset():
         if not busy:
             reset_dialog.close()
@@ -51,7 +59,9 @@ def build_database_settings(database: Database, on_roster_import=None) -> None:
         set_busy(True)
         reset.props('loading')
         try:
-            await run.io_bound(reset_database, database)
+            backup = await run.io_bound(reset_database, database)
+            if backup is None:
+                raise DatabaseError('초기화 결과를 확인하지 못했습니다. 마음나래를 다시 열어 주세요.')
         except DatabaseError as error:
             ui.notify(str(error), type='negative')
             set_busy(False)
@@ -144,7 +154,7 @@ def build_database_settings(database: Database, on_roster_import=None) -> None:
                             ui.label('인수인계 초기화를 진행할까요?').classes('text-xl font-bold text-slate-800')
                             ui.label('위젯 메모·할 일·배치 등 위젯 데이터, NEIS 인증키, Google 캘린더 연결 및 저장된 일정, 사용자 캘린더와 그 일정이 삭제됩니다.').classes('text-sm text-red-700')
                             ui.label('학생·교사 명부와 상담 기록, 기존 일지의 작성자 이름은 유지됩니다. Google 원본 캘린더는 삭제하지 않습니다.').classes('text-sm text-slate-600')
-                            ui.label('초기화 전에 사용자 개인 데이터 백업을 내려받으면 해당 항목과 기존 상담교사 이름을 나중에 함께 복원할 수 있습니다. 초기화 후 현재 DB 비밀번호로 다시 열어 주세요.').classes('text-sm text-slate-600')
+                            ui.label('필요한 개인 데이터는 먼저 백업해 주세요. 기존 비밀번호와 복구 키는 유지됩니다.').classes('text-sm text-slate-600')
                             new_counselor = ui.input('새 상담교사 이름').props('outlined maxlength=100 required').classes('w-full')
                             soft_confirm = ui.checkbox('위 항목을 삭제하고 새 상담교사 이름으로 변경하겠습니다.')
                             with ui.row().classes('w-full justify-end gap-2'):
@@ -160,7 +170,7 @@ def build_database_settings(database: Database, on_roster_import=None) -> None:
                             ui.label('상담데이터를 초기화할까요?').classes('text-xl font-bold text-slate-800')
                             ui.label('학생·교사 명부, 개인·집단 상담 및 자문, 특별교육, 심리검사, 교육·행사 기록, 첨부파일, 상담 일정과 기존 자료 이관 이력·설정이 삭제됩니다.').classes('text-sm text-red-700')
                             ui.label('학교 정보, 상담교사 이름, NEIS 인증키, 위젯 메모·할 일·배치, Google 캘린더 연결과 사용자 캘린더·일정은 유지됩니다.').classes('text-sm text-slate-600')
-                            ui.label('필요한 상담 데이터는 먼저 백업해 주세요. 백업 파일이 없으면 복구할 수 없습니다. 초기화 후 현재 DB 비밀번호로 다시 열어 주세요.').classes('text-sm text-slate-600')
+                            ui.label('필요한 상담 데이터는 먼저 백업해 주세요. 기존 비밀번호와 복구 키는 유지됩니다.').classes('text-sm text-slate-600')
                             counseling_confirm = ui.checkbox('위 상담데이터를 삭제하겠습니다.')
                             with ui.row().classes('w-full justify-end gap-2'):
                                 counseling_cancel = ui.button('취소', on_click=lambda: counseling_dialog.close() if not busy else None).props('flat')
@@ -169,17 +179,21 @@ def build_database_settings(database: Database, on_roster_import=None) -> None:
                         open_counseling_reset = ui.button('상담데이터 초기화', icon='delete_sweep', color='negative', on_click=counseling_dialog.open).props('outline')
                     with ui.column().classes('w-full min-w-0 gap-3 border-t border-red-200 pt-6 md:border-t-0 md:border-l md:pt-0 md:pl-6'):
                         ui.label('DB 전체 초기화').classes('font-semibold text-slate-700')
-                        ui.label('현재 DB 파일을 삭제하고 첫 실행 화면으로 돌아갑니다. 필요한 데이터는 먼저 백업해 주세요.').classes('text-sm text-slate-500')
+                        ui.label('암호화된 전체 백업을 만들고 복원 가능 여부를 확인한 뒤 첫 실행 화면으로 돌아갑니다.').classes('text-sm text-slate-500')
                         with ui.dialog().props('persistent') as reset_dialog, ui.card().classes('w-full max-w-xl p-6 gap-4'):
                             ui.label('DB 전체를 초기화할까요?').classes('text-xl font-bold text-slate-800')
-                            ui.label('학생, 상담 기록, 첨부파일 등 현재 DB에 저장된 모든 데이터가 삭제됩니다. 백업 파일이 없으면 복구할 수 없습니다.').classes('text-sm text-red-700')
+                            ui.label('학생, 상담 기록, 첨부파일을 포함한 현재 DB와 보안 설정 파일을 삭제합니다.').classes('text-sm text-red-700')
+                            ui.label('기존 백업은 유지됩니다. 전체 백업 생성이나 복원 점검에 실패하면 초기화를 중단합니다.').classes('text-sm')
+                            ui.label(f'백업 저장 위치 · {database.path.parent / "backups"}').classes('text-sm break-all')
+                            ui.label('초기화 전 백업을 복원하려면 현재 마음나래 복구 키가 필요합니다. 따로 보관했는지 확인해 주세요.'
+                                     if database.uses_keyslots else '초기화 전 백업을 복원하려면 현재 DB 비밀번호가 필요합니다.').classes('text-sm font-semibold')
                             ui.label(str(database.path.resolve())).classes('w-full break-all text-sm text-slate-500')
-                            reset_confirm = ui.checkbox('현재 DB 파일을 삭제하고 처음부터 시작하겠습니다.')
+                            reset_confirm = ui.checkbox('백업 검증이 끝나면 현재 DB를 삭제하고 처음부터 시작하겠습니다.')
                             with ui.row().classes('w-full justify-end gap-2'):
                                 reset_cancel = ui.button('취소', on_click=close_reset).props('flat')
-                                reset = ui.button('DB 전체 초기화', icon='delete_forever', color='negative', on_click=initialize_database)
+                                reset = ui.button('백업 후 전체 초기화', icon='delete_forever', color='negative', on_click=initialize_database)
                         reset_dialog.on('hide', lambda: reset_confirm.set_value(False))
-                        open_reset = ui.button('DB 전체 초기화', icon='delete_forever', color='negative', on_click=reset_dialog.open).props('outline')
+                        open_reset = ui.button('DB 전체 초기화', icon='delete_forever', color='negative', on_click=show_reset).props('outline')
     async def imported(kind):
         if on_roster_import is not None:
             await on_roster_import(kind)

@@ -30,7 +30,7 @@ def main() -> int:
         if args.recovery_file:
             if not sys.stdout.isatty():
                 parser.error('복구 키를 확인할 수 있는 대화형 터미널에서 실행해 주세요.')
-            reserved = ('', '.key-lock', '.keyslots.json', '.keyslots.next', '.key-update', '.before-keyslots',
+            reserved = ('', '.key-lock', '.keyslots.json', '.keyslots.next', '.keyslots.reset', '.key-update', '.before-keyslots',
                         '-wal', '-shm', '-journal')
             if args.recovery_file.resolve() in {Path(str(args.db.resolve()) + s) for s in reserved}:
                 parser.error('DB 파일과 구분되는 복구 키 PDF 이름을 선택해 주세요.')

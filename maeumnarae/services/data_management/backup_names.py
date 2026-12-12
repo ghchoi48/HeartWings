@@ -8,6 +8,7 @@ from pathlib import Path
 _PREFIXES = {
     'manual': '사용자요청-수동',
     'automatic': '정기백업-자동',
+    'before-reset': '전체초기화전-자동',
     'before-update': '업데이트전-자동',
     'before-restore': '전체복원전-자동',
     'before-partial-restore': '부분복원전-자동',

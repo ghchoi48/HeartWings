@@ -85,6 +85,24 @@ class AutoLock:
                   on_change=lambda e: self.change_minutes(e.value)).props('outlined').classes('w-full')
         ui.label('기본값은 20분이며, 변경 사항은 즉시 적용되고 자동으로 저장됩니다.').classes('text-sm text-slate-500')
 
+    def install_header(self, header: ui.header) -> None:
+        with header:
+            button = ui.button(icon='lock', color=None, on_click=self.lock).props(
+                'flat padding="2px 10px" aria-label="DB 잠금"').classes('ml-auto rounded-lg tabular-nums')
+            button.tooltip('DB 잠금')
+            self.install(button)
+
+    def uninstall(self) -> None:
+        """The header survives page content changes, so retire its previous controls."""
+        self.locked = True
+        if self.timer is not None:
+            self.timer.deactivate()
+            self.timer.delete()
+            self.timer = None
+        if self.lock_button is not None:
+            self.lock_button.delete()
+            self.lock_button = None
+
     def install(self, lock_button: ui.button) -> None:
         self.last_activity = self.clock()
         self.lock_button = lock_button

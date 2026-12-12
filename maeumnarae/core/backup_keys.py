@@ -18,7 +18,7 @@ CONTEXT = {'purpose', 'container_version', 'encryption_version', 'schema_version
 KINDS = {'full', 'personal', 'counseling_school'}
 
 
-MANAGED = ('automatic', 'before-restore', 'before-partial-restore')
+MANAGED = ('automatic', 'before-restore', 'before-partial-restore', 'before-reset')
 
 
 class BackupRoot:

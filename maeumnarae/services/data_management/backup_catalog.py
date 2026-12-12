@@ -16,6 +16,7 @@ BACKUP_KINDS = {'personal': '개인 데이터', 'counseling_school': '상담 데
 REASONS = {
     'manual': '수동 백업',
     'automatic': '자동 백업',
+    'before-reset': '전체 초기화 전',
     'before-update': '업데이트 전',
     'before-restore': '전체 복원 전',
     'before-partial-restore': '부분 복원 전',

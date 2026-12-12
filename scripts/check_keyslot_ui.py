@@ -37,10 +37,19 @@ def serve(folder, port, mode='keyslots'):
         display = DisplaySettings(Path(folder) / 'display.json')
         display.values['mode'] = 'light'
         display.install()
-        ui.button('Theme', on_click=display.dark_mode.toggle)
-        if mode == 'migration':
+        if mode in ('onboarding', 'migration'):
+            with ui.header().classes('items-center flex-nowrap') as header:
+                ui.button('Theme', on_click=display.dark_mode.toggle)
+                with ui.row().classes('order-last'):
+                    ui.button(icon='minimize', color=None).props('flat dense aria-label="최소화"')
+        else:
+            ui.button('Theme', on_click=display.dark_mode.toggle)
+        if mode == 'onboarding':
+            from maeumnarae.views.shell.onboarding_view import OnboardingView
+            OnboardingView(Path(folder) / 'new.db', lambda opened: opened.lock(), header=header).build()
+        elif mode == 'migration':
             from maeumnarae.views.shell.security_update_view import show_security_update
-            show_security_update(db, lambda opened: opened.lock())
+            show_security_update(db, lambda opened: opened.lock(), header=header)
         elif mode == 'restore':
             from maeumnarae.views.data_management.backup_restore_view import BackupRestoreView
             view = BackupRestoreView(db, 'full', lambda: view.working, lambda value: view.apply_busy(value),
@@ -101,6 +110,16 @@ async def check(folder, port, debug_port, mode='keyslots'):
                     raise RuntimeError(result['exceptionDetails'])
                 return result['result'].get('value')
 
+            async def check_lock():
+                assert await js("""(() => {
+                    const locks = document.querySelectorAll('button[aria-label="DB 잠금"]');
+                    const minimize = document.querySelector('header button[aria-label="최소화"]');
+                    if (locks.length !== 1 || !locks[0].closest('header') || !minimize) return false;
+                    const a = locks[0].getBoundingClientRect(), b = minimize.getBoundingClientRect();
+                    return a.width > 0 && a.right <= b.left && b.left - a.right < 32 &&
+                        Math.abs(a.y + a.height / 2 - b.y - b.height / 2) < 3;
+                })()""")
+
             async def click(text):
                 found = await js('''(() => {const b = [...document.querySelectorAll('button')]
                     .find(e => e.querySelector('.block')?.textContent.trim() === %s && e.getClientRects().length);
@@ -118,7 +137,7 @@ async def check(folder, port, debug_port, mode='keyslots'):
                     data = await cdp('Page.captureScreenshot', format='png')
                     (output / f'{mode}-{theme}.png').write_bytes(base64.b64decode(data['data']))
 
-            ready = {'restore': 'Select sample', 'backup': '백업 내보내기', 'migration': '보안 시스템 업데이트'}
+            ready = {'onboarding': 'DB 비밀번호 설정', 'restore': 'Select sample', 'backup': '상담 데이터 백업', 'migration': '보안 시스템 업데이트'}
             for _ in range(100):
                 if await js("document.body?.innerText.includes(%s)" % json.dumps(ready.get(mode, '비밀번호를 잊으셨나요?'))):
                     break
@@ -128,7 +147,49 @@ async def check(folder, port, debug_port, mode='keyslots'):
             for theme in ('light', 'dark'):
                 if theme == 'dark':
                     await click('Theme')
+                if mode == 'onboarding':
+                    if theme == 'light':
+                        for field in (0, 1):
+                            await js(f"document.querySelectorAll('input[type=password]')[{field}].focus()")
+                            await cdp('Input.insertText', text='testpass')
+                        await asyncio.sleep(.3)
+                        await click('다음')
+                        guide = Path(folder) / '마음나래-복구-키.pdf'
+                        for _ in range(100):
+                            if await js("document.body.innerText.includes('복구 키 PDF 내려받기')"):
+                                break
+                            await asyncio.sleep(.1)
+                        await asyncio.sleep(.6)
+                        assert not guide.exists()
+                        disabled = "[...document.querySelectorAll('button')].find(e=>e.innerText.includes('DB 만들기')).disabled"
+                        assert await js(disabled)
+                    assert not (Path(folder) / 'new.db').exists()
+                    assert await js("""document.body.innerText.includes('2 / 5') &&
+                        document.documentElement.scrollWidth <= innerWidth + 1 &&
+                        document.querySelector('.q-tab-panel').scrollWidth <= document.querySelector('.q-tab-panel').clientWidth + 1""")
+                    await capture(theme)
+                    if theme == 'dark':
+                        await click('복구 키 PDF 내려받기')
+                        for _ in range(100):
+                            if guide.is_file():
+                                break
+                            await asyncio.sleep(.1)
+                        assert guide.read_bytes().startswith(b'%PDF-')
+                        assert await js(disabled)
+                        await js("document.querySelector('.q-tab-panel .q-checkbox').click()")
+                        await asyncio.sleep(.3)
+                        assert not await js(disabled)
+                        await click('DB 만들기')
+                        for _ in range(100):
+                            if await js("document.body.innerText.includes('3 / 5')"):
+                                break
+                            await asyncio.sleep(.1)
+                        assert (Path(folder) / 'new.db.keyslots.json').is_file()
+                        assert await js("document.body.innerText.includes('3 / 5')")
+                        await check_lock()
+                    continue
                 if mode == 'migration':
+                    await check_lock()
                     assert await js("""document.body.innerText.includes('마음나래 보안 시스템 업데이트') &&
                         !document.body.innerText.includes('나중에 진행') &&
                         document.querySelectorAll('input[type=password]').length === 2 &&
@@ -142,12 +203,23 @@ async def check(folder, port, debug_port, mode='keyslots'):
                         await click('보안 시스템 업데이트')
                         guide = Path(folder) / '마음나래-복구-키.pdf'
                         for _ in range(150):
-                            if guide.is_file() and await js("document.body.innerText.includes('복구 키 PDF 다시 받기')"):
+                            if await js("document.body.innerText.includes('복구 키 PDF 내려받기')"):
                                 break
                             await asyncio.sleep(.1)
+                        disabled = "[...document.querySelectorAll('button')].find(e=>e.innerText.includes('업데이트 완료')).disabled"
+                        assert not guide.exists() and await js(disabled)
+                        await click('복구 키 PDF 내려받기')
+                        for _ in range(100):
+                            if guide.is_file():
+                                break
+                            await asyncio.sleep(.1)
+                        assert await js(disabled)
+                        await js("document.querySelector('.q-checkbox').click()")
+                        await asyncio.sleep(.3)
+                        assert not await js(disabled)
                         assert guide.read_bytes().startswith(b'%PDF-')
                         assert await js('''!document.querySelector('input[type=file]') &&
-                            [...document.querySelectorAll('input')].every(e=>!e.value && !e.getClientRects().length) &&
+                            [...document.querySelectorAll('input[type=password]')].every(e=>!e.value && !e.getClientRects().length) &&
                             document.documentElement.scrollWidth <= innerWidth + 1''')
                         await click('업데이트 완료')
                         for _ in range(150):
@@ -205,7 +277,18 @@ async def check(folder, port, debug_port, mode='keyslots'):
                             await js("[...document.querySelectorAll('.q-dialog .q-checkbox')].find(e=>e.innerText.includes('복구 키 만들기')).click()")
                             await asyncio.sleep(.3)
                             assert await js("""[...document.querySelectorAll('.q-dialog input[type=password]')]
-                                .filter(e=>e.getClientRects().length).length===3""")
+                                .filter(e=>e.getClientRects().length).length===2""")
+                            await js("document.querySelectorAll('.q-dialog input[type=password]')[1].focus()")
+                            await cdp('Input.insertText', text='synthetic cancelled backup password')
+                            await asyncio.sleep(.3)
+                            disabled = "[...document.querySelectorAll('.q-dialog button')].find(e=>e.innerText.includes('부분 백업 생성')).disabled"
+                            assert await js(disabled)
+                            await click('복구 키 PDF 내려받기')
+                            assert await js(disabled)
+                            await js("[...document.querySelectorAll('.q-dialog .q-checkbox')].find(e=>e.innerText.includes('저장했습니다')).click()")
+                            await asyncio.sleep(.3)
+                            assert not await js(disabled)
+                            assert any(Path(folder).glob('마음나래-백업-복구-키-*.pdf'))
                         await js("window.previousFocus=document.activeElement")
                         metrics = await js("""(() => {const c=document.querySelector('.q-dialog .q-card'), r=c.getBoundingClientRect();
                             return {overflow:c.scrollWidth>c.clientWidth+1, viewport:r.left>=0 && r.right<=innerWidth,
@@ -263,7 +346,7 @@ async def check(folder, port, debug_port, mode='keyslots'):
 
 
 def main():
-    mode = next((name for name in ('restore', 'backup', 'migration') if '--' + name in sys.argv), 'keyslots')
+    mode = next((name for name in ('restore', 'backup', 'migration', 'onboarding') if '--' + name in sys.argv), 'keyslots')
     chrome = Path(os.environ.get('PROGRAMFILES', 'C:/Program Files')) / 'Google/Chrome/Application/chrome.exe'
     if sys.platform == 'darwin':
         chrome = Path('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')

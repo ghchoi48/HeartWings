@@ -1,4 +1,4 @@
-"""비밀번호 → 학교 → 자료 준비 → Welcome 최초 실행 흐름."""
+"""비밀번호 → 복구 키 → 학교 → 자료 준비 → Welcome 최초 실행 흐름."""
 
 from functools import partial
 
@@ -16,6 +16,7 @@ from maeumnarae.services.data_management.database_maintenance import initialize_
 from maeumnarae.repositories.settings.onboarding_repo import OnboardingRepository
 from maeumnarae.repositories.settings.school_settings_repo import SchoolSettingsRepository
 from maeumnarae.services.school.neis import OFFICES
+from maeumnarae.views.shared.recovery_download import RecoveryDownload
 from maeumnarae.views.shared.school_picker import build_school_picker
 from maeumnarae.views.data_management.legacy_import_view import LegacyImportView
 from maeumnarae.views.students.roster_import_view import RosterImportView
@@ -23,9 +24,10 @@ from maeumnarae.views.data_management.backup_restore_view import BackupRestoreVi
 
 
 class OnboardingView:
-    def __init__(self, path, on_start, database=None, step='password', settings=None, *, keyslots=False):
+    def __init__(self, path, on_start, database=None, step='password', settings=None, *, header, keyslots=True):
         self.path, self.on_start, self.database = path, on_start, database
         self.step = step
+        self.header = header
         self.settings = settings or SchoolSettings()
         self.busy = False
         self.controls, self.import_views = [], []
@@ -33,7 +35,7 @@ class OnboardingView:
         self.built_imports = set()
         self.recovery_view = None
         self.keyslots = keyslots
-        self.issued_slots = None
+        self.material = None
         self.auto_lock = None
 
     def button(self, text, callback, **kwargs):
@@ -84,11 +86,9 @@ class OnboardingView:
             .prep-option:hover { border-color: var(--q-primary); }
             .prep-option:focus-visible { outline: 3px solid var(--q-primary); outline-offset: 2px; }
         ''')
-        with ui.column().classes('w-full max-w-4xl mx-auto px-4 py-8 gap-5'):
-            ui.label('마음나래 시작 준비').classes('text-2xl font-bold text-slate-800')
+        with ui.column().classes('w-full max-w-4xl mx-auto px-1 py-3 gap-3 sm:px-4 sm:py-8 sm:gap-5'):
+            ui.label('마음나래 시작 준비').classes('text-2xl font-bold')
             self.progress = ui.label().classes('text-sm font-semibold text-primary')
-            self.lock_button = ui.button('잠금', icon='lock', on_click=self.lock_database).props('flat')
-            self.lock_button.set_visibility(False)
             self.panels = ui.tab_panels(value=self.step, animated=True, keep_alive=True).props(
                 'transition-prev=slide-right transition-next=slide-left'
             ).classes('w-full rounded-2xl shadow-sm')
@@ -100,23 +100,27 @@ class OnboardingView:
                     self.password = ui.input('DB 비밀번호', password=True, password_toggle_button=True).props('outlined').classes('w-full')
                     self.confirmation = ui.input('새 DB 비밀번호 확인', password=True, password_toggle_button=True).props('outlined').classes('w-full')
                     self.controls.extend([self.password, self.confirmation])
-                    if self.keyslots:
-                        self.want_recovery = ui.checkbox('비밀번호 분실에 대비해 복구 키 보관')
-                        ui.label('자동 백업과 복원 전 안전 백업에는 복구 키가 필요합니다. 이 단계를 건너뛰고 비밀번호를 잊으면 데이터를 복구할 수 없습니다.')
-                        self.controls.append(self.want_recovery)
-                        with ui.column().classes('w-full').bind_visibility_from(self.want_recovery, 'value'):
-                            ui.label('PDF에 복구 키가 표시됩니다. 상담 자료와 분리해 안전하게 보관하세요.')
-                            self.button('복구 키 PDF 받기', self.issue_recovery)
-                            self.code_display = ui.label().classes('break-all select-all')
-                            self.recovery_input = ui.input('기록한 복구 키', password=True).props('outlined')
-                            self.controls.append(self.recovery_input)
-                    self.button('다음', self.create_database, icon='arrow_forward')
-                    self.confirmation.on('keydown.enter', self.create_database)
+                    self.button('다음', self.prepare, icon='arrow_forward')
+                    self.confirmation.on('keydown.enter', self.prepare)
                     if self.database is None:
                         ui.separator()
                         self.recovery_view = BackupRestoreView(
                             Database('restore-context', self.path), 'full', lambda: self.busy, self.set_busy, initial=True)
                         self.recovery_view.build()
+                if self.keyslots:
+                    with ui.tab_panel('recovery').classes('gap-2 sm:gap-4').style('word-break: keep-all'):
+                        with ui.row().classes('items-center flex-nowrap gap-3'):
+                            ui.icon('key', size='32px', color='primary')
+                            ui.label('복구 키를 보관해 주세요').classes('text-xl font-bold')
+                        ui.label('비밀번호 재설정과 자동 백업 복원에 필요한 키입니다.')
+                        self.code_display = ui.label().classes(
+                            'w-full app-primary-soft rounded-xl p-3 sm:p-4 font-mono text-base sm:text-lg leading-relaxed select-all'
+                        ).style('overflow-wrap: anywhere; word-break: normal')
+                        ui.label('PDF에 위 키가 적혀 있습니다. 상담 자료와 분리해 보관하고 다른 사람과 공유하지 마세요.').classes('text-sm leading-relaxed')
+                        self.guide = RecoveryDownload(self.path, self.update_recovery)
+                        self.create_button = self.button('DB 만들기', self.create_database, icon='arrow_forward').props('unelevated rounded').classes('w-full')
+                        self.update_recovery()
+                        ui.label('DB를 만들기 전에 창을 닫으면 이 키는 등록되지 않습니다.').classes('text-sm text-slate-500')
                 with ui.tab_panel('school'):
                     ui.label('학교 정보를 알려주세요').classes('text-xl font-bold')
                     self.fields = {}
@@ -181,9 +185,7 @@ class OnboardingView:
     def install_auto_lock(self):
         store = SettingsStore(self.path.parent / 'display-settings.json')
         self.auto_lock = AutoLock(store, self.lock_database)
-        self.lock_button.set_visibility(True)
-        with self.lock_button.parent_slot:
-            self.auto_lock.install(self.lock_button)
+        self.auto_lock.install_header(self.header)
 
     def set_busy(self, value):
         self.busy = value
@@ -191,6 +193,8 @@ class OnboardingView:
             self.recovery_view.apply_busy(value)
         for control in self.controls:
             control.set_enabled(not value)
+        if self.keyslots:
+            self.update_recovery()
         for view in self.import_views:
             view.apply_busy(value)
 
@@ -214,8 +218,12 @@ class OnboardingView:
                 self.import_views.append(view)
             self.built_imports.add(step)
         self.panels.set_value(step)
-        number = {'password': 1, 'school': 2, 'choice': 3, 'legacy': 3, 'roster': 3, 'welcome': 4}[step]
-        self.progress.set_text(f'{number} / 4 · ' + {1: 'DB 비밀번호 설정', 2: '학교 정보 입력', 3: '자료 준비', 4: 'Welcome'}[number])
+        steps = {'password': 'DB 비밀번호 설정', 'recovery': '복구 키 보관', 'school': '학교 정보 입력',
+                 'choice': '자료 준비', 'welcome': 'Welcome'}
+        if not self.keyslots:
+            del steps['recovery']
+        stage = 'choice' if step in ('legacy', 'roster') else step
+        self.progress.set_text(f'{list(steps).index(stage) + 1} / {len(steps)} · {steps[stage]}')
         self.message.set_text('')
 
     async def move(self, step):
@@ -230,27 +238,12 @@ class OnboardingView:
         finally:
             self.set_busy(False)
 
-    async def issue_recovery(self):
-        if self.busy:
-            return
-        self.set_busy(True)
-        try:
-            if self.password.value != self.confirmation.value:
-                raise ValueError('새 DB의 비밀번호를 다시 확인해 주세요.')
-            data, code = await run.io_bound(issue_recovery_material, self.password.value)
-            document = await run.io_bound(recovery_pdf.create, code)
-            self.issued_slots = data
-            self.recovery_input.value = ''
-            self.code_display.set_text(code)
-            ui.download.content(document, recovery_pdf.FILENAME, media_type='application/pdf')
-            self.message.set_text('')
-        except ValueError as error:
-            self.message.set_text(str(error))
-        finally:
-            self.set_busy(False)
+    def update_recovery(self):
+        self.guide.set_disabled(self.busy)
+        self.create_button.set_enabled(not self.busy and self.guide.ready)
 
-    async def create_database(self):
-        if self.busy or self.database is not None:
+    async def prepare(self):
+        if self.busy or self.database is not None or self.step != 'password':
             return
         secret = self.password.value or ''
         try:
@@ -265,22 +258,50 @@ class OnboardingView:
             return
         self.set_busy(True)
         try:
-            material = None
-            if self.keyslots and self.want_recovery.value:
-                if not self.issued_slots or not self.recovery_input.value:
-                    raise ValueError('PDF에 적힌 복구 키를 입력해 주세요.')
-                material = self.issued_slots, self.recovery_input.value
+            if self.keyslots:
+                material = await run.io_bound(issue_recovery_material, secret)
+                if not material:
+                    raise DatabaseError('복구 키 발급을 다시 시도해 주세요.')
+                document = await run.io_bound(recovery_pdf.create, material[1])
+                if not document:
+                    raise DatabaseError('복구 키 PDF 생성을 다시 시도해 주세요.')
+                self.material = material
+                self.guide.reset(material[1], document)
+                self.code_display.set_text(material[1])
+                self.show('recovery')
+        except (DatabaseError, ValueError) as error:
+            self.message.set_text(str(error))
+            return
+        finally:
+            self.set_busy(False)
+        if not self.keyslots:
+            await self.create_database()
+
+    async def create_database(self):
+        if self.busy or self.database is not None:
+            return
+        if self.keyslots:
+            if self.step != 'recovery' or not self.material:
+                return
+            if not self.guide.ready:
+                self.message.set_text('복구 키를 보관한 뒤 확인란에 체크해 주세요.')
+                return
+        secret, material = self.password.value, self.material
+        self.set_busy(True)
+        try:
             def create():
                 return open_live_database(secret, self.path, create=True, legacy=not self.keyslots,
                     school=self.settings, onboarding=True, recovery_material=material,
                     initialize=initialize_app_database)
             self.database = await run.io_bound(create)
+            if self.database is None:
+                raise DatabaseError('DB 생성 결과를 확인하지 못했습니다. 마음나래를 다시 열어 주세요.')
             ui.context.client.on_delete(self.database.lock)
             self.password.value = self.confirmation.value = ''
             if self.keyslots:
-                self.issued_slots = None
+                self.material = None
                 self.code_display.set_text('')
-                self.recovery_input.value = ''
+                self.guide.reset()
                 self.install_auto_lock()
             self.show('school')
         except (DatabaseError, ValueError) as error:
@@ -332,6 +353,5 @@ class OnboardingView:
             self.set_busy(False)
             return
         if self.auto_lock:
-            self.auto_lock.timer.deactivate()
-            self.auto_lock.locked = True
+            self.auto_lock.uninstall()
         self.on_start(self.database)

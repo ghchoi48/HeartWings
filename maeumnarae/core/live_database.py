@@ -36,6 +36,10 @@ def staged_slots_path(path):
     return _side(path, ".keyslots.next")
 
 
+def reset_slots_path(path):
+    return _side(path, ".keyslots.reset")
+
+
 def _pending(path):
     return _side(path, ".key-update")
 
@@ -71,7 +75,8 @@ def is_new_target(path):
 
 
 def has_key_files(path):
-    return any(os.path.lexists(p) for p in (slots_path(path), staged_slots_path(path), _pending(path), _archive(path)))
+    return any(os.path.lexists(p) for p in (slots_path(path), staged_slots_path(path), _pending(path), _archive(path),
+                                             reset_slots_path(path)))
 
 
 def rotation_pending(path):
@@ -89,7 +94,7 @@ def needs_previous_password(path):
 def offers_password_reset(path):
     if _pending(path).exists():
         return rotation_pending(path)
-    for source in (slots_path(path), staged_slots_path(path)):
+    for source in (slots_path(path), staged_slots_path(path), reset_slots_path(path)):
         try:
             _safe(source)
             if source.is_file() and km.inspect_key_file(km.read_key_file(source)).recovery_slot_id is not None:
@@ -460,6 +465,19 @@ def _open_live_database(password, path, *, create=False, school=None, onboarding
                 _safe(part)
             path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             lease = process_lease(live)
+            # A reset commits when the live DB is unlinked. Until then its slots are recoverable.
+            reset_slots = reset_slots_path(path)
+            _safe(reset_slots)
+            if reset_slots.exists():
+                if (not reset_slots.is_file() or slots_path(path).exists() or staged_slots_path(path).exists()
+                        or _pending(path).exists()):
+                    raise DatabaseError(_INVALID)
+                if path.is_file():
+                    _move(reset_slots, slots_path(path), replace=True)
+                elif create and is_new_target(path):
+                    km.inspect_key_file(km.read_key_file(reset_slots))
+                    reset_slots.unlink()
+                    _sync_dir(path.parent)
             if legacy and not has_key_files(path):
                 if create != is_new_target(path) or recovery:
                     raise DatabaseError(_INVALID)

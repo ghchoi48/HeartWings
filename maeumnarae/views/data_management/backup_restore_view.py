@@ -89,7 +89,7 @@ class BackupRestoreView:
         self.clear_secrets()
         if self.slot_types == ('backup-root',):
             label = '마음나래 복구 키'
-            hint = '자동 백업과 복원 전 백업은 백업 당시의 마음나래 복구 키로 열 수 있습니다.'
+            hint = '이 백업을 만들 당시의 마음나래 복구 키를 입력하세요.'
         elif self.slot_types == ('legacy-backup',):
             label = '백업 당시 마음나래 비밀번호'
             hint = '이 백업을 만들 때 마음나래에서 사용하던 비밀번호를 입력하세요.'

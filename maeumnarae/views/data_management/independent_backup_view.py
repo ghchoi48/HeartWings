@@ -7,21 +7,14 @@ from maeumnarae.core import key_manager as km
 from maeumnarae.core.database import DatabaseError
 from maeumnarae.services.data_management import independent_backup as service
 from maeumnarae.services.data_management.backup_catalog import BACKUP_KINDS
-from maeumnarae.services.data_management.backup_container import MAX_CONTAINER_BYTES
-from maeumnarae.services.data_management.backup_io import BackupOperation, BackupWorkspace, copy_file
-from maeumnarae.views.data_management.backup_download import deliver_backup
+from maeumnarae.services.data_management.backup_io import BackupOperation
+from maeumnarae.views.shared.recovery_download import RecoveryDownload
 
 SCOPE = {
     'full': '개인 설정과 상담 자료, 첨부파일, 녹음을 모두 포함합니다.',
     'personal': '개인 일정, 할 일, 상담교사 이름과 연동 정보를 포함합니다.',
     'counseling_school': '명부, 상담 기록, 첨부파일, 녹음과 학교 정보를 포함합니다. 개인 설정과 할 일은 제외됩니다.',
 }
-
-
-def _prepare_download(path, download):
-    # NiceGUI returns None when the worker is interrupted.
-    copy_file(path, download, limit=MAX_CONTAINER_BYTES)
-    return download
 
 
 class IndependentBackupView:
@@ -53,10 +46,9 @@ class IndependentBackupView:
             self.recovery = ui.checkbox('이 백업 전용 복구 키 만들기').props('dense')
             ui.label('이 키는 해당 백업 파일만 열 수 있습니다. 마음나래 로그인용 복구 키와 구분해 별도로 보관하세요.').classes('text-sm')
             with ui.column().classes('w-full gap-2') as self.recovery_area:
-                ui.label('아래 키를 기록한 뒤 다시 입력해 주세요. 창을 닫으면 다시 볼 수 없습니다.').classes('text-sm')
-                self.shown = ui.label().classes('w-full break-all select-all font-mono')
-                self.confirm = ui.input('기록한 백업 복구 키', password=True, password_toggle_button=True).props(
-                    'outlined rounded autocomplete=off').classes('w-full')
+                ui.label('복구 키 PDF를 내려받아 백업 파일과 다른 곳에 보관하세요.').classes('text-sm')
+                self.shown = ui.label().classes('w-full app-primary-soft rounded-xl p-3 select-all font-mono').style('word-break: normal')
+                self.guide = RecoveryDownload(database.path, self.refresh)
             with ui.column().classes('w-full app-primary-soft rounded-xl p-3 gap-1 text-sm'):
                 self.summary = ui.label().classes('font-semibold')
                 self.details = ui.label()
@@ -64,14 +56,14 @@ class IndependentBackupView:
             self.progress = ui.label().props('role=status').classes('text-sm')
             self.cancel_job = ui.button('작업 취소', on_click=self.cancel_operation).props('flat')
             self.cancel_job.set_visibility(False)
-            self.save_button = ui.button('백업 파일 저장', icon='download', on_click=self.save).props(
+            self.save_button = ui.button('전체 백업 생성', icon='save', on_click=self.save).props(
                 'unelevated rounded').classes('w-full')
             self.close_button = ui.button('닫기', on_click=self.close).props('flat rounded').classes('w-full')
         self.reuse.on_value_change(self.reuse_changed)
         self.recovery.on_value_change(self.recovery_changed)
-        for field in (self.password, self.repeat, self.confirm):
+        for field in (self.password, self.repeat):
             field.on_value_change(self.refresh)
-        self.controls = [self.password, self.repeat, self.reuse, self.recovery, self.confirm,
+        self.controls = [self.password, self.repeat, self.reuse, self.recovery,
                          self.close_button, self.save_button]
         self.dialog.on('hide', self.clear)
         ui.context.client.on_delete(self.dispose)
@@ -79,7 +71,8 @@ class IndependentBackupView:
 
     def clear(self):
         self.recovery_code = None
-        for field in (self.password, self.repeat, self.confirm):
+        self.guide.reset()
+        for field in (self.password, self.repeat):
             field.value = ''
             field.update()
         self.shown.set_text('')
@@ -100,7 +93,7 @@ class IndependentBackupView:
         password = self.password.value or ''
         self.save_button.set_enabled(not self.working and len(password) >= MIN_PASSWORD_LENGTH
                                      and (self.reuse.value or password == self.repeat.value)
-                                     and (not self.recovery.value or bool(self.confirm.value)))
+                                     and (not self.recovery.value or self.guide.ready))
 
     def reuse_changed(self):
         self.password.set_label(f'현재 마음나래 비밀번호 ({MIN_PASSWORD_LENGTH}글자 이상)' if self.reuse.value else f'백업 비밀번호 ({MIN_PASSWORD_LENGTH}글자 이상)')
@@ -112,8 +105,7 @@ class IndependentBackupView:
     def recovery_changed(self):
         self.recovery_code = km.generate_recovery_key() if self.recovery.value else None
         self.shown.set_text(self.recovery_code or '')
-        self.confirm.value = ''
-        self.confirm.update()
+        self.guide.reset(self.recovery_code, backup_label=BACKUP_KINDS[self.kind])
         self.recovery_area.set_visibility(bool(self.recovery.value))
         self.refresh()
 
@@ -124,7 +116,7 @@ class IndependentBackupView:
             partial = kind != 'full'
             self.kind = kind
             self.heading.set_text(f'{BACKUP_KINDS[kind]} 백업 생성' if partial else '전체 백업 생성')
-            self.save_button.set_text('부분 백업 생성' if partial else '백업 파일 저장')
+            self.save_button.set_text('부분 백업 생성' if partial else '전체 백업 생성')
             self.refresh()
             self.progress.set_text('')
             self.dialog.open()
@@ -157,8 +149,8 @@ class IndependentBackupView:
             km._password_bytes(password, new=True)
             if not self.reuse.value and password != self.repeat.value:
                 raise ValueError('백업 비밀번호와 확인 값이 일치하는지 확인해 주세요.')
-            if self.recovery.value and (not code or km._recovery_bytes(code) != km._recovery_bytes(self.confirm.value)):
-                raise ValueError('기록한 백업 복구 키를 다시 확인해 주세요.')
+            if self.recovery.value and (not code or not self.guide.ready):
+                raise ValueError('백업 전용 복구 키 PDF를 먼저 저장해 주세요.')
         except ValueError as error:
             ui.notify(str(error), type='warning')
             return
@@ -170,8 +162,6 @@ class IndependentBackupView:
             control.disable()
         self.clear()
         self.update_progress()
-        workspace = None
-        saved = False
         try:
             path = await run.io_bound(service.create, self.database, destination=None, password=password, kind=kind,
                                       recovery_key=code, reuse_current=reuse, operation=self.operation)
@@ -180,32 +170,17 @@ class IndependentBackupView:
                 if not self.disposed:
                     ui.notify('저장 결과를 확인하지 못했습니다. 백업 폴더를 확인해 주세요.', type='warning')
                 return
-            saved = True
-            password = code = None
             if self.disposed:
                 return
-            # Keep a verified local file even if the browser never accepts its download.
-            ui.notify('백업 파일을 이 컴퓨터에 저장했습니다.', type='positive')
-            workspace = BackupWorkspace(self.database)
-            download = workspace.path / 'export.mnbak'
-            if await run.io_bound(_prepare_download, path, download) is None:
-                raise DatabaseError('다운로드 준비가 중단되었습니다.')
-            if self.disposed:
-                return
-            deliver_backup(workspace, download, path.name)
-            workspace = None  # one-use download route owns cleanup
             self.dialog.close()
-            ui.notify('다운로드를 요청했습니다. 선택한 폴더에 파일이 저장됐는지 확인해 주세요.')
+            ui.notify('백업 파일을 이 컴퓨터에 저장했습니다.', type='positive')
         except (DatabaseError, ValueError, OSError):
             if not self.disposed:
-                message = ('이 컴퓨터에 백업은 저장했지만 다운로드를 시작하지 못했습니다. 백업 폴더의 파일을 확인해 주세요.' if saved else
-                           '작업을 취소했습니다.' if self.operation.event.is_set() else
+                message = ('작업을 취소했습니다.' if self.operation.event.is_set() else
                            '백업을 완료하지 못했습니다. 비밀번호와 저장 공간을 확인한 뒤 다시 시도해 주세요.')
                 ui.notify(message, type='negative')
         finally:
             password = code = None
-            if workspace:
-                workspace.close()
             self.working = False
             if not self.disposed:
                 self.clear()
