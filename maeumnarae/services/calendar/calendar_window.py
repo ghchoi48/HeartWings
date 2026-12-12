@@ -1,11 +1,11 @@
 """열려 있는 DB의 전체 캘린더에서 재사용할 월별 일정."""
 from nicegui import background_tasks, run
 
+from maeumnarae.core.dates import KST
 from maeumnarae.core.database import DatabaseError
 from maeumnarae.services.calendar.calendar_dates import shift_month, visible_days
 from maeumnarae.services.calendar.google_calendar import load_google_events
 from maeumnarae.services.calendar.school_calendar import load_school_events
-from maeumnarae.services.reports.reporting import KST
 
 
 def month_periods(anchor):

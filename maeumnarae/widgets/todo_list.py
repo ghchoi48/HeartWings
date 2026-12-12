@@ -1,15 +1,15 @@
 """목록별 할 일과 완료 내역, 기한·우선순위를 관리한다."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 
 from nicegui import run, ui
 
+from maeumnarae.core.dates import KST, today_kst
 from maeumnarae.widgets.base import BuiltinWidget
 
 from maeumnarae.core.database import DatabaseError
 
 PRIORITIES = {'high': '높음', 'normal': '보통', 'low': '낮음'}
-KST = timezone(timedelta(hours=9))
 
 
 class TodoList(BuiltinWidget):
@@ -79,7 +79,7 @@ class TodoList(BuiltinWidget):
                       key=lambda item: (item.get('completed_at', ''), item['id']), reverse=True)
         self.summary.text = f'남은 할 일 {len(pending)}개 · 완료 {len(done)}개'
         self.completed.text = f'완료한 할 일 ({len(done)})'
-        today = datetime.now(KST).date().isoformat()
+        today = today_kst().isoformat()
         visible = {item['id']: item for item in items}
         for key, (old, day, element) in list(self.rows.items()):
             if old != visible.get(key) or day != today:
@@ -105,7 +105,7 @@ class TodoList(BuiltinWidget):
 
     def row(self, item):
         due = item.get('due_date', '')
-        overdue = due and not item['done'] and due < datetime.now(KST).date().isoformat()
+        overdue = due and not item['done'] and due < today_kst().isoformat()
         priority = item.get('priority', 'normal')
         with ui.column().classes('w-full gap-0 border-b border-slate-100 pb-2') as row:
             with ui.row().classes('w-full items-center flex-nowrap gap-1 overflow-x-auto'):

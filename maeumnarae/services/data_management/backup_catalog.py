@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 from uuid import uuid4
 
-from maeumnarae.services.data_management.backup_names import filename_reason
+from maeumnarae.services.data_management.backup_names import backup_metadata_path, filename_reason
 from maeumnarae.core.database import Database, DatabaseError
 from maeumnarae.core.upload_limits import MAX_BACKUP_BYTES, MAX_CONTAINER_BYTES
 
@@ -26,9 +26,20 @@ REASONS = {
 def database_id(database: Database, *, scoped=True) -> str:
     """경로 자체를 관리 파일에 남기지 않고 DB별 설정·정리 범위를 구분한다."""
     identity = os.path.normcase(str(database.path.resolve()))
-    if scoped and database._binding:
-        identity += '\0' + database._binding[0]
+    if scoped and (binding_id := database.binding_id) is not None:
+        identity += '\0' + binding_id
     return hashlib.sha256(identity.encode()).hexdigest()
+
+
+def build_backup_metadata(path: Path, *, created_at: str, kind: str, reason: str,
+                          source_id: str, size: int, mtime_ns: int,
+                          app_version: str, schema_version: int) -> dict:
+    """검증을 마친 백업의 목록 표시용 정보만 구성한다."""
+    return {
+        'id': path.stem, 'created_at': created_at, 'kind': kind, 'reason': reason,
+        'source_id': source_id, 'size': size, 'mtime_ns': mtime_ns,
+        'app_version': app_version, 'schema_version': schema_version, 'verification': 'verified',
+    }
 
 
 def storage_error(error: OSError) -> DatabaseError:
@@ -87,7 +98,7 @@ def backup_path(database: Database, name: str) -> Path:
 
 def list_backups(database: Database) -> list[dict]:
     """기존 파일은 생성 시각·검증 결과를 추정하지 않는다."""
-    with database._session_lock:
+    with database.session_guard():
         try:
             items = []
             folder = database.path.parent / 'backups'
@@ -99,7 +110,7 @@ def list_backups(database: Database) -> list[dict]:
                 if path.suffix not in ('.db', '.mnbak') or path.is_symlink() or not path.is_file() or path.resolve() == database.path.resolve():
                     continue
                 stat = path.stat()
-                info = _read_json(path.with_suffix('.json') if path.suffix == '.db' else path.with_suffix('.mnbak.json'))
+                info = _read_json(backup_metadata_path(path))
                 known = (info.get('id') == path.stem and info.get('verification') == 'verified'
                          and info.get('kind') in BACKUP_KINDS and isinstance(info.get('reason'), str)
                          and info.get('size') == stat.st_size
@@ -126,7 +137,7 @@ def list_backups(database: Database) -> list[dict]:
 
 
 def export_backup(database: Database, name: str) -> bytes:
-    with database._session_lock:
+    with database.session_guard():
         try:
             path = backup_path(database, name)
             if not 0 < path.stat().st_size <= (MAX_CONTAINER_BYTES if path.suffix == '.mnbak' else MAX_BACKUP_BYTES):
@@ -137,10 +148,10 @@ def export_backup(database: Database, name: str) -> bytes:
 
 
 def delete_backup(database: Database, name: str) -> None:
-    with database._session_lock:
+    with database.session_guard():
         try:
             path = backup_path(database, name)
             path.unlink()
-            path.with_suffix('.json' if path.suffix == '.db' else '.mnbak.json').unlink(missing_ok=True)
+            backup_metadata_path(path).unlink(missing_ok=True)
         except OSError as error:
             raise storage_error(error) from None

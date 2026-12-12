@@ -140,6 +140,13 @@ class KeyManagerTests(unittest.TestCase):
             km.inspect_key_file(canonical(doc))
 
     def test_password_policy_and_migration(self):
+        self.assertIsNone(km.validate_new_password("12345678"))
+        for invalid in ("1234567", "12345678\x00", "12345678\ud800"):
+            with self.assertRaises(km.KeyManagerError):
+                km.validate_new_password(invalid)
+        self.assertIsNone(km.verify_legacy_password("abcd", "abcd"))
+        with self.assertRaises(km.AuthenticationError):
+            km.verify_legacy_password("abcd", "other")
         with self.assertRaises(km.KeyManagerError):
             km.create_key_file("abcd")
         with self.assertRaises(km.KeyManagerError):

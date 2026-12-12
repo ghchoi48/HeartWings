@@ -378,3 +378,56 @@ class LivePageTests(unittest.IsolatedAsyncioTestCase):
                 finally:
                     opened.lock()
                 self.assertTrue((live._archive(path) / 'previous.db').is_file())
+
+
+class RecoveryDownloadTests(unittest.IsolatedAsyncioTestCase):
+    async def test_stale_dialog_and_save_cannot_confirm_a_new_key(self):
+        from nicegui import app, run, ui
+        from nicegui.testing import user_simulation
+        from maeumnarae.views.shared.recovery_download import RecoveryDownload
+
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            window = AsyncMock()
+            async with user_simulation() as user:
+                @ui.page('/')
+                def page():
+                    nonlocal guide
+                    with patch.object(app.native, 'main_window', window):
+                        guide = RecoveryDownload(root / 'live.pdf', lambda: None)
+
+                guide = None
+                client = await user.open('/')
+                with client:
+                    guide.reset('first', b'first document')
+
+                    async def replace_during_dialog(*args, **kwargs):
+                        guide.reset('second', b'second document')
+                        return str(root / 'stale.pdf')
+
+                    window.create_file_dialog.side_effect = replace_during_dialog
+                    await guide.download()
+                    self.assertFalse((root / 'stale.pdf').exists())
+                    self.assertFalse(guide.ready)
+                    window.create_file_dialog.side_effect = None
+                    window.create_file_dialog.return_value = str(root / 'live')
+                    await guide.download()
+                    self.assertFalse((root / 'live.pdf').exists())
+                    self.assertFalse(guide.ready)
+                    self.assertTrue(user.notify.contains('DB와 다른 파일 이름'))
+
+                    async def replace_during_save(*args):
+                        guide.reset('third', b'third document')
+                        return root / 'second.pdf'
+
+                    window.create_file_dialog.return_value = str(root / 'second.pdf')
+                    with patch.object(run, 'io_bound', replace_during_save):
+                        await guide.download()
+                    self.assertFalse(guide.ready)
+                    self.assertFalse(user.notify.contains('복구 키 PDF를 저장했습니다.'))
+                    self.assertEqual(guide.button.text, '복구 키 PDF 내려받기')
+                    window.create_file_dialog.return_value = str(root / 'third')
+                    await guide.download()
+                    self.assertTrue(guide.ready)
+                    self.assertEqual((root / 'third.pdf').read_bytes(), b'third document')
+                client.delete()

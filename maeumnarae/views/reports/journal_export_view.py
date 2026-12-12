@@ -2,12 +2,12 @@
 from datetime import date, datetime, timedelta
 
 from nicegui import run, ui
+from maeumnarae.core.dates import KST, current_school_year, school_year, today_kst
 from maeumnarae.views.shared.search_fields import search_select
 
 from maeumnarae.core.database import DatabaseError
 from maeumnarae.repositories.reports.journal_export_repo import JournalExportRepository
-from maeumnarae.services.reports.reporting import KST
-from maeumnarae.services.reports.journal_export import ExportOptions, XLSX_MIME, export_journals, export_ledger, school_year
+from maeumnarae.services.reports.journal_export import ExportOptions, XLSX_MIME, export_journals, export_ledger
 from maeumnarae.views.shared.settings_card import settings_card
 
 
@@ -20,7 +20,7 @@ class JournalExportView:
         self.result = None
 
     def build(self, *, collapsible: bool = False):
-        today = datetime.now(KST).date()
+        today = today_kst()
         current_year = school_year(today)
         title = '내부결재용 상담 대장 내보내기' if self.ledger else 'NEIS 업로드용 파일 내보내기'
         description = ('학생 ID를 포함한 상담 대장과 연결된 학생 정보 파일을 각각 내보냅니다.' if self.ledger else
@@ -60,7 +60,7 @@ class JournalExportView:
             return
         if self.busy or self.year.is_deleted:
             return
-        current_year = school_year(datetime.now(KST).date())
+        current_year = current_school_year()
         selected = self.year.value if self.year.value in years else (
             current_year if current_year in years else (years[0] if years else None))
         options = {year: f'{year}학년도' for year in years}

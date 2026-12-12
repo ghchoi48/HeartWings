@@ -1,13 +1,14 @@
 import json
+from contextlib import asynccontextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, IsolatedAsyncioTestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from maeumnarae.core import live_database as live, key_manager as km
 from maeumnarae.core.database import Database, DatabaseError
 from maeumnarae.services.data_management import backup_files as files, independent_backup as backup
-from maeumnarae.services.data_management.backup_io import BackupOperation
+from maeumnarae.services.data_management.backup_io import BackupCancelled, BackupOperation
 from maeumnarae.services.data_management.partial_backup import create_partial_backup
 from maeumnarae.services.data_management.restore_source import open_source
 
@@ -390,3 +391,112 @@ class RestorePageTests(IsolatedAsyncioTestCase):
                 reopened.lock()
             finally:
                 db.lock()
+
+
+class BackupProgressTests(IsolatedAsyncioTestCase):
+    @asynccontextmanager
+    async def simulation(self):
+        from nicegui import ui
+        from nicegui.testing import user_simulation
+        from maeumnarae.views.data_management.backup_presentation import BackupProgress
+
+        self.busy = []
+
+        def set_busy(value):
+            self.busy.append(value)
+            self.button.set_enabled(not value)
+
+        def page():
+            self.button = ui.button('전체 DB 백업', icon='save')
+            self.progress = BackupProgress(lambda: False, set_busy, hide_idle=True)
+            self.other = BackupProgress(lambda: bool(self.busy and self.busy[-1]), set_busy)
+
+        async with user_simulation() as self.user:
+            ui.page('/')(page)
+            self.client = await self.user.open('/')
+            yield
+
+    async def test_cancel_and_restart(self):
+        async with self.simulation():
+            progress = self.progress
+            self.assertIsNone(progress.timer)
+            operation = progress.start()
+            timer = progress.timer
+            self.assertIsNone(progress.start())
+            self.assertIsNone(self.other.start())
+            self.assertIs(progress.timer, timer)
+            self.assertFalse(self.button.enabled)
+            operation.step('파일 복사 중')
+            await self.user.should_see('파일 복사 중', retries=30)
+            self.assertTrue(progress.cancel_button.enabled)
+            self.user.find('작업 취소').click()
+            with self.assertRaises(BackupCancelled):
+                operation.check()
+            self.assertFalse(progress.cancel_button.enabled)
+            progress.finish()
+            self.assertFalse(progress.label.visible)
+            self.assertFalse(progress.cancel_button.visible)
+            self.assertIsNone(progress.timer)
+            self.assertTrue(self.button.enabled)
+            self.assertEqual(self.busy, [True, False])
+            operation = progress.start()
+            self.assertFalse(operation.event.is_set())
+            self.assertTrue(progress.cancel_button.enabled)
+            progress.finish()
+
+    async def test_final_save_rejects_cancel_even_before_refresh(self):
+        async with self.simulation():
+            progress = self.progress
+            operation = progress.start()
+            operation.step('최종 저장 중', cancelable=False)
+            progress.cancel()
+            self.assertFalse(progress.cancel_button.enabled)
+            self.assertEqual(progress.label.text, '최종 저장 중')
+            self.client.delete()
+            self.assertFalse(operation.event.is_set())
+            progress.finish()
+
+    async def test_client_delete_stops_updates(self):
+        async with self.simulation():
+            progress = self.progress
+            operation = progress.start()
+            with patch.object(progress.timer, 'cancel') as cancel:
+                self.client.delete()
+                cancel.assert_called()
+            self.assertTrue(operation.event.is_set())
+            with patch.object(progress.label, 'set_text') as update:
+                progress.update()
+                progress.finish()
+                update.assert_not_called()
+            self.assertIsNone(progress.start())
+            self.assertIsNone(progress.timer)
+
+    async def test_button_restored_after_error(self):
+        from nicegui import run, ui
+        from nicegui.testing import user_simulation
+        from maeumnarae.views.data_management import backup_history_view as history
+
+        async with user_simulation() as user:
+            view = history.BackupHistoryView(Mock(uses_keyslots=False), lambda: False, lambda value: view.apply_busy(value))
+            with patch.object(history, 'automatic_backup_state', return_value={'enabled': True, 'retain': 3}), \
+                    patch.object(view, 'render'):
+                ui.page('/')(view.build)
+                client = await user.open('/')
+                button = view.retry_automatic
+                original = button.text, button.icon
+
+                async def fail(*args, operation, **kwargs):
+                    self.assertEqual(button.text, operation.phase)
+                    self.assertIsNone(button.icon)
+                    self.assertIn('aria-busy', button.props)
+                    self.assertFalse(button.enabled)
+                    self.assertFalse(view.progress.cancel_button.visible)
+                    raise ValueError('실패')
+
+                with client, patch.object(run, 'io_bound', fail), self.assertRaisesRegex(ValueError, '실패'):
+                    await view.retry()
+                self.assertEqual((button.text, button.icon), original)
+                self.assertNotIn('aria-busy', button.props)
+                self.assertTrue(button.enabled)
+                self.assertIsNone(view.progress.timer)
+                client.delete()

@@ -9,8 +9,9 @@ from importlib import import_module
 from pathlib import Path
 from threading import Lock, RLock
 from weakref import WeakValueDictionary
+from maeumnarae.core.dates import current_school_year
 from maeumnarae.core import key_manager
-from maeumnarae.core.models import SchoolSettings, current_school_year
+from maeumnarae.core.models import SchoolSettings
 
 SCHEMA_VERSION = 9
 TRANSCRIPT_SCHEMA = (
@@ -596,6 +597,30 @@ class Database:
     @property
     def uses_keyslots(self):
         return self._dek is not None
+
+    @property
+    def has_recovery_key(self) -> bool:
+        return self._binding is not None and self._binding[3] is not None
+
+    @property
+    def binding_id(self) -> str | None:
+        return self._binding[0] if self._binding is not None else None
+
+    @property
+    def session_generation(self) -> int:
+        """같은 경로의 모든 세션이 공유하는 현재 무효화 세대."""
+        return self._state.generation
+
+    @contextmanager
+    def session_guard(self, *, blocking: bool = True):
+        """경로별 재진입 잠금을 사용한다. 비차단 호출자는 획득 여부를 확인해야 한다."""
+        lock = self._session_lock
+        acquired = lock.acquire(blocking=blocking)
+        try:
+            yield acquired
+        finally:
+            if acquired:
+                lock.release()
 
     @property
     def is_locked(self):

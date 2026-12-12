@@ -1,11 +1,11 @@
 """현재 시각까지의 미작성 일지 집계와 바로가기 목록."""
 from nicegui import run, ui
 
+from maeumnarae.core.dates import KST
 from maeumnarae.widgets.base import BuiltinWidget
 
 from maeumnarae.core.database import DatabaseError
 from maeumnarae.repositories.home.home_repo import SCHEDULED_JOURNAL_LABELS
-from maeumnarae.services.reports.reporting import KST
 
 REFRESH_SECONDS = 60 * 60
 

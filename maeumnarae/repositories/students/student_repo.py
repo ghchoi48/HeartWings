@@ -4,7 +4,7 @@ import json
 
 from maeumnarae.core.database import ConflictError, Database, NotFoundError
 from maeumnarae.core.models import FamilyInput, Student, StudentInput, StudentEnrollment, StudentEnrollmentInput
-from maeumnarae.repositories.shared._support import check_page, now_text, values
+from maeumnarae.repositories.shared._support import check_page, input_values, now_text, values
 
 
 class StudentRepository:
@@ -74,8 +74,7 @@ class StudentRepository:
 
     def create_many(self, students: list[StudentInput]) -> list[Student]:
         """모든 입력을 검증하고 한 트랜잭션으로 등록한다. 오류 시 전체 롤백한다."""
-        data = [values(StudentInput.model_validate(
-            student.model_dump(include=set(StudentInput.model_fields)))) for student in students]
+        data = [input_values(student, StudentInput) for student in students]
         saved = []
         with self.database.session(write=True) as connection:
             for item in data:
@@ -117,7 +116,7 @@ class StudentRepository:
 
     def update(self, student_id: int, student: StudentInput) -> Student:
         """입력 필드 전체를 교체한다. 생성 시각과 ID는 보존한다."""
-        data = values(StudentInput.model_validate(student.model_dump(include=set(StudentInput.model_fields))))
+        data = input_values(student, StudentInput)
         data.update(id=student_id, updated_at=now_text())
         data['nickname'] = data['nickname'] or ''
         with self.database.session(write=True) as connection:

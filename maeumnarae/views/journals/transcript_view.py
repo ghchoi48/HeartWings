@@ -1,7 +1,7 @@
 """로컬 녹음 변환과 회기별 축어록 검토."""
 import asyncio
 from copy import deepcopy
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 import json
 from pathlib import Path
 from queue import Empty, SimpleQueue
@@ -14,6 +14,7 @@ from fastapi import Request
 from nicegui import app, background_tasks, ui, run
 from starlette.responses import Response, StreamingResponse
 
+from maeumnarae.core.dates import KST
 from maeumnarae.views.shared.table_selection import bind_current_row
 from maeumnarae.core.database import DatabaseError
 from maeumnarae.core.secure_upload import SecureUpload
@@ -132,7 +133,7 @@ class TranscriptView:
             if self.repo.database.is_locked or self.table.is_deleted:
                 return
             for row in rows:
-                row['day'] = datetime.fromisoformat(row['starts_at']).astimezone(timezone(timedelta(hours=9))).strftime('%Y-%m-%d') if row['starts_at'] else ''
+                row['day'] = datetime.fromisoformat(row['starts_at']).astimezone(KST).strftime('%Y-%m-%d') if row['starts_at'] else ''
             self.table.rows = rows
             self.table.update()
         except DatabaseError as error:

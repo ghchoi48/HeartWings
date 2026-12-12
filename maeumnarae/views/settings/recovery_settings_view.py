@@ -1,11 +1,11 @@
 """Recovery credential enrollment, export and password reset dialogs."""
 
-from nicegui import run, ui
+from nicegui import app, run, ui
 
 from maeumnarae.core.key_manager import MIN_PASSWORD_LENGTH
 from maeumnarae.core import key_rotation, slot_management as service
 from maeumnarae.core.database import DatabaseError
-from maeumnarae.core import recovery_pdf
+from maeumnarae.views.shared.recovery_download import PdfDelivery, create_recovery_pdf, deliver_recovery_pdf
 
 
 def _secret(label):
@@ -16,10 +16,13 @@ def _secret(label):
 def build_recovery_settings(db):
     action = ''
     candidate = None
+    window = app.native.main_window
+    revision = 0
     busy = False
 
     def clear():
-        nonlocal candidate
+        nonlocal candidate, revision
+        revision += 1
         if isinstance(candidate, key_rotation.Rotation):
             candidate.close()
         candidate = None
@@ -34,7 +37,7 @@ def build_recovery_settings(db):
         verification.set_visibility(False)
 
     def refresh():
-        registered = db._binding[3] is not None
+        registered = db.has_recovery_key
         status.set_text('복구 키가 등록되어 있습니다.' if registered else
                         '복구 키가 등록되어 있지 않습니다. 비밀번호를 잊었을 때를 대비해 만들어 두세요.')
         issue.set_text('복구 키 다시 만들기' if registered else '복구 키 만들기')
@@ -42,6 +45,8 @@ def build_recovery_settings(db):
 
     def show(kind):
         nonlocal action
+        if busy:
+            return
         clear()
         action = kind
         rotation_fields.set_visibility(kind == 'rotate')
@@ -57,7 +62,7 @@ def build_recovery_settings(db):
             'remove': '제거하면 현재 데이터의 비밀번호를 잊었을 때 복구할 수 없습니다.',
             'verify': '기록한 복구 키가 현재 등록된 키와 일치하는지 확인합니다.',
         }[kind])
-        history.set_visibility(kind in ('remove', 'issue') and db._binding[3] is not None)
+        history.set_visibility(kind in ('remove', 'issue') and db.has_recovery_key)
         password.set_label('보관한 복구 키' if kind in ('verify', 'export') else '현재 비밀번호')
         apply.set_text({'rotate': '새 복구 키 PDF 받기', 'issue': '복구 키 PDF 받기', 'export': '복구 키 PDF 저장', 'remove': '복구 키 제거',
                         'verify': '확인'}[kind])
@@ -65,10 +70,21 @@ def build_recovery_settings(db):
 
     async def submit():
         nonlocal candidate, busy
-        if busy:
+        if busy or dialog.is_deleted or not dialog.value:
             return
         busy = True
         rotating = action == 'rotate'
+        current = revision
+
+        def is_current():
+            return revision == current and not dialog.is_deleted and dialog.value
+
+        async def save_pdf(code):
+            if not is_current():
+                return None
+            document = await create_recovery_pdf(code)
+            return await deliver_recovery_pdf(document, db.path, window, is_current=is_current)
+
         progress.set_text(('데이터를 확인하고 백업 파일을 만들고 있습니다.' if candidate is None else
                            '데이터 전체를 다시 암호화합니다. 파일 교체가 끝날 때까지 창을 닫지 마세요.')
                           if rotating else '보안 설정을 확인하고 있습니다. 저장을 마칠 때까지 창을 닫지 마세요.')
@@ -78,9 +94,21 @@ def build_recovery_settings(db):
         try:
             if action == 'export':
                 code = password.value
-                await run.io_bound(service.verify_recovery, db, code)
-                document = await run.io_bound(recovery_pdf.create, code)
-                ui.download.content(document, recovery_pdf.FILENAME, media_type='application/pdf')
+
+                def verify():
+                    service.verify_recovery(db, code)
+                    return True  # 중단된 작업의 None과 검증 성공을 구분한다.
+
+                if not await run.io_bound(verify):
+                    raise ValueError('복구 키 확인을 다시 시도해 주세요.')
+                delivery = await save_pdf(code)
+                if delivery is None:
+                    return
+                clear()
+                dialog.close()
+                if delivery is PdfDelivery.REQUESTED:
+                    ui.notify('복구 키 PDF 다운로드를 요청했습니다.', type='positive')
+                return
             elif action == 'remove':
                 await run.io_bound(service.remove_recovery, db, password.value)
             elif action == 'verify':
@@ -91,21 +119,25 @@ def build_recovery_settings(db):
                         raise ValueError('새 비밀번호와 확인 값을 동일하게 입력해 주세요.')
                     for field in (password, new, repeat):
                         field.disable()
-                    candidate, code = await run.io_bound(
+                    prepared, code = await run.io_bound(
                         key_rotation.prepare_rotation, db, password.value, new.value)
+                else:
+                    prepared, code = await run.io_bound(service.prepare_recovery, db, password.value)
+                try:
+                    if await save_pdf(code) is None:
+                        return
+                    candidate = prepared
+                finally:
+                    if rotating and candidate is None:
+                        prepared.close()
+                        if is_current():
+                            for field in (password, new, repeat):
+                                field.enable()
+                if rotating:
                     repeat.value = ''
                     rotation_fields.set_visibility(False)
-                else:
-                    candidate, code = await run.io_bound(service.prepare_recovery, db, password.value)
-                try:
-                    document = await run.io_bound(recovery_pdf.create, code)
-                except ValueError:
-                    clear()
-                    dialog.close()
-                    raise
                 verification.set_visibility(True)
                 shown.set_text(code)
-                ui.download.content(document, recovery_pdf.FILENAME, media_type='application/pdf')
                 apply.set_text('확인 및 교체' if rotating else '보관 확인 및 등록')
                 return
             else:
@@ -125,9 +157,10 @@ def build_recovery_settings(db):
             clear()
             dialog.close()
             ui.notify({'issue': '복구 키를 등록했습니다.', 'remove': '복구 키를 제거했습니다.',
-                       'verify': '등록된 복구 키와 일치합니다.',
-                       'export': '복구 키 PDF 다운로드를 요청했습니다.'}[action], type='positive')
+                       'verify': '등록된 복구 키와 일치합니다.'}[action], type='positive')
         except (ValueError, DatabaseError, OSError) as error:
+            if not is_current():
+                return
             confirm.value = ''
             if rotating and db.is_locked:
                 clear()
@@ -139,9 +172,10 @@ def build_recovery_settings(db):
             ui.notify(str(error) if not isinstance(error, OSError) else '파일을 확인해 주세요.', type='negative')
         finally:
             busy = False
-            progress.set_visibility(False)
-            apply.enable()
-            cancel.enable()
+            if not dialog.is_deleted:
+                progress.set_visibility(False)
+                apply.enable()
+                cancel.enable()
 
     ui.label('복구 키 설정').classes('font-semibold')
     ui.label('키를 제거하면 자동 백업과 복원 전 안전 백업이 중단됩니다. '

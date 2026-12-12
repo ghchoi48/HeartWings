@@ -1,11 +1,14 @@
 """학생별 상담 일지 목록과 서식 편집/미리보기. SQL은 저장소에 위임한다."""
 
 from collections.abc import Awaitable, Callable
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime
 
-from maeumnarae.views.journals.journal_pagination import PAGE_SIZE, load_page
+from maeumnarae.core.dates import KST
+from maeumnarae.views.journals.journal_card import journal_card
+from maeumnarae.views.journals.journal_list import JournalList
 
 from nicegui import run, ui
+from maeumnarae.views.shared.confirm_dialog import confirm_discard
 from maeumnarae.views.shared.rich_text_editor import rich_text_editor
 from maeumnarae.views.journals.journal_selection import JournalSelection
 from maeumnarae.views.journals.journal_defaults import default_duration_minutes
@@ -24,7 +27,6 @@ from maeumnarae.repositories.students.student_repo import StudentRepository
 from maeumnarae.views.journals.counseling_content import clean_html, editor_html
 from maeumnarae.views.shared.time_inputs import parse_time, time_input
 
-KST = timezone(timedelta(hours=9))
 COUNSELING_AREAS = ['학업', '진로', '성격', '성', '대인관계', '가정 및 가족관계', '일탈 및 비행',
                     '학교폭력 가해', '학교폭력 피해', '자해 및 자살', '정신건강',
                     '컴퓨터 및 스마트폰 과사용', '정보제공', '기타']
@@ -86,9 +88,7 @@ class CounselingView:
         self.on_saved = on_saved
         self.on_selected = on_selected
         self.selected: Student | None = None
-        self.log_offset = 0
         self.student_request = 0
-        self.log_request = 0
         self.report_open = False
         self.journal_selection = JournalSelection()
         self.editor_saving = False
@@ -97,6 +97,12 @@ class CounselingView:
         self.editor_original = {}
         self.editor_attachments = None
         self.transcripts = None
+        self.logs = JournalList(
+            self.load_logs, self.render_logs,
+            loading=f'{self.log_name}를 불러오는 중입니다…',
+            empty=f'등록된 {self.log_name}가 없습니다. 새 {self.log_name}를 작성해 보세요.',
+            selection=self.journal_selection,
+        )
 
     @property
     def editor_open(self) -> bool:
@@ -110,17 +116,7 @@ class CounselingView:
             return False
         if not self.editor_dirty():
             return True
-        with ui.context.client.content:
-            with ui.dialog().props('persistent') as confirm, ui.card():
-                ui.label('저장하지 않은 내용을 버릴까요?')
-                with ui.row():
-                    ui.button('계속 작성', on_click=lambda: confirm.submit(False)).props('flat')
-                    ui.button('변경 내용 버리기', on_click=lambda: confirm.submit(True)).props('color=negative')
-        try:
-            return bool(await confirm)
-        finally:
-            if not confirm.is_deleted:
-                confirm.delete()
+        return await confirm_discard()
 
     def clear_editor(self) -> None:
         self.journal_selection.select(None)
@@ -152,14 +148,7 @@ class CounselingView:
                         self.log_heading = ui.label('상담 일지 목록').classes('text-lg font-bold')
                         self.add = ui.button('새 상담 일지', icon='edit_note', on_click=lambda: self.open_editor())
                         self.add.disable()
-                    self.logs = ui.column().classes('w-full gap-3')
-                    self.log_message = ui.label().classes('text-sm text-slate-500')
-                    with ui.row().classes('w-full items-center justify-end'):
-                        self.log_previous = ui.button('일지 이전', on_click=lambda: self.log_page(-1)).props('flat')
-                        self.log_page_label = ui.label()
-                        self.log_next = ui.button('일지 다음', on_click=lambda: self.log_page(1)).props('flat')
-                    self.log_previous.disable()
-                    self.log_next.disable()
+                    self.logs.build()
                 with ui.card().classes('w-full min-w-0 rounded-2xl shadow-sm p-5'):
                     with ui.row().classes('w-full items-center'):
                         self.intake_interview = ui.button('접수 면접', icon='assignment_ind',
@@ -184,8 +173,7 @@ class CounselingView:
             return
         self.clear_editor()
         self.student_request += 1
-        self.log_request += 1
-        request = self.log_request
+        request = self.student_request
         self.selected = None
         if hasattr(self, 'pdf_tools'):
             self.pdf_tools.set_scope(None)
@@ -197,48 +185,40 @@ class CounselingView:
         self.set_case_actions_enabled(False)
         self.case_message.text = ''
         self.add_case.disable()
-        self.journal_selection.rows.clear()
-        self.logs.clear()
-        self.log_message.text = ''
-        self.log_page_label.text = ''
+        self.logs.reset()
         self.student_heading.text = '상담 대상 학생을 선택해 주세요.'
         self.add.disable()
-        self.log_previous.disable()
-        self.log_next.disable()
         if self.on_selected:
             await self.on_selected(student_id)
-            if request != self.log_request:
+            if request != self.student_request:
                 return
         if student_id is None:
             return
         try:
             student = await run.io_bound(self.students.get, student_id)
         except DatabaseError as error:
-            if request == self.log_request:
-                self.log_message.text = str(error)
+            if request == self.student_request:
+                self.logs.message.text = str(error)
             return
-        if request != self.log_request:
+        if request != self.student_request:
             return
         if student is None:
-            self.log_message.text = '학생이 존재하지 않습니다. 학생 목록을 새로고침해 주세요.'
+            self.logs.message.text = '학생이 존재하지 않습니다. 학생 목록을 새로고침해 주세요.'
             return
         self.selected = student
         self.student_heading.text = f'{student.name} · {student.enrollment_label}'
         self.add_case.enable()
-        self.log_offset = 0
         await self.load_cases()
 
     async def after_case_deleted(self):
         self.clear_editor()
-        self.log_offset = 0
         await self.load_cases()
         if self.on_saved and self.selected:
             await self.on_saved(self.selected.id)
 
     async def after_log_deleted(self):
         self.clear_editor()
-        self.log_offset = 0
-        await self.load_logs()
+        await self.load_logs(self.logs.offset)
         if self.on_saved and self.selected:
             await self.on_saved(self.selected.id)
 
@@ -252,19 +232,13 @@ class CounselingView:
         request = self.case_request
         student_id = self.selected.id
         previous_id = preferred_id or (self.selected_case.id if self.selected_case else None)
-        self.log_request += 1
         self.selected_case = None
         self.add.disable()
-        self.journal_selection.rows.clear()
-        self.logs.clear()
+        self.logs.reset()
         self.case_options = {}
         self.case_select.set_options({}, value=None)
         self.case_select.disable()
         self.set_case_actions_enabled(False)
-        self.log_previous.disable()
-        self.log_next.disable()
-        self.log_page_label.text = ''
-        self.log_message.text = ''
         self.case_message.text = '상담 사례를 불러오는 중입니다…'
         try:
             cases = await run.io_bound(self.cases.list, student_id)
@@ -297,7 +271,6 @@ class CounselingView:
         if case.id in self.case_options:
             self.case_select.set_value(case.id)
         self.set_case_actions_enabled(True)
-        self.log_offset = 0
         self.add.enable()
         await self.load_logs()
 
@@ -334,13 +307,7 @@ class CounselingView:
                 if saving:
                     return
                 if (title.value, report.value) != original:
-                    with ui.dialog().props('persistent') as confirm, ui.card():
-                        ui.label('저장하지 않은 내용을 버릴까요?')
-                        ui.button('계속 작성', on_click=lambda: confirm.submit(False))
-                        ui.button('변경 내용 버리기', on_click=lambda: confirm.submit(True))
-                    discard = await confirm
-                    confirm.delete()
-                    if not discard:
+                    if not await confirm_discard():
                         return
                 dialog.submit(None)
 
@@ -380,53 +347,25 @@ class CounselingView:
             if dialog is not None and not dialog.is_deleted:
                 dialog.delete()
 
-    async def log_page(self, direction: int) -> None:
-        """선택 학생의 상담 목록 페이지를 이동한다."""
-        self.log_offset = max(0, self.log_offset + direction * PAGE_SIZE)
-        await self.load_logs()
-
-    async def load_logs(self) -> None:
+    async def load_logs(self, offset: int = 0) -> None:
         """선택 학생의 상담 목록을 최신순으로 읽는다."""
         if self.selected is None or self.selected_case is None:
             return
-        self.log_request += 1
-        request = self.log_request
-        self.journal_selection.rows.clear()
-        self.logs.clear()
-        self.log_previous.disable()
-        self.log_next.disable()
-        self.log_message.text = '상담 일지를 불러오는 중입니다…'
-        try:
-            entries, offset, pages = await run.io_bound(
-                load_page, self.counseling.list, self.counseling.count, self.log_offset,
-                student_id=self.selected.id, case_id=self.selected_case.id)
-        except DatabaseError as error:
-            if request == self.log_request:
-                self.log_message.text = str(error)
-            return
-        if request != self.log_request:
-            return
-        self.log_offset = offset
-        with self.logs:
-            pdf = list_print_tools(self, self.students.database, 'individual', (self.selected.id, self.selected_case.id))
-            for entry in entries[:PAGE_SIZE]:
-                open_log = lambda entry_id=entry.id: self.open_editor(entry_id)
-                with ui.row().classes(
-                        'w-full items-center justify-between border rounded-xl p-4 cursor-pointer hover:bg-slate-50 focus-visible:outline'
-                ).props('role=button tabindex=0 aria-label="일지 열기"').on('click', open_log).on(
-                        'keydown.enter.self.prevent', open_log).on('keydown.space.self.prevent', open_log) as row:
-                    self.journal_selection.register(entry.id, row)
-                    with ui.column().classes('gap-1'):
-                        ui.label(entry.counseling_area or '상담 분야 미지정').classes('font-semibold')
-                        ui.label(f'{entry.starts_at.astimezone(KST):%Y.%m.%d %H:%M} · {STATUSES[entry.status]} · {entry.category} · {entry.duration_minutes}분').classes('text-sm text-slate-500')
-                    with ui.row().classes('items-center gap-2 flex-nowrap shrink-0'):
-                        pdf.row(entry.id)
-                        delete_button(self.students.database, 'counseling', lambda entry=entry: entry, self.after_log_deleted, blocked=lambda: self.editor_open, icon_only=True)
+        await self.logs.load(
+            offset, self.counseling.list, self.counseling.count,
+            student_id=self.selected.id, case_id=self.selected_case.id)
 
-        self.log_message.text = f'이 페이지에 {min(len(entries), PAGE_SIZE)}건 · 한국 표준시' if entries else '등록된 상담 일지가 없습니다. 새 상담 일지를 작성해 보세요.'
-        self.log_page_label.text = f'{self.log_offset // PAGE_SIZE + 1}페이지/{pages}페이지'
-        self.log_previous.set_enabled(self.log_offset > 0)
-        self.log_next.set_enabled(self.log_offset // PAGE_SIZE + 1 < pages)
+    def render_logs(self, entries) -> None:
+        pdf = list_print_tools(self, self.students.database, 'individual', (self.selected.id, self.selected_case.id))
+        for entry in entries:
+            with journal_card(
+                title=entry.counseling_area or '상담 분야 미지정',
+                details=f'{entry.starts_at.astimezone(KST):%Y.%m.%d %H:%M} · {STATUSES[entry.status]} · {entry.category} · {entry.duration_minutes}분',
+                on_open=lambda entry_id=entry.id: self.open_editor(entry_id),
+            ) as row:
+                self.journal_selection.register(entry.id, row)
+                pdf.row(entry.id)
+                delete_button(self.students.database, 'counseling', lambda entry=entry: entry, self.after_log_deleted, blocked=lambda: self.editor_open, icon_only=True)
 
     async def open_editor(self, entry_id: int | None = None) -> None:
         """오른쪽 카드에서 일지를 편집하며 저장 실패 시 입력을 보존한다."""
@@ -489,7 +428,6 @@ class CounselingView:
                 self.editor_original = {key: field.value for key, field in fields.items()}
                 message.text = ''
                 ui.notify(f'{self.log_name}를 저장했습니다.', type='positive')
-                self.log_offset = 0
                 await self.load_logs()
                 if self.on_saved:
                     await self.on_saved(student.id)
@@ -506,7 +444,7 @@ class CounselingView:
             return
         self.clear_editor()
         self.student_request += 1
-        self.log_request += 1
+        # 조회에 실패하면 기존 페이지를 유지하고, 성공하면 load_cases에서 초기화한다.
         request = self.student_request
         try:
             entry = await run.io_bound(self.counseling.get, entry_id)
@@ -526,7 +464,6 @@ class CounselingView:
         self.selected = student
         self.student_heading.text = f'{student.name} · {student.enrollment_label}'
         self.add_case.enable()
-        self.log_offset = 0
         await self.load_cases(preferred_id=entry.case_id)
         if request == self.student_request:
             await self.open_editor(entry_id)

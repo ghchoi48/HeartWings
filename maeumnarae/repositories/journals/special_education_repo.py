@@ -3,7 +3,7 @@
 from maeumnarae.core.database import Database, NotFoundError
 from maeumnarae.core.models import SpecialEducation, SpecialEducationInput, Counseling, CounselingInput
 from maeumnarae.repositories.journals.attachment_repo import insert_attachments
-from maeumnarae.repositories.shared._support import check_page, now_text, values
+from maeumnarae.repositories.shared._support import check_page, input_values, now_text
 
 
 class SpecialEducationRepository:
@@ -17,7 +17,7 @@ class SpecialEducationRepository:
             return [SpecialEducation.model_validate(dict(row)) for row in rows]
 
     def save(self, value: SpecialEducationInput, case_id: int | None = None) -> SpecialEducation:
-        data = values(SpecialEducationInput.model_validate(value.model_dump(include=set(SpecialEducationInput.model_fields))))
+        data = input_values(value, SpecialEducationInput)
         data['updated_at'] = now_text()
         with self.database.session(write=True, topic='journal') as connection:
             if case_id is None:
@@ -63,7 +63,7 @@ class SpecialEducationLogRepository:
         return self._save(value, entry_id)
 
     def _save(self, value: CounselingInput, entry_id: int | None = None, *, attachments=()) -> Counseling:
-        data = values(CounselingInput.model_validate(value.model_dump(include=set(CounselingInput.model_fields))))
+        data = input_values(value, CounselingInput)
         if data['case_id'] is None:
             raise ValueError('특별교육을 선택해 주세요.')
         data['updated_at'] = now_text()

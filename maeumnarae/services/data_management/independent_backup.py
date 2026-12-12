@@ -1,7 +1,6 @@
 """Independent manual, scheduled and pre-restore backups."""
 
 import hashlib
-import hmac
 import os
 from datetime import datetime
 from pathlib import Path
@@ -12,7 +11,7 @@ from maeumnarae.core.database import Database, DatabaseError, SCHEMA, GOOGLE_CAL
 from maeumnarae.core.upload_limits import MAX_BACKUP_BYTES
 from maeumnarae.services.data_management import partial_backup as partial, backup_container as container
 from maeumnarae.services.data_management.partial_backup_files import create_partial_file, read_rows
-from maeumnarae.services.data_management.backup_names import available_path, backup_filename
+from maeumnarae.services.data_management.backup_names import available_path, backup_metadata_path, backup_filename
 from maeumnarae.services.data_management.backup_io import BackupOperation, BackupWorkspace, require_space
 
 # Phase 05 must validate restore before a product build can expose this feature.
@@ -26,15 +25,14 @@ def manual_enabled(database):
 
 
 def authenticate_current(database, password):
-    with database._session_lock:
+    with database.session_guard():
         if database.is_locked:
             raise DatabaseError('현재 마음나래를 다시 연 뒤 백업해 주세요.')
         if database.uses_keyslots:
             from maeumnarae.core.slot_management import _current
             _current(database, password)
         else:
-            if not hmac.compare_digest(km._password_bytes(password), database._legacy_secret.encode('utf-8')):
-                raise km.AuthenticationError()
+            km.verify_legacy_password(password, database._legacy_secret)
             database._connect().close()
 
 
@@ -148,7 +146,7 @@ def create(database, destination, password, *, managed_reason=None, kind='full',
     """
     operation = operation or BackupOperation()
     try:
-        with database._session_lock:
+        with database.session_guard():
             operation.check()
             if database.is_locked:
                 raise DatabaseError('현재 마음나래를 다시 연 뒤 백업해 주세요.')
@@ -167,7 +165,7 @@ def create(database, destination, password, *, managed_reason=None, kind='full',
                 authenticate_current(database, password)
             if managed_reason is not None:
                 password = managed_credential(database)
-            ctx = keys.context(kind, database._binding[0] if database._binding else str(uuid4()), managed_reason, when=when)
+            ctx = keys.context(kind, database.binding_id or str(uuid4()), managed_reason, when=when)
             slots, dek = keys.create(ctx, password, recovery_key)
             metadata = keys.internal_metadata(ctx, slots)
             # Use the destination volume so final publication is atomic.
@@ -206,15 +204,16 @@ def create(database, destination, password, *, managed_reason=None, kind='full',
                 operation.step('백업 파일을 최종 저장하는 동안에는 취소할 수 없습니다. 잠시 기다려 주세요.', cancelable=False)
                 live._move(packaged, destination)
             if (destination.parent == database.path.absolute().parent / 'backups'
-                    and not os.path.lexists(destination.with_suffix('.mnbak.json'))):
-                from maeumnarae.services.data_management.backup_catalog import database_id, write_json
+                    and not os.path.lexists(backup_metadata_path(destination))):
+                from maeumnarae.services.data_management.backup_catalog import build_backup_metadata, database_id, write_json
                 try:
                     stat = destination.stat()
                     reason = managed_reason or 'manual'
-                    write_json(destination.with_suffix('.mnbak.json'), dict(
-                        id=destination.stem, created_at=ctx['created_at'], kind=kind, reason=reason,
+                    write_json(backup_metadata_path(destination), build_backup_metadata(
+                        destination, created_at=ctx['created_at'], kind=kind, reason=reason,
                         source_id=database_id(database), size=stat.st_size, mtime_ns=stat.st_mtime_ns,
-                        app_version=ctx['app_version'], schema_version=ctx['schema_version'], verification='verified'))
+                        app_version=ctx['app_version'], schema_version=ctx['schema_version'],
+                    ))
                 except OSError:
                     if managed_reason:
                         raise

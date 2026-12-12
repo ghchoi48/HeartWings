@@ -3,11 +3,11 @@ from datetime import datetime, timedelta, timezone
 from nicegui import run, ui
 from pydantic import ValidationError
 
+from maeumnarae.core.dates import KST, today_kst
 from maeumnarae.core.database import DatabaseError
 from maeumnarae.core.models import CalendarInput
 from maeumnarae.repositories.calendar.google_calendar_repo import GoogleCalendarRepository, validate_url
 from maeumnarae.services.calendar.google_calendar import download, events_from_ics
-from maeumnarae.services.reports.reporting import KST
 
 
 def show_google_event(entry):
@@ -72,7 +72,7 @@ async def edit_google_calendar(database, item=None):
             try:
                 def check_and_save():
                     raw = download(url)
-                    today = datetime.now(KST).date()
+                    today = today_kst()
                     events_from_ics(raw, {'id': subscription_id or 0, 'name': value.name, 'color': value.color},
                                     today - timedelta(days=31), today + timedelta(days=366))
                     repository.save(value, url, raw, datetime.now(timezone.utc).isoformat(), subscription_id)

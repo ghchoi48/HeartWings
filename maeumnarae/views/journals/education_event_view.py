@@ -2,6 +2,8 @@
 from datetime import datetime
 
 from nicegui import run, ui
+from maeumnarae.core.dates import KST
+from maeumnarae.views.shared.confirm_dialog import confirm_discard
 from maeumnarae.views.shared.table_selection import bind_current_row
 from maeumnarae.views.shared.rich_text_editor import rich_text_editor
 from maeumnarae.views.shared.search_fields import search_input
@@ -18,7 +20,6 @@ from maeumnarae.views.shared.time_inputs import storage_time, time_input
 from maeumnarae.core.database import DatabaseError
 from maeumnarae.core.models import EducationEvent, EducationEventInput
 from maeumnarae.repositories.journals.education_event_repo import EducationEventRepository
-from maeumnarae.views.journals.counseling_view import KST
 from maeumnarae.views.journals.counseling_content import clean_html, editor_html
 
 
@@ -46,15 +47,7 @@ class EducationEventView:
             return False
         if not self.editor_open:
             return True
-        with ui.context.client.content:
-            with ui.dialog().props('persistent') as confirm, ui.card():
-                ui.label('저장하지 않은 내용을 버릴까요?')
-                ui.button('계속 작성', on_click=lambda: confirm.submit(False))
-                ui.button('변경 내용 버리기', on_click=lambda: confirm.submit(True))
-        try:
-            return bool(await confirm)
-        finally:
-            confirm.delete()
+        return await confirm_discard()
 
     def clear_editor(self):
         self.editor_fields = {}

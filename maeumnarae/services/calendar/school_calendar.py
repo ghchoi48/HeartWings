@@ -5,12 +5,12 @@ from hashlib import sha256
 from threading import Lock
 from weakref import WeakKeyDictionary
 
+from maeumnarae.core.dates import KST
 from maeumnarae.core.models import CalendarEvent
 from maeumnarae.services.calendar.fullcalendar_events import CalendarEventSummary
 from maeumnarae.repositories.calendar.school_calendar_repo import SchoolCalendarRepository
 from maeumnarae.repositories.settings.school_settings_repo import SchoolSettingsRepository
 from maeumnarae.services.school.neis import NeisError, fetch_school_schedule, text_lines
-from maeumnarae.services.reports.reporting import KST
 
 NEIS_CALENDAR_ID = -2
 NEIS_COLOR = '#7c3aed'

@@ -1,25 +1,27 @@
 """학생 목록, 편집 모달, 상세 프로필 및 상담 타임라인."""
 
 from collections.abc import Awaitable, Callable
-from datetime import timedelta, timezone
 
 from nicegui import run, ui
 
+from maeumnarae.core.dates import KST, current_school_year
 from maeumnarae.views.shared.table_selection import bind_current_row
 from maeumnarae.views.shared.delete_action import delete_button
 from pydantic import ValidationError
 
 from maeumnarae.core.database import DatabaseError
-from maeumnarae.core.models import ENROLLMENT_STATUSES, FamilyInput, FamilyMember, SchoolSettings, Student, StudentInput, current_school_year
+from maeumnarae.core.models import (
+    ENROLLMENT_STATUSES, FamilyInput, FamilyMember, SchoolSettings, Student, StudentInput, is_grade_applicable,
+)
 from maeumnarae.repositories.journals.counseling_repo import CounselingRepository
 from maeumnarae.repositories.students.student_repo import StudentRepository
 from maeumnarae.repositories.settings.school_settings_repo import SchoolSettingsRepository
+from maeumnarae.views.students.enrollment_fields import bind_grade_state
 from maeumnarae.views.students.student_list import StudentList
 from maeumnarae.views.journals.counseling_view import TARGET_LABELS, normalize_target
 from maeumnarae.services.reports.journal_print_models import PrintRequest
 from maeumnarae.views.reports.journal_print_view import print_dialog
 
-KST = timezone(timedelta(hours=9))
 PAGE_SIZE = 10
 STATUS_LABELS = {'scheduled': '예약', 'completed': '완료', 'cancelled': '취소'}
 FIELD_LABELS = {
@@ -376,13 +378,8 @@ class StudentView:
                     fields['classroom'] = ui.input('*반', value=initial.get('classroom', '')).props('outlined').classes('flex-1 min-w-0')
                     fields['student_number'] = ui.input('번호', value=initial.get('student_number') or '').props('outlined').classes('flex-1 min-w-0')
                 fields['status'] = ui.select(ENROLLMENT_STATUSES, label='학적 상태', value=initial.get('status', '재학')).props('outlined')
-                def update_grade_state():
-                    grade_not_applicable = fields['status'].value in ('졸업', '조기졸업', '자퇴', '전학')
-                    if grade_not_applicable:
-                        fields['grade'].value = None
-                    fields['grade'].set_enabled(not grade_not_applicable)
-                fields['status'].on_value_change(lambda _: update_grade_state())
-                update_grade_state()
+                bind_grade_state(fields['status'], fields['grade'])
+
                 def load_year(event):
                     for enrollment in enrollments:
                         if enrollment.school_year == event.value:
@@ -390,7 +387,7 @@ class StudentView:
                                 fields[key].value = getattr(enrollment, key)
                             break
                 fields['school_year'].on_value_change(load_year)
-                if grade not in grade_options and initial.get('status') not in ('졸업', '조기졸업', '자퇴', '전학'):
+                if grade not in grade_options and is_grade_applicable(initial.get('status')):
                     ui.label(f'기존 학년은 {grade}학년입니다. 현재 학교급에 맞는 학년을 선택해야 저장할 수 있습니다.').classes('text-sm text-amber-700')
                 with ui.row().classes('w-full flex-nowrap items-start'):
                     fields['birth_date'] = ui.date_input('생년월일', value=str(initial.get('birth_date') or '')).props('outlined').classes('flex-1 min-w-0')

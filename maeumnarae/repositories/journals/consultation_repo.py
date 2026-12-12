@@ -3,7 +3,7 @@
 from maeumnarae.core.database import Database, NotFoundError
 from maeumnarae.core.models import Consultation, ConsultationInput
 from maeumnarae.repositories.journals.attachment_repo import insert_attachments
-from maeumnarae.repositories.shared._support import check_page, now_text, values
+from maeumnarae.repositories.shared._support import check_page, input_values, now_text
 
 
 class ConsultationRepository:
@@ -29,7 +29,7 @@ class ConsultationRepository:
             return Consultation.model_validate(dict(row)) if row else None
 
     def save(self, value: ConsultationInput, entry_id: int | None = None, *, attachments=()) -> Consultation:
-        data = values(ConsultationInput.model_validate(value.model_dump(include=set(ConsultationInput.model_fields))))
+        data = input_values(value, ConsultationInput)
         data['updated_at'] = now_text()
         with self.database.session(write=True, topic='journal') as connection:
             if entry_id is None:

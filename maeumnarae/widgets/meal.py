@@ -1,9 +1,10 @@
 """학교 설정을 이용하는 날짜별 나이스 급식 위젯."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 
 from nicegui import run, ui
 
+from maeumnarae.core.dates import today_kst
 from maeumnarae.widgets.base import BuiltinWidget
 
 from maeumnarae.core.database import DatabaseError
@@ -24,7 +25,7 @@ class Meal(BuiltinWidget):
     def __init__(self, context):
         super().__init__(context)
         self.school = SchoolSettingsRepository(context.home.database)
-        self.day = datetime.now(timezone(timedelta(hours=9))).date()
+        self.day = today_kst()
         self.meal = '2'
         self.generation = 0
 
@@ -48,7 +49,7 @@ class Meal(BuiltinWidget):
         await self.reload()
 
     async def today(self):
-        self.day = datetime.now(timezone(timedelta(hours=9))).date()
+        self.day = today_kst()
         await self.reload()
 
     async def select(self, event):

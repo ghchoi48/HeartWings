@@ -1,9 +1,10 @@
 """한국 표준시 디지털 시계 위젯."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 
 from nicegui import ui
 
+from maeumnarae.core.dates import KST
 from maeumnarae.widgets.base import BuiltinWidget
 
 
@@ -21,7 +22,7 @@ class DigitalClock(BuiltinWidget):
             ui.label('한국 표준시 · KST').classes('home-secondary text-xs text-slate-400')
 
             def tick():
-                now = datetime.now(timezone(timedelta(hours=9)))
+                now = datetime.now(KST)
                 date.text = f'{now:%Y년 %m월 %d일} ({"월화수목금토일"[now.weekday()]})'
                 clock.text = now.strftime('%H:%M:%S')
 

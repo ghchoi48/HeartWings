@@ -45,15 +45,18 @@ def is_automatic_name(name: str) -> bool:
     return name.startswith('automatic-') or filename_reason(name) == 'automatic'
 
 
+def backup_metadata_path(path: Path) -> Path:
+    return path.with_suffix('.mnbak.json' if path.suffix.lower() == '.mnbak' else '.json')
+
+
 def available_path(folder: Path, name: str) -> Path:
     """같은 초의 다른 백업이나 남겨진 관리 파일을 덮어쓰지 않는다."""
     path = folder / name
-    sidecar = '.mnbak.json' if path.suffix == '.mnbak' else '.json'
     match = _PATTERN.fullmatch(name)
     stem = f'{match[1]}-{match[2]}' if match else path.stem
     candidate = path
     number = 2
-    while os.path.lexists(candidate) or os.path.lexists(candidate.with_suffix(sidecar)):
+    while os.path.lexists(candidate) or os.path.lexists(backup_metadata_path(candidate)):
         candidate = folder / f'{stem}-{number}{path.suffix}'
         number += 1
     return candidate

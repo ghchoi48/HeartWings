@@ -3,13 +3,15 @@ from collections import Counter
 from copy import deepcopy
 
 from nicegui import run, ui
+from maeumnarae.core.dates import current_school_year
 from maeumnarae.views.shared.search_fields import search_input, search_select
 
 from maeumnarae.core.database import DatabaseError
-from maeumnarae.core.models import ENROLLMENT_STATUSES, current_school_year
+from maeumnarae.core.models import ENROLLMENT_STATUSES
 from maeumnarae.core.secure_upload import SecureUpload
 from maeumnarae.repositories.students.year_preparation_repo import YearPreparationRepository
 from maeumnarae.services.students.roster_import import COLUMNS, MAX_FILE_BYTES, TITLES, XLSX_MIME, import_template
+from maeumnarae.views.students.enrollment_fields import bind_grade_state
 from maeumnarae.views.students.roster_workspace import RosterWorkspace
 
 
@@ -353,13 +355,7 @@ class YearPreparationView:
                             fields['notes'].props('rows=1 input-style="resize: none"')
                         fields['guardian_contact'] = ui.input('보호자 연락처', value=value.get('guardian_contact') or '').props('outlined mask="###-####-####" inputmode="numeric"').classes('w-full')
                     fields['status'] = ui.select(ENROLLMENT_STATUSES, value=value.get('status') or None, label='학적 상태').props('outlined')
-                    def update_grade_state():
-                        grade_not_applicable = fields['status'].value in ('졸업', '조기졸업', '자퇴', '전학')
-                        if grade_not_applicable:
-                            fields['grade'].value = None
-                        fields['grade'].set_enabled(not grade_not_applicable)
-                    fields['status'].on_value_change(lambda _: update_grade_state())
-                    update_grade_state()
+                    update_grade_state = bind_grade_state(fields['status'], fields['grade'])
                 else:
                     for group in [COLUMNS['teachers'][:2], COLUMNS['teachers'][2:]]:
                         with ui.row().classes('w-full flex-nowrap items-start'):

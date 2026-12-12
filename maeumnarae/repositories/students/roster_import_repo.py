@@ -38,7 +38,7 @@ class RosterImportRepository:
         if batch.errors or not batch.rows:
             raise ValueError('파일의 오류를 수정하고 다시 업로드해 주세요.')
         # 검증 이후 추가된 자료도 재검사하고 앱 내의 다른 쓰기와 경합하지 않게 한다.
-        with self.database._session_lock:
+        with self.database.session_guard():
             checked = self.check(batch)
             if checked.errors:
                 raise ValueError('\n'.join(checked.errors[:20]))

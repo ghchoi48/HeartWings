@@ -182,3 +182,42 @@ class RotationScreenTests(IsolatedAsyncioTestCase):
                     client.delete()
             finally:
                 db.lock()
+
+    async def test_cancel_native_pdf_discards_pending_rotation(self):
+        import asyncio
+        from unittest.mock import AsyncMock
+        from nicegui import app, ui
+        from nicegui.testing import user_simulation
+        from maeumnarae.views.settings.recovery_settings_view import build_recovery_settings
+
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / 'ui.db'
+            current, new = 'synthetic current', 'synthetic replacement'
+            db = live.open_live_database(current, path, create=True)
+            self.addCleanup(db.lock)
+            original = live.slots_path(path).read_bytes()
+            window = AsyncMock()
+            window.create_file_dialog.return_value = None
+            async with user_simulation() as user:
+                @ui.page('/')
+                def page():
+                    with patch.object(app.native, 'main_window', window):
+                        build_recovery_settings(db)
+
+                client = await user.open('/')
+                user.find(kind=ui.button, content='암호화 키 교체(보안 강화)').click()
+                fields = [e for e in client.elements.values() if isinstance(e, ui.input)]
+                for field, value in zip(fields, (current, new, new)):
+                    field.value = value
+                user.find(kind=ui.button, content='새 복구 키 PDF 받기').click()
+                for _ in range(150):
+                    if window.create_file_dialog.await_count and fields[0].enabled:
+                        break
+                    await asyncio.sleep(.05)
+                window.create_file_dialog.assert_awaited_once()
+                self.assertTrue(all(field.enabled for field in fields))
+                self.assertFalse(list(path.parent.glob('.key-prepare-*')))
+                self.assertEqual(live.slots_path(path).read_bytes(), original)
+                await user.should_not_see('확인 및 교체')
+                await user.should_see('새 복구 키 PDF 받기')
+                client.delete()

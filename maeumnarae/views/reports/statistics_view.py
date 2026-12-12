@@ -1,12 +1,13 @@
 """기간별 완료 상담 통계 조회."""
 
 from calendar import monthrange
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 
 from nicegui import run, ui
 
+from maeumnarae.core.dates import school_year, today_kst
 from maeumnarae.core.database import DatabaseError
-from maeumnarae.services.reports.reporting import KST, date_bounds
+from maeumnarae.services.reports.reporting import date_bounds
 from maeumnarae.repositories.reports.reporting_repo import ReportingRepository
 from maeumnarae.views.settings.display_settings import DEFAULT_PRIMARY, DisplaySettings
 
@@ -34,7 +35,7 @@ class StatisticsView:
                 chart.update()
 
     def build(self) -> None:
-        today = datetime.now(KST).date()
+        today = today_kst()
         with ui.column().classes('w-full max-w-7xl mx-auto gap-5 p-4 md:p-8'):
             ui.label('상담 통계').classes('text-3xl font-bold text-slate-800')
             with ui.card().classes('w-full rounded-2xl shadow-sm p-5'):
@@ -57,9 +58,9 @@ class StatisticsView:
 
     def set_period(self, period: str) -> None:
         """한국 시간의 오늘을 기준으로 조회 기간을 입력한다."""
-        today = datetime.now(KST).date()
+        today = today_kst()
         if period == 'school_year':
-            year = today.year if today.month >= 3 else today.year - 1
+            year = school_year(today)
             start = date(year, 3, 1)
             end = date(year + 1, 3, 1) - timedelta(days=1)
         elif period == 'last_month':

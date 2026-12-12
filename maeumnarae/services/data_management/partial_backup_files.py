@@ -31,7 +31,7 @@ def stream_data(connection, kind):
 
 def create_partial_file(database, kind, destination, operation, *, backup_dek=None, metadata=None):
     legacy._check_kind(kind)
-    with database._session_lock:
+    with database.session_guard():
         HomeRepository(database)._ensure_storage()
         require_space(destination.parent, database.path.stat().st_size * 2)
         operation.step('부분 백업 생성 중')

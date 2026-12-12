@@ -106,7 +106,7 @@ class HomeRepository:
             return
         # 이전 JSON에는 DB 식별자가 없으므로 처음 여는 DB가 한 번만 인수한다.
         # 인수 대상을 먼저 기록하여 DB 커밋/JSON 정리 사이에 중단되어도 다른 DB로 복제하지 않는다.
-        with self.database._session_lock, self.settings.locked():
+        with self.database.session_guard(), self.settings.locked():
             with self.database.session() as connection:
                 exists = connection.execute('SELECT 1 FROM home_widget_state WHERE id=1').fetchone()
             data = self.settings.read()

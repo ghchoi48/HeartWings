@@ -1,11 +1,13 @@
 """UI나 DB 드라이버에 의존하지 않는 입력 및 저장 데이터 모델."""
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime
 import json
 from dataclasses import dataclass
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
+
+from maeumnarae.core.dates import current_school_year, school_year
 
 
 class InputModel(BaseModel):
@@ -82,12 +84,13 @@ class Consultation(ConsultationInput, AuthoredRecord):
     updated_at: datetime
 
 
-def current_school_year() -> int:
-    today = datetime.now(timezone(timedelta(hours=9))).date()
-    return today.year if today.month >= 3 else today.year - 1
-
-
 ENROLLMENT_STATUSES = ['재학', '전학', '자퇴', '조기졸업', '졸업']
+STATUSES_WITHOUT_GRADE = ('전학', '자퇴', '조기졸업', '졸업')
+
+
+def is_grade_applicable(status: object) -> bool:
+    """학년도 준비 중인 미확정 상태에서는 기존 학년을 유지한다."""
+    return status not in STATUSES_WITHOUT_GRADE
 
 
 class EnrollmentState(InputModel):
@@ -96,7 +99,7 @@ class EnrollmentState(InputModel):
     @model_validator(mode='before')
     @classmethod
     def clear_inactive_grade(cls, data):
-        if isinstance(data, dict) and data.get('status') in ('졸업', '조기졸업', '자퇴', '전학'):
+        if isinstance(data, dict) and not is_grade_applicable(data.get('status')):
             return {**data, 'grade': None}
         return data
 
@@ -108,7 +111,7 @@ class EnrollmentState(InputModel):
 
     @model_validator(mode='after')
     def validate_enrollment_state(self):
-        if self.status not in ('졸업', '조기졸업', '자퇴', '전학') and self.grade is None:
+        if is_grade_applicable(self.status) and self.grade is None:
             raise ValueError('재학 학적에는 학년을 입력하세요.')
         if self.status == '재학' and not self.classroom:
             raise ValueError('재학 학생의 반을 입력하세요.')
@@ -320,7 +323,7 @@ class GroupCounseling(GroupCounselingInput, AuthoredRecord):
         if not self.period:
             return None
         start = date.fromisoformat(self.period.split(' - ')[0])
-        return start.year if start.month >= 3 else start.year - 1
+        return school_year(start)
 
 
 class GroupAttendanceInput(InputModel):

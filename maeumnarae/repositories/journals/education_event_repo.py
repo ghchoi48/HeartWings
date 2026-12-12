@@ -2,7 +2,7 @@
 from maeumnarae.core.database import Database, NotFoundError
 from maeumnarae.core.models import EducationEvent, EducationEventInput
 from maeumnarae.repositories.journals.attachment_repo import insert_attachments
-from maeumnarae.repositories.shared._support import check_page, now_text, values
+from maeumnarae.repositories.shared._support import check_page, input_values, now_text
 
 
 class EducationEventRepository:
@@ -23,7 +23,7 @@ class EducationEventRepository:
             return EducationEvent.model_validate(dict(row)) if row else None
 
     def save(self, value: EducationEventInput, event_id: int | None = None, *, attachments=()) -> EducationEvent:
-        data = values(EducationEventInput.model_validate(value.model_dump(include=set(EducationEventInput.model_fields))))
+        data = input_values(value, EducationEventInput)
         data['updated_at'] = now_text()
         with self.database.session(write=True, topic='calendar') as connection:
             if event_id is None:

@@ -41,7 +41,7 @@ def build_database_settings(database: Database, on_roster_import=None) -> None:
     def show_reset():
         if busy:
             return
-        if database.uses_keyslots and not database._binding[3]:
+        if database.uses_keyslots and not database.has_recovery_key:
             ui.notify('초기화 전 백업에 복구 키가 필요합니다. 보안 설정에서 복구 키를 먼저 만들어 주세요.', type='warning')
             return
         reset_dialog.open()

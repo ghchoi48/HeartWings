@@ -7,7 +7,6 @@ from pydantic import ValidationError
 
 from maeumnarae.core.key_manager import MIN_PASSWORD_LENGTH
 from maeumnarae.core.database import Database, DatabaseError, validate_new_password
-from maeumnarae.core import recovery_pdf
 from maeumnarae.core.live_database import issue_recovery_material, open_live_database
 from maeumnarae.core.models import SchoolSettings
 from maeumnarae.core.settings_store import SettingsStore
@@ -16,7 +15,7 @@ from maeumnarae.services.data_management.database_maintenance import initialize_
 from maeumnarae.repositories.settings.onboarding_repo import OnboardingRepository
 from maeumnarae.repositories.settings.school_settings_repo import SchoolSettingsRepository
 from maeumnarae.services.school.neis import OFFICES
-from maeumnarae.views.shared.recovery_download import RecoveryDownload
+from maeumnarae.views.shared.recovery_download import RecoveryDownload, create_recovery_pdf
 from maeumnarae.views.shared.school_picker import build_school_picker
 from maeumnarae.views.data_management.legacy_import_view import LegacyImportView
 from maeumnarae.views.students.roster_import_view import RosterImportView
@@ -262,9 +261,7 @@ class OnboardingView:
                 material = await run.io_bound(issue_recovery_material, secret)
                 if not material:
                     raise DatabaseError('복구 키 발급을 다시 시도해 주세요.')
-                document = await run.io_bound(recovery_pdf.create, material[1])
-                if not document:
-                    raise DatabaseError('복구 키 PDF 생성을 다시 시도해 주세요.')
+                document = await create_recovery_pdf(material[1])
                 self.material = material
                 self.guide.reset(material[1], document)
                 self.code_display.set_text(material[1])

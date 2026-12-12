@@ -2,8 +2,8 @@
 import json
 from datetime import datetime, time, timedelta
 
+from maeumnarae.core.dates import KST, school_year
 from maeumnarae.core.database import DatabaseError
-from maeumnarae.services.reports.reporting import KST
 from maeumnarae.services.reports.journal_print_models import KINDS, PrintRequest, PrintRecord, PrintSnapshot
 
 # SQL 식별자는 아래 고정 매핑에서만 선택한다.
@@ -92,7 +92,7 @@ class JournalPrintRepository:
                                 continue
                         individual = {}
                         if subject_type == 'student':
-                            year = moment.year - (moment.month < 3)
+                            year = school_year(moment)
                             enrollment_key = (data['subject_id'], year)
                             if enrollment_key not in enrollments:
                                 enrollments[enrollment_key] = connection.execute(

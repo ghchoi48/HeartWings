@@ -87,7 +87,7 @@ def stage_full(source, candidate, info, operation):
 
 def publish_full(database, prepared, new_password):
     if prepared.target_missing:
-        km._password_bytes(new_password, new=True)
+        km.validate_new_password(new_password)
         live.open_live_database(new_password, database.path, create=True, _restore_seed=prepared.candidate).lock()
         return
     path = prepared.workspace.path / 'replacement.db'

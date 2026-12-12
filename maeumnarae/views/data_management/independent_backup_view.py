@@ -7,7 +7,7 @@ from maeumnarae.core import key_manager as km
 from maeumnarae.core.database import DatabaseError
 from maeumnarae.services.data_management import independent_backup as service
 from maeumnarae.services.data_management.backup_catalog import BACKUP_KINDS
-from maeumnarae.services.data_management.backup_io import BackupOperation
+from maeumnarae.views.data_management.backup_presentation import BackupProgress
 from maeumnarae.views.shared.recovery_download import RecoveryDownload
 
 SCOPE = {
@@ -23,9 +23,7 @@ class IndependentBackupView:
         if not (service.manual_enabled(database) or preview):
             raise DatabaseError('새 백업 기능은 복원 검증을 마친 뒤 제공됩니다.')
         self.database = database
-        self.is_busy, self.set_busy, self.on_change = is_busy, set_busy, on_change
-        self.working = self.disposed = False
-        self.operation = None
+        self.on_change = on_change
         self.recovery_code = None
         self.default_kind = self.kind = kind
         with ui.dialog().props('persistent') as self.dialog, ui.card().classes(
@@ -53,9 +51,7 @@ class IndependentBackupView:
                 self.summary = ui.label().classes('font-semibold')
                 self.details = ui.label()
                 self.protection = ui.label()
-            self.progress = ui.label().props('role=status').classes('text-sm')
-            self.cancel_job = ui.button('작업 취소', on_click=self.cancel_operation).props('flat')
-            self.cancel_job.set_visibility(False)
+            self.progress = BackupProgress(is_busy, set_busy, classes='text-sm')
             self.save_button = ui.button('전체 백업 생성', icon='save', on_click=self.save).props(
                 'unelevated rounded').classes('w-full')
             self.close_button = ui.button('닫기', on_click=self.close).props('flat rounded').classes('w-full')
@@ -66,8 +62,11 @@ class IndependentBackupView:
         self.controls = [self.password, self.repeat, self.reuse, self.recovery,
                          self.close_button, self.save_button]
         self.dialog.on('hide', self.clear)
-        ui.context.client.on_delete(self.dispose)
-        ui.timer(.25, self.update_progress)
+        ui.context.client.on_delete(self.clear)
+
+    @property
+    def working(self):
+        return self.progress.working
 
     def clear(self):
         self.recovery_code = None
@@ -110,7 +109,7 @@ class IndependentBackupView:
         self.refresh()
 
     def open(self, kind=None):
-        if not self.working and not self.is_busy():
+        if not self.progress.busy():
             self.clear()
             kind = kind or self.default_kind
             partial = kind != 'full'
@@ -118,7 +117,6 @@ class IndependentBackupView:
             self.heading.set_text(f'{BACKUP_KINDS[kind]} 백업 생성' if partial else '전체 백업 생성')
             self.save_button.set_text('부분 백업 생성' if partial else '전체 백업 생성')
             self.refresh()
-            self.progress.set_text('')
             self.dialog.open()
 
     def close(self):
@@ -126,27 +124,12 @@ class IndependentBackupView:
             self.clear()
             self.dialog.close()
 
-    def cancel_operation(self):
-        if self.operation:
-            self.operation.cancel()
-
-    def dispose(self):
-        self.disposed = True
-        self.cancel_operation()
-        self.clear()
-
-    def update_progress(self):
-        if not self.disposed:
-            self.progress.set_text(self.operation.phase if self.working else '')
-            self.cancel_job.set_visibility(self.working)
-            self.cancel_job.set_enabled(bool(self.operation and self.operation.cancelable))
-
     async def save(self):
-        if self.working or self.is_busy():
+        if self.progress.busy():
             return
         password, code = self.password.value or '', self.recovery_code
         try:
-            km._password_bytes(password, new=True)
+            km.validate_new_password(password)
             if not self.reuse.value and password != self.repeat.value:
                 raise ValueError('백업 비밀번호와 확인 값이 일치하는지 확인해 주세요.')
             if self.recovery.value and (not code or not self.guide.ready):
@@ -155,38 +138,33 @@ class IndependentBackupView:
             ui.notify(str(error), type='warning')
             return
         kind, reuse = self.kind, bool(self.reuse.value)
-        self.working = True
-        self.operation = BackupOperation()
-        self.set_busy(True)
-        for control in self.controls:
-            control.disable()
-        self.clear()
-        self.update_progress()
+        operation = self.progress.start()
         try:
+            for control in self.controls:
+                control.disable()
+            self.clear()
             path = await run.io_bound(service.create, self.database, destination=None, password=password, kind=kind,
-                                      recovery_key=code, reuse_current=reuse, operation=self.operation)
+                                      recovery_key=code, reuse_current=reuse, operation=operation)
             if path is None:
-                self.cancel_operation()
-                if not self.disposed:
+                operation.cancel()
+                if not self.progress.disposed:
                     ui.notify('저장 결과를 확인하지 못했습니다. 백업 폴더를 확인해 주세요.', type='warning')
                 return
-            if self.disposed:
+            if self.progress.disposed:
                 return
             self.dialog.close()
             ui.notify('백업 파일을 이 컴퓨터에 저장했습니다.', type='positive')
         except (DatabaseError, ValueError, OSError):
-            if not self.disposed:
-                message = ('작업을 취소했습니다.' if self.operation.event.is_set() else
+            if not self.progress.disposed:
+                message = ('작업을 취소했습니다.' if operation.event.is_set() else
                            '백업을 완료하지 못했습니다. 비밀번호와 저장 공간을 확인한 뒤 다시 시도해 주세요.')
                 ui.notify(message, type='negative')
         finally:
             password = code = None
-            self.working = False
-            if not self.disposed:
+            self.progress.finish()
+            if not self.progress.disposed:
                 self.clear()
                 for control in self.controls:
                     control.enable()
                 self.refresh()
-                self.set_busy(False)
-                self.update_progress()
                 self.on_change()

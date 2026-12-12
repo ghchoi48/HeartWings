@@ -2,9 +2,10 @@
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
+from maeumnarae.core.dates import KST
 from maeumnarae.core.models import CalendarEvent
 from maeumnarae.core.colors import contrasting_text_color
-from maeumnarae.services.reports.reporting import KST, STATUS_LABELS
+from maeumnarae.services.reports.reporting import STATUS_LABELS
 
 
 JOURNAL_ICONS = {

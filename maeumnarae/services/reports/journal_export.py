@@ -7,8 +7,9 @@ import re
 from xml.sax.saxutils import escape
 from zipfile import ZipFile, ZIP_DEFLATED
 
+from maeumnarae.core.dates import KST, school_year
 from maeumnarae.core.paths import RESOURCE_ROOT
-from maeumnarae.services.reports.reporting import KST, date_bounds
+from maeumnarae.services.reports.reporting import date_bounds
 from maeumnarae.repositories.reports.journal_export_repo import JournalExportRepository, JournalSnapshot
 
 TEMPLATE = RESOURCE_ROOT / 'templates' / 'counseling_upload.xlsx'
@@ -56,10 +57,6 @@ class ExportResult:
 class LedgerExportResult(ExportResult):
     students_content: bytes
     student_count: int
-
-
-def school_year(day: date) -> int:
-    return day.year if day.month >= 3 else day.year - 1
 
 
 def record_time(record: dict) -> datetime:

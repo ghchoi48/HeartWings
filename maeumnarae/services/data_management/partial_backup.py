@@ -233,7 +233,7 @@ def _apply(connection, data, kind):
 def create_partial_backup(database: Database, kind: PartialBackupKind) -> bytes:
     _check_kind(kind)
     try:
-        with database._session_lock:
+        with database.session_guard():
             HomeRepository(database)._ensure_storage()
             with database.session() as connection:
                 data = _extract(connection, kind)

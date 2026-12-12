@@ -4,8 +4,11 @@ from datetime import date, datetime
 from copy import deepcopy
 from collections.abc import Awaitable, Callable
 
+from maeumnarae.core.dates import KST
+from maeumnarae.views.shared.confirm_dialog import confirm_discard
 from maeumnarae.views.shared.table_selection import bind_current_row
-from maeumnarae.views.journals.journal_pagination import PAGE_SIZE, load_page
+from maeumnarae.views.journals.journal_card import journal_card
+from maeumnarae.views.journals.journal_list import JournalList
 
 from nicegui import run, ui
 from maeumnarae.views.shared.rich_text_editor import rich_text_editor
@@ -24,8 +27,7 @@ from maeumnarae.core.models import GroupCounseling, GroupCounselingInput, GroupL
 from maeumnarae.repositories.journals.group_counseling_repo import GroupCounselingRepository
 from maeumnarae.repositories.students.student_repo import StudentRepository
 from maeumnarae.views.journals.counseling_content import clean_html
-from maeumnarae.views.journals.counseling_view import KST, STATUSES
-
+from maeumnarae.views.journals.counseling_view import STATUSES
 
 
 class GroupCounselingView:
@@ -38,9 +40,12 @@ class GroupCounselingView:
         self.selected: GroupCounseling | None = None
         self.list_request = 0
         self.selection_request = 0
-        self.log_request = 0
-        self.log_offset = 0
         self.editor_open = False
+        self.logs = JournalList(
+            self.load_logs, self.render_logs,
+            loading='상담 일지를 불러오는 중입니다…',
+            empty='등록된 집단 상담 일지가 없습니다.',
+        )
 
     def build(self) -> None:
         with ui.column().classes('w-full gap-5 p-4 md:p-8'):
@@ -74,14 +79,7 @@ class GroupCounselingView:
                         ui.label('집단 상담 일지 목록').classes('text-xl font-bold')
                         self.add_log = ui.button('새 집단 상담 일지', icon='edit_note', on_click=lambda: self.open_editor(log=True))
                         self.add_log.disable()
-                    self.logs = ui.column().classes('w-full gap-3')
-                    self.log_message = ui.label().classes('text-sm text-slate-500')
-                    with ui.row().classes('w-full justify-end items-center'):
-                        self.previous = ui.button('이전', on_click=lambda: self.log_page(-1)).props('flat')
-                        self.page_label = ui.label()
-                        self.next = ui.button('다음', on_click=lambda: self.log_page(1)).props('flat')
-                        self.previous.disable()
-                        self.next.disable()
+                    self.logs.build('')
         ui.timer(0.01, self.load_groups, once=True)
 
     async def row_clicked(self, event) -> None:
@@ -114,17 +112,13 @@ class GroupCounselingView:
     async def select_group(self, group_id: int) -> None:
         self.selection_request += 1
         request = self.selection_request
-        self.log_request += 1
         self.selected = None
         if hasattr(self, 'pdf_tools'):
             self.pdf_tools.set_scope(None)
         self.details.clear()
-        self.logs.clear()
+        self.logs.reset()
         self.edit.disable()
         self.add_log.disable()
-        self.previous.disable()
-        self.next.disable()
-        self.log_message.text = self.page_label.text = ''
         self.detail_message.text = '집단 상담 정보를 불러오는 중입니다…'
         try:
             group = await run.io_bound(self.repository.get, group_id)
@@ -162,7 +156,6 @@ class GroupCounselingView:
                         ui.label(value or '미입력').classes('whitespace-pre-wrap break-words w-full')
         self.edit.enable()
         self.add_log.enable()
-        self.log_offset = 0
         await self.load_logs()
 
     async def after_group_deleted(self):
@@ -172,54 +165,27 @@ class GroupCounselingView:
             await self.on_saved()
 
     async def after_log_deleted(self):
-        self.log_offset = 0
         await self.load_logs()
         if self.on_saved:
             await self.on_saved()
 
-    async def log_page(self, direction: int) -> None:
-        self.log_offset = max(0, self.log_offset + direction * PAGE_SIZE)
-        await self.load_logs()
-
-    async def load_logs(self) -> None:
+    async def load_logs(self, offset: int = 0) -> None:
         if self.selected is None:
             return
-        self.log_request += 1
-        request = self.log_request
-        self.logs.clear()
-        self.previous.disable()
-        self.next.disable()
-        self.log_message.text = '상담 일지를 불러오는 중입니다…'
-        try:
-            entries, offset, pages = await run.io_bound(
-                load_page, self.repository.list_logs, self.repository.count_logs, self.log_offset,
-                self.selected.id)
-        except DatabaseError as error:
-            if request == self.log_request:
-                self.log_message.text = str(error)
-            return
-        if request != self.log_request:
-            return
-        self.log_offset = offset
-        with self.logs:
-            pdf = list_print_tools(self, self.repository.database, 'group', self.selected.id)
-            for entry in entries[:PAGE_SIZE]:
-                open_log = lambda log_id=entry.id: self.open_editor(log=True, log_id=log_id)
-                with ui.row().classes(
-                        'w-full items-center justify-between border rounded-xl p-4 cursor-pointer hover:bg-slate-50 focus-visible:outline'
-                ).props('role=button tabindex=0 aria-label="일지 열기"').on('click', open_log).on(
-                        'keydown.enter.self.prevent', open_log).on('keydown.space.self.prevent', open_log):
-                    with ui.column().classes('gap-1'):
-                        ui.label(entry.title).classes('font-semibold')
-                        ui.label(f'{entry.starts_at.astimezone(KST):%Y.%m.%d %H:%M} · {STATUSES[entry.status]} · {entry.duration_minutes}분').classes('text-sm text-slate-500')
-                    with ui.row().classes('items-center gap-2 flex-nowrap shrink-0'):
-                        pdf.row(entry.id)
-                        delete_button(self.repository.database, 'group_log', lambda entry=entry: entry, self.after_log_deleted, blocked=lambda: self.editor_open, icon_only=True)
+        await self.logs.load(
+            offset, self.repository.list_logs, self.repository.count_logs,
+            self.selected.id)
 
-        self.log_message.text = f'이 페이지에 {min(len(entries), PAGE_SIZE)}건 · 한국 표준시' if entries else '등록된 집단 상담 일지가 없습니다.'
-        self.page_label.text = f'{self.log_offset // PAGE_SIZE + 1}페이지/{pages}페이지'
-        self.previous.set_enabled(self.log_offset > 0)
-        self.next.set_enabled(self.log_offset // PAGE_SIZE + 1 < pages)
+    def render_logs(self, entries) -> None:
+        pdf = list_print_tools(self, self.repository.database, 'group', self.selected.id)
+        for entry in entries:
+            with journal_card(
+                title=entry.title,
+                details=f'{entry.starts_at.astimezone(KST):%Y.%m.%d %H:%M} · {STATUSES[entry.status]} · {entry.duration_minutes}분',
+                on_open=lambda log_id=entry.id: self.open_editor(log=True, log_id=log_id),
+            ):
+                pdf.row(entry.id)
+                delete_button(self.repository.database, 'group_log', lambda entry=entry: entry, self.after_log_deleted, blocked=lambda: self.editor_open, icon_only=True)
 
     async def open_editor(self, *, edit_group: bool = False, log: bool = False, log_id: int | None = None) -> None:
         if self.editor_open or ((edit_group or log) and self.selected is None):
@@ -349,13 +315,7 @@ class GroupCounselingView:
                 if saving:
                     return False
                 if (log and files.pending) or original != form_data():
-                    with ui.dialog().props('persistent') as confirm, ui.card():
-                        ui.label('저장하지 않은 내용을 버릴까요?')
-                        ui.button('계속 작성', on_click=lambda: confirm.submit(False))
-                        ui.button('변경 내용 버리기', on_click=lambda: confirm.submit(True))
-                    discard = await confirm
-                    confirm.delete()
-                    if not discard:
+                    if not await confirm_discard():
                         return False
                 dialog.submit(None)
                 return True
@@ -414,7 +374,6 @@ class GroupCounselingView:
                 ui.notify('저장했습니다.', type='positive')
                 if log:
                     if self.selected and self.selected.id == group.id:
-                        self.log_offset = 0
                         await self.load_logs()
                 else:
                     await self.load_groups()

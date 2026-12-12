@@ -1,7 +1,9 @@
 """축어록에 연결할 일지 선택."""
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 
 from nicegui import ui
+
+from maeumnarae.core.dates import KST
 
 
 async def choose_journal_link(options, transcript_title):
@@ -24,7 +26,7 @@ async def choose_journal_link(options, transcript_title):
             entries['unlink'] = '연결 해제'
         for row in sessions.get(kind.value, []):
             if row['subject'] == subject.value:
-                local = datetime.fromisoformat(row['starts_at']).astimezone(timezone(timedelta(hours=9)))
+                local = datetime.fromisoformat(row['starts_at']).astimezone(KST)
                 entries[row['id']] = f'{local:%Y-%m-%d %H:%M} · {row["title"]} (#{row["id"]})'
         journal.set_options(entries if subject.value is not None else {}, value=None)
         journal.set_enabled(subject.value is not None)

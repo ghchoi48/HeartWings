@@ -12,10 +12,10 @@ from zoneinfo import ZoneInfo
 import icalendar
 import recurring_ical_events
 
+from maeumnarae.core.dates import KST
 from maeumnarae.core.models import CalendarEvent
 from maeumnarae.services.calendar.fullcalendar_events import CalendarEventSummary
 from maeumnarae.repositories.calendar.google_calendar_repo import GoogleCalendarRepository, validate_url
-from maeumnarae.services.reports.reporting import KST
 from maeumnarae.services.system.http import HttpStatusError, ResponseLimitError, get_bytes
 from maeumnarae.services.system.tls import ssl_context
 

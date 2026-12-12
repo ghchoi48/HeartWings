@@ -4,11 +4,11 @@ import asyncio
 
 from nicegui import run, ui
 
-from maeumnarae.core import key_migration, recovery_pdf
+from maeumnarae.core import key_migration
 from maeumnarae.core.database import DatabaseError
 from maeumnarae.core.key_manager import MIN_PASSWORD_LENGTH
 from maeumnarae.core.settings_store import SettingsStore
-from maeumnarae.views.shared.recovery_download import RecoveryDownload
+from maeumnarae.views.shared.recovery_download import RecoveryDownload, create_recovery_pdf
 from maeumnarae.views.shell.auto_lock import AutoLock
 
 
@@ -88,9 +88,7 @@ def show_security_update(database, enter, *, header):
                     return
                 password.value = repeat.value = ''
                 try:
-                    document = await run.io_bound(recovery_pdf.create, recovery)
-                    if not document:
-                        raise ValueError('복구 키 PDF 생성을 다시 시도해 주세요.')
+                    document = await create_recovery_pdf(recovery)
                 except ValueError:
                     discard()
                     raise

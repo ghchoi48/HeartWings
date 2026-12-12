@@ -2,8 +2,8 @@
 from dataclasses import dataclass
 from datetime import date, datetime
 
+from maeumnarae.core.dates import KST, school_year
 from maeumnarae.core.database import Database
-from maeumnarae.services.reports.reporting import KST
 
 
 @dataclass(frozen=True)
@@ -31,7 +31,7 @@ class JournalExportRepository:
                 UNION SELECT event_date AS day FROM education_events''').fetchall()
         dates = [datetime.fromisoformat(row['starts_at']).astimezone(KST).date() for row in timestamps]
         dates.extend(date.fromisoformat(row['day']) for row in days)
-        return sorted({day.year if day.month >= 3 else day.year - 1 for day in dates}, reverse=True)
+        return sorted({school_year(day) for day in dates}, reverse=True)
 
     def snapshot(self, *, include_students=False) -> JournalSnapshot:
         # 학생 명부는 상담 대장 요청에만 포함한다. 연락처·본문·비밀 메모는 조회하지 않는다.

@@ -65,7 +65,7 @@ def _save_state(database: Database, state: dict) -> None:
 def save_automatic_backup_settings(database: Database, *, enabled: bool, retain: int) -> None:
     if type(enabled) is not bool or type(retain) is not int or not 1 <= retain <= MAX_RETAIN:
         raise ValueError(f'자동 백업 보관 개수는 1~{MAX_RETAIN} 사이의 정수여야 합니다.')
-    with database._session_lock:
+    with database.session_guard():
         if database.is_locked:
             raise DatabaseError('DB를 다시 연 뒤 자동 백업 설정을 변경해 주세요.')
         try:
@@ -132,8 +132,15 @@ def run_automatic_backup(database: Database, *, retry: bool = False,
     now = now or datetime.now().astimezone()
     if now.tzinfo is None:
         raise ValueError('시간대가 포함된 시간이 필요합니다.')
-    if database.is_locked or not database._session_lock.acquire(blocking=False):
+    if database.is_locked:
         return {'status': 'skipped'}
+    with database.session_guard(blocking=False) as acquired:
+        if not acquired:
+            return {'status': 'skipped'}
+        return _run_automatic_backup_locked(database, retry, now, operation)
+
+
+def _run_automatic_backup_locked(database, retry, now, operation):
     state = None
     try:
         if database.is_locked or not database.path.is_file():
@@ -188,5 +195,3 @@ def run_automatic_backup(database: Database, *, retry: bool = False,
             except OSError:
                 pass
         return {'status': 'failed', 'error': message}
-    finally:
-        database._session_lock.release()

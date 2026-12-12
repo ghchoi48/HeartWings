@@ -68,7 +68,7 @@ def run(root):
     seed(db)
     print('source bytes', path.stat().st_size)
     # Exercise the internal conversion without enabling it in the application.
-    with measure('migration'), db._session_lock:
+    with measure('migration'), db.session_guard():
         work = root / 'transaction'
         work.mkdir()
         live._prepare(work, db, migrated, False, None, False)

@@ -25,6 +25,12 @@ def values(model: BaseModel) -> dict:
     return result
 
 
+def input_values(value: BaseModel, input_type: type[BaseModel]) -> dict[str, object]:
+    """입력 모델의 필드만 추출해 재검증한 뒤 DB 저장용 값으로 변환한다."""
+    data = value.model_dump(include=set(input_type.model_fields))
+    return values(input_type.model_validate(data))
+
+
 def check_page(limit: int, offset: int) -> None:
     """실수로 전체 상담 내용을 메모리에 적재하는 것을 방지한다."""
     if not 1 <= limit <= 1000 or offset < 0:

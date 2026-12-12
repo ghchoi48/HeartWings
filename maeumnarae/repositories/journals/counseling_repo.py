@@ -6,7 +6,7 @@ from maeumnarae.core.database import Database, NotFoundError
 from maeumnarae.core.models import Counseling, CounselingInput, StudentTimelineEntry
 from maeumnarae.repositories.journals.attachment_repo import insert_attachments
 from maeumnarae.repositories.journals.transcript_repo import insert_transcript
-from maeumnarae.repositories.shared._support import check_page, now_text, utc_text, values
+from maeumnarae.repositories.shared._support import check_page, input_values, now_text, utc_text
 
 
 class CounselingRepository:
@@ -22,7 +22,7 @@ class CounselingRepository:
 
     def create(self, counseling: CounselingInput, *, attachments=(), transcripts=()) -> Counseling:
         """존재하는 학생의 상담을 추가한다. 마크다운 원문을 보존한다."""
-        data = values(CounselingInput.model_validate(counseling.model_dump(include=set(CounselingInput.model_fields))))
+        data = input_values(counseling, CounselingInput)
         data['created_at'] = data['updated_at'] = now_text()
         with self.database.session(write=True, topic='journal') as connection:
             if data['case_id'] is None:
@@ -76,7 +76,7 @@ class CounselingRepository:
 
     def update(self, counseling_id: int, counseling: CounselingInput) -> Counseling:
         """상담 입력 전체를 교체하고 생성 시각과 ID는 보존한다."""
-        data = values(CounselingInput.model_validate(counseling.model_dump(include=set(CounselingInput.model_fields))))
+        data = input_values(counseling, CounselingInput)
         data.update(id=counseling_id, updated_at=now_text())
         with self.database.session(write=True, topic='journal') as connection:
             cursor = connection.execute(

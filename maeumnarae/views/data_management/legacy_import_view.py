@@ -1,5 +1,6 @@
 """XLSB 이관 옵션, 미리보기 및 명시적 저장."""
 
+from maeumnarae.core.dates import current_school_year
 from maeumnarae.views.shared.settings_card import action_card
 from maeumnarae.views.shared.time_inputs import storage_time, time_input
 
@@ -10,7 +11,7 @@ from maeumnarae.views.shared.search_fields import search_select
 import re
 
 from maeumnarae.core.database import DatabaseError
-from maeumnarae.core.models import StudentInput, TeacherInput, ConsultationInput, CounselingInput, PsychologicalTestInput, EducationEventInput, current_school_year
+from maeumnarae.core.models import StudentInput, TeacherInput, ConsultationInput, CounselingInput, PsychologicalTestInput, EducationEventInput
 from maeumnarae.repositories.data_management.legacy_import_repo import ALREADY_IMPORTED, LegacyImportRepository
 from maeumnarae.services.data_management.legacy_import import MAX_BYTES, read_rows, period_key, DESTINATIONS, SPECIAL_LAWS, text, excel_day
 

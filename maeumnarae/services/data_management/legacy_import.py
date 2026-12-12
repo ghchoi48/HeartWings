@@ -1,13 +1,14 @@
 """상담기록관리 XLSB의 저장된 셀 값만 읽는다. 매크로/수식은 실행하지 않는다."""
 
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, time
 from decimal import Decimal, InvalidOperation
 from html import escape
 import hashlib
 import json
 import re
 
+from maeumnarae.core.dates import KST
 from maeumnarae.services.data_management import xlsb_reader
 from pydantic import ValidationError
 
@@ -220,7 +221,7 @@ def parse_rows(rows, school_year, period_times=None, corrections=None, destinati
                 raise ValueError(f'{period} 교시의 시작 시간을 설정하세요.')
             clock = clocks[period]
             duration_minutes = duration_from_row(row)
-            starts = datetime.combine(day, clock, timezone(timedelta(hours=9)))
+            starts = datetime.combine(day, clock, KST)
             body = '<p>' + escape(text(row['상담내용'])).replace('\n', '<br>') + '</p>'
             common = dict(starts_at=starts, duration_minutes=int(duration_minutes), status='completed',
                           title=text(row['상담제목']) or '이관 상담 기록')

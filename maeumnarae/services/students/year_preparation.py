@@ -2,7 +2,7 @@
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
-from maeumnarae.core.models import StudentInput, TeacherInput
+from maeumnarae.core.models import StudentInput, TeacherInput, is_grade_applicable
 from maeumnarae.services.students.roster_import import ImportBatch
 
 
@@ -96,7 +96,7 @@ class YearDraft:
                 if row.person_id and value.get('status') != '재학':
                     base = self.enrollments.get((row.person_id, self.base_year))
                     value['grade'] = (base or before)['grade']
-                if value.get('status') in ('졸업', '조기졸업', '자퇴', '전학'):
+                if not is_grade_applicable(value.get('status')):
                     value['grade'] = None
             action = ('신규' if row.person_id is None else '진급') if self.kind == 'students' else ('신규' if row.person_id is None else '갱신')
             if self.kind == 'students' and value.get('status') != '재학':
@@ -123,7 +123,7 @@ class YearDraft:
                 action, confirmed = status or '미해결', bool(status)
             value.update(self.missing_edits.get(pid, {}))
             if self.kind == 'students':
-                if value.get('status') in ('졸업', '조기졸업', '자퇴', '전학'):
+                if not is_grade_applicable(value.get('status')):
                     value['grade'] = None
                 action = value.get('status') or '미해결'
                 if value.get('status') == '재학' and pid in self.retained_ids:

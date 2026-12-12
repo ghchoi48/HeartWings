@@ -6,12 +6,11 @@ from nicegui import run, ui
 
 from maeumnarae.core.desktop import open_folder
 
-from maeumnarae.views.data_management.backup_presentation import backup_button_progress, backup_time
+from maeumnarae.views.data_management.backup_presentation import BackupProgress, backup_time
 
 from maeumnarae.core.database import DatabaseError
 from maeumnarae.services.data_management.backup_files import prepare_download
 from maeumnarae.services.data_management.backup_names import export_filename
-from maeumnarae.services.data_management.backup_io import BackupOperation
 from maeumnarae.views.data_management.backup_download import deliver_backup
 from maeumnarae.services.data_management.backup_catalog import (
     backup_status, list_backups, delete_backup, BACKUP_KINDS,
@@ -32,9 +31,6 @@ class BackupHistoryView:
         self.set_busy = set_busy
         self.controls = []
         self.expanded_backups = set()
-        self.export_operation = None
-        self.export_active = False
-        self.disposed = False
         self.syncing_settings = False
         self.saving_settings = False
         self.pending_settings = None
@@ -95,16 +91,15 @@ class BackupHistoryView:
                                      self.retry_automatic]
             self.automatic_enabled.on_value_change(self.settings_changed)
             self.automatic_retain.on_value_change(self.settings_changed)
-            self.export_progress = ui.label('').classes('text-sm text-primary')
-            self.export_progress.set_visibility(False)
-            self.cancel_export = ui.button('내보내기 취소', on_click=lambda: self.export_operation.cancel() if self.export_operation else None).props('flat')
-            self.cancel_export.set_visibility(False)
+            self.progress = BackupProgress(self.is_busy, self.set_busy, cancel_text='내보내기 취소', hide_idle=True)
             self.body = ui.column().classes('w-full gap-3')
         self.controls = [self.refresh_button, self.open_folder_button, *self.setting_controls]
         self.render()
         ui.timer(60, self.refresh)
-        ui.timer(.25, self.update_export_progress)
-        ui.context.client.on_delete(self.dispose)
+
+    @property
+    def disposed(self):
+        return self.progress.disposed
 
     def update_automatic_status(self):
         enabled = self.automatic_enabled.value
@@ -114,12 +109,9 @@ class BackupHistoryView:
 
     def render(self):
         # 백업 스레드가 쓰기 잠금을 가진 동안 UI 이벤트 루프를 막지 않는다.
-        if not self.database._session_lock.acquire(blocking=False):
-            return
-        try:
-            self._render()
-        finally:
-            self.database._session_lock.release()
+        with self.database.session_guard(blocking=False) as acquired:
+            if acquired:
+                self._render()
 
     def _render(self):
         self.body.clear()
@@ -236,12 +228,10 @@ class BackupHistoryView:
                 ui.label('이 파일은 내보내거나 복원할 수 없습니다. 빈 파일이거나 512MB를 초과합니다.').classes('text-sm text-amber-700')
 
     async def refresh(self):
-        if (not self.is_busy() and not self.database.is_locked
-                and self.database._session_lock.acquire(blocking=False)):
-            try:
-                self.render()
-            finally:
-                self.database._session_lock.release()
+        if not self.is_busy() and not self.database.is_locked:
+            with self.database.session_guard(blocking=False) as acquired:
+                if acquired:
+                    self.render()
 
     def restore_saved_settings(self):
         self.syncing_settings = True
@@ -288,14 +278,17 @@ class BackupHistoryView:
                 self.render()
 
     async def retry(self):
-        if self.is_busy() or not self.automatic_enabled.value:
+        if self.progress.busy() or not self.automatic_enabled.value:
             return
-        self.set_busy(True)
+        operation = self.progress.start(self.retry_automatic)
+        if operation is None:
+            return
         try:
-            operation = BackupOperation()
             operation.step('자동 백업 확인 중')
-            with backup_button_progress(self.retry_automatic, operation):
-                result = await run.io_bound(run_automatic_backup, self.database, retry=True, operation=operation)
+            self.progress.update()
+            result = await run.io_bound(run_automatic_backup, self.database, retry=True, operation=operation)
+            if self.disposed:
+                return
             messages = {
                 'created': '자동 백업을 저장했습니다.', 'disabled': '자동 백업 사용 설정을 켜 주세요.',
                 'not_due': '오늘 자동 백업이 이미 완료되었습니다.', 'unchanged': '마지막 자동 백업 이후 변경이 없습니다.',
@@ -308,30 +301,17 @@ class BackupHistoryView:
             ui.notify(result.get('error') or messages[result['status']],
                       type='warning' if result['status'] == 'failed' else 'info')
         finally:
-            self.set_busy(False)
-            self.render()
-
-    def update_export_progress(self):
-        if not self.disposed:
-            self.export_progress.set_text(self.export_operation.phase if self.export_active else '')
-            self.export_progress.set_visibility(self.export_active)
-            self.cancel_export.set_visibility(self.export_active)
-
-    def dispose(self):
-        self.disposed = True
-        if self.export_operation:
-            self.export_operation.cancel()
+            self.progress.finish()
+            if not self.disposed:
+                self.render()
 
     async def export(self, item):
-        if self.is_busy():
+        operation = self.progress.start()
+        if operation is None:
             return
-        self.set_busy(True)
-        self.export_operation = BackupOperation()
-        self.export_active = True
-        self.update_export_progress()
         try:
             workspace, path = await run.io_bound(prepare_download, self.database, name=item['name'],
-                                                 operation=self.export_operation)
+                                                 operation=operation)
             if self.disposed:
                 workspace.close()
                 return
@@ -341,10 +321,7 @@ class BackupHistoryView:
             if not self.disposed:
                 ui.notify(str(error), type='negative')
         finally:
-            self.export_active = False
-            if not self.disposed:
-                self.set_busy(False)
-                self.update_export_progress()
+            self.progress.finish()
 
     def confirm_delete(self, name):
         if self.is_busy():

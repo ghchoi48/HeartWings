@@ -9,13 +9,15 @@ from pathlib import Path
 from maeumnarae.core.program_info import PROGRAM_VERSION
 from maeumnarae.core.database import Database, DatabaseError, SCHEMA_VERSION
 from maeumnarae.core import live_database as live, key_manager as km
-from maeumnarae.core.upload_limits import MAX_BACKUP_BYTES, MAX_CONTAINER_BYTES
+from maeumnarae.core.upload_limits import MAX_CONTAINER_BYTES
 from maeumnarae.services.data_management.backup_io import (
     BackupOperation, BackupWorkspace, copy_file, digest, require_space,
 )
 from maeumnarae.services.data_management.database_maintenance import _verify, create_managed_backup
-from maeumnarae.services.data_management.backup_names import available_path
-from maeumnarae.services.data_management.backup_catalog import backup_path, storage_error, write_json, database_id, record_status
+from maeumnarae.services.data_management.backup_names import available_path, backup_metadata_path
+from maeumnarae.services.data_management.backup_catalog import (
+    backup_path, build_backup_metadata, storage_error, write_json, database_id, record_status,
+)
 from maeumnarae.services.data_management import partial_backup as partial
 from maeumnarae.services.data_management.partial_backup_files import stream_data, create_partial_file
 from maeumnarae.services.data_management import independent_backup, restore_staging
@@ -81,7 +83,7 @@ def prepare_restore(database, source_path: Path, password: str, *, expected_kind
         raise storage_error(error) from None
     candidate = None
     try:
-        with database._session_lock:
+        with database.session_guard():
             if database.is_locked:
                 raise DatabaseError('현재 DB를 다시 열어 주세요.')
             target_missing = not database.path.exists()
@@ -91,7 +93,7 @@ def prepare_restore(database, source_path: Path, password: str, *, expected_kind
                 raise DatabaseError('현재 DB가 없습니다. 첫 실행 화면에서 백업으로 복원해 주세요.')
             binding = database._binding
             signature = _signature(database)
-            generation, revision = database._state.generation, database.shared_write_revision
+            generation, revision = database.session_generation, database.shared_write_revision
         operation.step('백업 파일을 확인하고 있습니다.')
         source_path = Path(source_path)
         live._safe(source_path)
@@ -157,11 +159,11 @@ def _safety_backup(database, kind, operation, current_password):
 def apply_restore(database, prepared: PreparedRestore, *, operation=None, current_password=None, new_password=None):
     operation = operation or BackupOperation()
     try:
-        with database._session_lock:
+        with database.session_guard():
             if (prepared.consumed or database.is_locked or prepared.target_id != str(database.path.resolve())
                     or prepared.binding != database._binding
                     or prepared.target_signature != _signature(database)
-                    or prepared.generation != database._state.generation
+                    or prepared.generation != database.session_generation
                     or prepared.revision != database.shared_write_revision
                     or prepared.target_missing == database.path.exists()):
                 raise DatabaseError('검사 후 현재 DB가 변경되었거나 검사가 만료되었습니다. 다시 검사해 주세요.')
@@ -213,7 +215,7 @@ def create_local_backup(database, *, kind='full', operation=None):
     """다운로드용 사본 없이 검증한 백업을 이 컴퓨터에 보관한다."""
     operation = operation or BackupOperation()
     try:
-        with database._session_lock:
+        with database.session_guard():
             if database.is_locked:
                 raise DatabaseError('DB를 다시 연 뒤 백업해 주세요.')
             if kind == 'full':
@@ -228,15 +230,14 @@ def create_local_backup(database, *, kind='full', operation=None):
                 at = when.isoformat(timespec='seconds')
                 # 게시 전에 파일과 관리 정보를 함께 준비한다. 실패한 등록은 목록에 남기지 않는다.
                 stat = path.stat()
-                metadata = destination.with_suffix('.json')
+                metadata = backup_metadata_path(destination)
                 try:
                     operation.step('백업 저장 중')
-                    write_json(metadata, {
-                        'id': destination.stem, 'created_at': at, 'kind': kind, 'reason': 'manual',
-                        'source_id': database_id(database), 'size': stat.st_size,
-                        'mtime_ns': stat.st_mtime_ns, 'app_version': PROGRAM_VERSION,
-                        'schema_version': SCHEMA_VERSION, 'verification': 'verified',
-                    })
+                    write_json(metadata, build_backup_metadata(
+                        destination, created_at=at, kind=kind, reason='manual',
+                        source_id=database_id(database), size=stat.st_size, mtime_ns=stat.st_mtime_ns,
+                        app_version=PROGRAM_VERSION, schema_version=SCHEMA_VERSION,
+                    ))
                     live._move(path, destination)
                 except BaseException:
                     metadata.unlink(missing_ok=True)
@@ -259,7 +260,7 @@ def prepare_download(database, *, name=None, kind='full', operation=None):
     except OSError as error:
         raise storage_error(error) from None
     try:
-        with database._session_lock:
+        with database.session_guard():
             if database.is_locked:
                 raise DatabaseError('DB를 다시 연 뒤 백업해 주세요.')
             path = workspace.path / 'backup.db'

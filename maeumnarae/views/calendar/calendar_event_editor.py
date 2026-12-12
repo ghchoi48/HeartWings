@@ -2,12 +2,13 @@
 from datetime import date, datetime, time, timedelta
 from nicegui import run, ui
 from pydantic import ValidationError
+from maeumnarae.core.dates import KST
 from maeumnarae.core.database import DatabaseError
 from maeumnarae.core.models import CalendarEventInput
-from maeumnarae.services.reports.reporting import KST
 from maeumnarae.services.calendar.calendar_reservations import KINDS, reservation_options, save_reservation
 from maeumnarae.views.calendar.calendar_reservation_fields import ReservationFields
 from maeumnarae.views.journals.journal_defaults import default_duration_minutes
+from maeumnarae.views.shared.confirm_dialog import confirm_discard
 from maeumnarae.views.shared.delete_action import delete_button
 from maeumnarae.views.shared.time_inputs import parse_time, time_input
 
@@ -112,13 +113,7 @@ async def open_event_editor(repository, calendars, selected, on_change, entry=No
             if saving:
                 return
             if original != tuple(field.value for field in fields):
-                with ui.dialog().props('persistent') as confirm, ui.card():
-                    ui.label('저장하지 않은 내용을 버릴까요?')
-                    ui.button('계속 작성', on_click=lambda: confirm.submit(False))
-                    ui.button('변경 내용 버리기', on_click=lambda: confirm.submit(True))
-                discard = await confirm
-                confirm.delete()
-                if not discard:
+                if not await confirm_discard():
                     return
             dialog.submit(False)
 

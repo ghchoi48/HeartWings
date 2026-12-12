@@ -2,10 +2,11 @@
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 
 from nicegui import run, ui
 
+from maeumnarae.core.dates import KST, today_kst
 from maeumnarae.views.calendar.calendar_event_editor import open_event_editor
 from maeumnarae.views.calendar.calendar_loading import calendar_refresh_button, set_calendar_refreshing
 from maeumnarae.views.calendar.fullcalendar import FullCalendar
@@ -21,7 +22,6 @@ from pydantic import ValidationError
 from maeumnarae.core.database import DatabaseError
 from maeumnarae.services.calendar.calendar_holidays import HOLIDAY_COLOR
 from maeumnarae.core.models import CalendarInput, CalendarEvent
-from maeumnarae.services.reports.reporting import KST
 from maeumnarae.repositories.calendar.calendar_repo import CalendarRepository
 from maeumnarae.services.calendar.school_calendar import SOURCE_URL
 from maeumnarae.services.calendar.google_calendar import REFRESH_SECONDS
@@ -62,7 +62,7 @@ class CalendarView:
         self.on_open = on_open
         self.on_open_linked = on_open_linked
         self.is_active = is_active or (lambda: True)
-        self.anchor = datetime.now(KST).date()
+        self.anchor = today_kst()
         self.selected = self.anchor
         self.count_request = 0
         self.navigation_epoch = 0
@@ -208,7 +208,7 @@ class CalendarView:
         await self.reload()
 
     async def today(self) -> None:
-        self.anchor = self.selected = self.visible_day(datetime.now(KST).date())
+        self.anchor = self.selected = self.visible_day(today_kst())
         self.navigate()
 
     def go_to_month(self, day: date) -> None:

@@ -16,10 +16,10 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import (BaseDocTemplate, Paragraph, Spacer, PageBreak, LongTable,
                                TableStyle, Flowable, NextPageTemplate, KeepTogether)
 
+from maeumnarae.core.dates import KST
 from maeumnarae.core.paths import RESOURCE_ROOT
-from maeumnarae.services.reports.journal_print_models import KINDS, STATUSES, PrintSnapshot
+from maeumnarae.services.reports.journal_print_models import KINDS, STATUSES
 from maeumnarae.views.journals.counseling_content import editor_html
-from maeumnarae.services.reports.reporting import KST
 
 _font_lock = Lock()
 WIDTH = A4[0] - 30 * mm

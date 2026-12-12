@@ -1,9 +1,10 @@
 """한국 날짜 범위와 상담 상태 표시. UI·DB에 의존하지 않는 순수 함수."""
 
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta
+
+from maeumnarae.core.dates import KST
 
 
-KST = timezone(timedelta(hours=9))
 STATUS_LABELS = {'scheduled': '예약', 'completed': '완료', 'cancelled': '취소'}
 
 

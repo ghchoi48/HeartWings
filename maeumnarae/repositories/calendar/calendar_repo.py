@@ -4,12 +4,12 @@ from contextlib import nullcontext
 from datetime import date, datetime, time, timedelta
 from threading import Lock
 
+from maeumnarae.core.dates import KST
 from maeumnarae.core.database import Database, DatabaseError, DatabaseOpenError, NotFoundError
 from maeumnarae.services.calendar.calendar_holidays import HOLIDAY_CALENDAR_ID, HOLIDAY_COLOR, korean_holidays
 from maeumnarae.services.calendar.fullcalendar_events import CalendarEventSummary
 from maeumnarae.core.models import Calendar, CalendarInput, CalendarEvent, CalendarEventInput
-from maeumnarae.repositories.shared._support import now_text, utc_text, values
-from maeumnarae.services.reports.reporting import KST
+from maeumnarae.repositories.shared._support import input_values, now_text, utc_text, values
 from maeumnarae.repositories.reports.reporting_repo import ReportingRepository
 from maeumnarae.repositories.calendar.google_calendar_repo import GoogleCalendarRepository
 from maeumnarae.services.calendar.school_calendar import NEIS_CALENDAR_ID, NEIS_COLOR, NEIS_NAME
@@ -228,7 +228,7 @@ class CalendarRepository:
                 raise DatabaseError('일정이 변경되었거나 삭제되었습니다. 최신 일정을 확인해 주세요.')
 
     def save_event(self, value: CalendarEventInput, entry_id: int | None = None):
-        data = values(CalendarEventInput.model_validate(value.model_dump(include=set(CalendarEventInput.model_fields))))
+        data = input_values(value, CalendarEventInput)
         data['now'] = now_text()
         with self.database.session(write=True, topic='calendar') as connection:
             target = connection.execute("SELECT id FROM calendars WHERE id=? AND source='custom'", (value.calendar_id,)).fetchone()

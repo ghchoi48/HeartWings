@@ -6,9 +6,9 @@ from pathlib import Path
 
 from maeumnarae.core import backup_keys, live_database as live
 from maeumnarae.core.live_database import _move
-from maeumnarae.services.data_management.backup_names import available_path, backup_filename
+from maeumnarae.services.data_management.backup_names import available_path, backup_metadata_path, backup_filename
 from maeumnarae.services.data_management.backup_catalog import (
-    REASONS, write_json, record_status, storage_error, export_backup, database_id,
+    REASONS, build_backup_metadata, write_json, record_status, storage_error, export_backup, database_id,
 )
 from maeumnarae.core.upload_limits import MAX_BACKUP_BYTES
 from maeumnarae.services.data_management.backup_io import require_space, clean_abandoned_workspaces, BackupWorkspace
@@ -18,7 +18,7 @@ from maeumnarae.core.database import Database, DatabaseError, SCHEMA_VERSION, LE
 
 def reset_counseling_data(database: Database) -> None:
     """학교·개인 설정을 보존하고 명부와 상담 관련 데이터를 한 트랜잭션으로 삭제한다."""
-    with database._session_lock:
+    with database.session_guard():
         with database.session(write=True) as connection:
             # 참조하는 기록부터 삭제하여 외래 키 검사를 유지한다.
             for table in ('journal_attachments', 'counseling', 'group_counseling_logs',
@@ -43,7 +43,7 @@ def soft_reset_database(database: Database, counselor_name: str) -> None:
         raise ValueError('새 상담교사 이름을 1~100자로 입력해 주세요.')
     from maeumnarae.repositories.home.home_repo import HomeRepository
 
-    with database._session_lock:
+    with database.session_guard():
         # 구 버전의 JSON 위젯 정보도 먼저 이전·정리하여 다시 유입되지 않게 한다.
         HomeRepository(database)._ensure_storage()
         with database.session(write=True) as connection:
@@ -81,13 +81,13 @@ def reset_database(database: Database) -> Path:
     """Verify a restorable full backup before retiring the live pair under its lease."""
     from maeumnarae.services.data_management import backup_files, independent_backup
 
-    with database._session_lock:
+    with database.session_guard():
         path = database.path
         slots = live.slots_path(path)
         staged = live.reset_slots_path(path)
         if database.is_locked or not path.is_file():
             raise DatabaseError('DB를 다시 열어 주세요.')
-        if database.uses_keyslots and (not database._binding or not database._binding[3]):
+        if database.uses_keyslots and not database.has_recovery_key:
             raise DatabaseError('초기화 전 백업에 복구 키가 필요합니다. 보안 설정에서 복구 키를 먼저 만들어 주세요.')
         try:
             # Retain the OS lease even after invalidating the last client.
@@ -205,7 +205,7 @@ def create_managed_backup(database: Database, reason: str, *, allow_legacy: bool
     """검증한 암호화 스냅샷과 관리 정보를 같은 폴더에 보관한다."""
     if reason not in REASONS:
         raise ValueError('지원하지 않는 백업 사유입니다.')
-    with database._session_lock:
+    with database.session_guard():
         when = when or datetime.now().astimezone()
         at = when.isoformat(timespec='seconds')
         folder = database.path.parent / 'backups'
@@ -235,12 +235,11 @@ def create_managed_backup(database: Database, reason: str, *, allow_legacy: bool
                 _move(candidate, destination)
                 published = True
                 stat = destination.stat()
-                write_json(destination.with_suffix('.json'), {
-                    'id': destination.stem, 'created_at': at, 'kind': 'full', 'reason': reason,
-                    'source_id': database_id(database),
-                    'size': size, 'mtime_ns': stat.st_mtime_ns, 'app_version': PROGRAM_VERSION,
-                    'schema_version': schema_version, 'verification': 'verified',
-                })
+                write_json(backup_metadata_path(destination), build_backup_metadata(
+                    destination, created_at=at, kind='full', reason=reason,
+                    source_id=database_id(database), size=size, mtime_ns=stat.st_mtime_ns,
+                    app_version=PROGRAM_VERSION, schema_version=schema_version,
+                ))
                 record_status(database, success=True, at=at, reason=reason)
             return destination
         except (DatabaseError, OSError, database.driver.DatabaseError) as error:
@@ -253,7 +252,7 @@ def create_managed_backup(database: Database, reason: str, *, allow_legacy: bool
             # 관리 정보 기록 실패 시에도 이미 검증한 복구 파일은 보존한다.
             if published:
                 try:
-                    destination.with_suffix('.json').unlink(missing_ok=True)
+                    backup_metadata_path(destination).unlink(missing_ok=True)
                 except OSError:
                     pass
             try:
@@ -265,7 +264,7 @@ def create_managed_backup(database: Database, reason: str, *, allow_legacy: bool
 
 def create_backup(database: Database) -> bytes:
     """로컬에 검증된 수동 백업을 보관하고 다운로드 데이터를 반환한다."""
-    with database._session_lock:
+    with database.session_guard():
         path = create_managed_backup(database, 'manual', enforce_limit=True)
         return export_backup(database, path.name)
 

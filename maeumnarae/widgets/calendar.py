@@ -3,6 +3,7 @@ from datetime import date, datetime, timedelta
 
 from nicegui import run, ui
 
+from maeumnarae.core.dates import KST, today_kst
 from maeumnarae.widgets.base import BuiltinWidget
 from maeumnarae.views.calendar.fullcalendar import FullCalendar
 from maeumnarae.views.calendar.month_picker import month_picker
@@ -10,7 +11,6 @@ from maeumnarae.core.database import DatabaseError
 from maeumnarae.repositories.calendar.calendar_repo import CalendarRepository
 from maeumnarae.services.calendar.calendar_dates import visible_days, event_dates, events_by_date, shift_month
 from maeumnarae.services.calendar.calendar_holidays import korean_holidays
-from maeumnarae.services.reports.reporting import KST
 from maeumnarae.services.calendar.school_calendar import load_school_events
 from maeumnarae.services.calendar.google_calendar import load_google_events
 from maeumnarae.views.calendar.google_calendar_editor import show_google_event
@@ -38,7 +38,7 @@ class CalendarWidget(BuiltinWidget):
         self.on_open = context.on_open
         self.on_open_linked = context.on_open_linked
         self.is_active = context.is_active or (lambda: True)
-        self.anchor = self.selected = self.today_date = datetime.now(KST).date()
+        self.anchor = self.selected = self.today_date = today_kst()
         self.calendars = []
         self.events = {}
         self.holidays = {}
@@ -90,7 +90,7 @@ class CalendarWidget(BuiltinWidget):
         await self.reload(force=True)
 
     async def today(self):
-        await self.choose(datetime.now(KST).date())
+        await self.choose(today_kst())
 
     async def shift(self, direction):
         self.anchor = self.selected = shift_month(self.selected, direction)

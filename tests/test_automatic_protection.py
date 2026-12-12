@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -35,6 +36,15 @@ class AutomaticProtectionTests(TestCase):
         result = auto.run_automatic_backup(self.db, now=self.now + timedelta(days=day))
         self.assertEqual(result['status'], 'created', result)
         return Path(result['path'])
+
+    def test_busy_session_skips_backups_and_allows_reentry(self):
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            with self.db.session_guard():
+                with self.db.session_guard(blocking=False) as acquired:
+                    self.assertTrue(acquired)
+                for run in (auto.run_automatic_backup, external.retry_external_backup):
+                    result = worker.submit(run, self.db).result(timeout=3)
+                    self.assertEqual(result, {'status': 'skipped'})
 
     def test_schedule_external_prune_and_restore(self):
         auto.save_automatic_backup_settings(self.db, enabled=True, retain=1)
@@ -125,6 +135,8 @@ class AutomaticProtectionTests(TestCase):
         self.db.lock()
         self.db = live.open_live_database('1234', self.root / 'old.db', legacy=True, create=True)
         self.addCleanup(self.db.lock)
+        self.assertIsNone(self.db.binding_id)
+        self.assertFalse(self.db.has_recovery_key)
         path = self.create(0)
         with ZipFile(path) as z:
             slots = z.read('keyslots.json')

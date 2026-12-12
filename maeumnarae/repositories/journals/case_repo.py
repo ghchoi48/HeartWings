@@ -2,7 +2,7 @@
 
 from maeumnarae.core.database import Database, NotFoundError
 from maeumnarae.core.models import CounselingCase, CounselingCaseInput
-from maeumnarae.repositories.shared._support import now_text, values
+from maeumnarae.repositories.shared._support import input_values, now_text
 
 
 class CaseRepository:
@@ -18,7 +18,7 @@ class CaseRepository:
     def save(self, value: CounselingCaseInput, case_id: int | None = None, report_field: str = 'report_html') -> CounselingCase:
         if report_field not in ('report_html', 'intake_html', 'closing_html'):
             raise ValueError('지원하지 않는 보고서입니다.')
-        data = values(CounselingCaseInput.model_validate(value.model_dump(include=set(CounselingCaseInput.model_fields))))
+        data = input_values(value, CounselingCaseInput)
         data['updated_at'] = now_text()
         with self.database.session(write=True) as connection:
             if case_id is None:

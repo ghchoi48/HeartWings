@@ -5,7 +5,7 @@ import json
 from maeumnarae.core.database import Database, NotFoundError
 from maeumnarae.core.models import GroupCounseling, GroupCounselingInput, GroupLog, GroupLogInput
 from maeumnarae.repositories.journals.attachment_repo import insert_attachments
-from maeumnarae.repositories.shared._support import check_page, now_text, values
+from maeumnarae.repositories.shared._support import check_page, input_values, now_text
 
 
 class GroupCounselingRepository:
@@ -62,7 +62,7 @@ class GroupCounselingRepository:
             return self._group(connection, row) if row else None
 
     def save(self, value: GroupCounselingInput, group_id: int | None = None) -> GroupCounseling:
-        data = values(GroupCounselingInput.model_validate(value.model_dump(include=set(GroupCounselingInput.model_fields))))
+        data = input_values(value, GroupCounselingInput)
         data['updated_at'] = now_text()
         with self.database.session(write=True, topic='journal') as connection:
             if group_id is None:
@@ -102,7 +102,7 @@ class GroupCounselingRepository:
             return GroupLog.model_validate(dict(row)) if row else None
 
     def save_log(self, value: GroupLogInput, log_id: int | None = None, *, attachments=()) -> GroupLog:
-        data = values(GroupLogInput.model_validate(value.model_dump(include=set(GroupLogInput.model_fields))))
+        data = input_values(value, GroupLogInput)
         data['attendance'] = json.dumps(data['attendance'], ensure_ascii=False)
         data['updated_at'] = now_text()
         with self.database.session(write=True, topic='journal') as connection:

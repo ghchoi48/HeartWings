@@ -9,13 +9,13 @@ from maeumnarae.core.database import DatabaseError
 from maeumnarae.core.secure_upload import SecureUpload
 from maeumnarae.core.upload_limits import MAX_CONTAINER_BYTES
 from maeumnarae.services.data_management.backup_container import credential_hint
-from maeumnarae.services.data_management.backup_io import BackupOperation, BackupWorkspace, copy_file, require_space
+from maeumnarae.services.data_management.backup_io import BackupWorkspace, copy_file, require_space
 from maeumnarae.services.data_management.backup_files import (
     DESCRIPTIONS, prepare_restore, apply_restore, create_local_backup,
 )
 from maeumnarae.services.data_management.backup_catalog import backup_path, list_backups
 from maeumnarae.views.reports.journal_print_view import invalidate_prints
-from maeumnarae.views.data_management.backup_presentation import backup_button_progress, backup_time
+from maeumnarae.views.data_management.backup_presentation import BackupProgress, backup_time
 from maeumnarae.services.data_management.recovery_check import check_recovery
 
 
@@ -30,8 +30,7 @@ class BackupRestoreView:
         self.controls = []
         self.upload_workspace = self.uploaded = self.prepared = None
         self.source_created_at = None
-        self.operation = None
-        self.working = self.disposed = self.focus_password = False
+        self.focus_password = False
 
     def apply_busy(self, busy):
         for control in self.controls:
@@ -40,33 +39,22 @@ class BackupRestoreView:
             self.restore_button.set_enabled(not busy and self.prepared is not None)
             self.confirm.set_enabled(not busy and self.prepared is not None)
 
-    def update_progress(self):
-        if not self.disposed:
-            text = self.operation.phase if self.working and self.operation else ''
-            self.dialog_progress.set_text(text)
-            self.dialog_cancel_job.set_visibility(self.working)
-            self.dialog_cancel_job.set_enabled(bool(self.operation and self.operation.cancelable))
+    @property
+    def working(self):
+        return self.progress.working
 
-    def cancel_operation(self):
-        if self.operation:
-            self.operation.cancel()
-
-    def start(self):
-        self.working = True
-        self.operation = BackupOperation()
-        self.set_busy(True)
-        self.update_progress()
+    @property
+    def disposed(self):
+        return self.progress.disposed
 
     def finish(self):
-        self.working = False
+        self.progress.finish()
         if self.disposed:
             self.clear()
             return
-        self.set_busy(False)
         if self.focus_password:
             self.focus_password = False
             self.password.run_method('focus')
-        self.update_progress()
         self.on_change()
 
     def clear_preview(self):
@@ -119,9 +107,12 @@ class BackupRestoreView:
         self.focus_password = True
 
     def clear(self):
-        self.clear_secrets()
-        if self.working:
-            return
+        if not self.password.is_deleted:
+            self.clear_secrets()
+        if not self.working:
+            self.clear_files()
+
+    def clear_files(self):
         self.clear_preview()
         if self.upload_workspace:
             self.upload_workspace.close()
@@ -135,21 +126,16 @@ class BackupRestoreView:
             self.selected.set_text('파일을 선택해 주세요.')
             self.upload.reset()
 
-    def dispose(self):
-        self.disposed = True
-        self.cancel_operation()
-        self.clear()
-
     def remove_file(self):
-        if not self.is_busy():
+        if not self.progress.busy():
             self.clear()
 
     def close(self):
-        if not self.is_busy():
+        if not self.progress.busy():
             self.dialog.close()
 
     def open_file_restore(self):
-        if self.is_busy():
+        if self.progress.busy():
             return
         self.clear()
         self.upload.set_visibility(True)
@@ -157,29 +143,29 @@ class BackupRestoreView:
         self.dialog.open()
 
     async def receive(self, event):
-        if self.is_busy():
+        if self.progress.busy():
             return
         self.clear()
-        self.start()
+        operation = self.progress.start()
         try:
             if not 0 < event.file.size() <= MAX_CONTAINER_BYTES:
                 raise DatabaseError('비어 있지 않은 512MB 이하의 백업을 선택해 주세요.')
             self.upload_workspace = BackupWorkspace(self.database)
             self.uploaded = self.upload_workspace.path / 'uploaded.db'
             require_space(self.upload_workspace.path, event.file.size())
-            self.operation.step('업로드 파일 저장 중')
+            operation.step('업로드 파일 저장 중')
             size = 0
             async with await anyio.open_file(self.uploaded, 'xb') as stream:
                 os.chmod(self.uploaded, 0o600)
                 async for chunk in event.file.iterate():
-                    self.operation.check()
+                    operation.check()
                     size += len(chunk)
                     if size > MAX_CONTAINER_BYTES:
                         raise DatabaseError('백업 파일이 지원 크기를 초과합니다.')
                     await stream.write(chunk)
             if size != event.file.size():
                 raise DatabaseError('업로드 크기를 확인하지 못했습니다. 다시 선택해 주세요.')
-            self.operation.check()
+            operation.check()
             if not self.disposed:
                 await self.show_credentials(event.file.name)
         except (DatabaseError, OSError, ValueError) as error:
@@ -192,23 +178,23 @@ class BackupRestoreView:
             self.finish()
 
     async def select_backup(self, name):
-        if self.is_busy():
+        if self.progress.busy():
             return
         self.clear()
         self.upload.set_visibility(False)
         self.selected.set_text(name)
         self.steps.set_text(self.file_steps)
         self.dialog.open()
-        self.start()
+        operation = self.progress.start()
         try:
             self.upload_workspace = BackupWorkspace(self.database)
             self.uploaded = self.upload_workspace.path / 'uploaded.db'
             def copy():
-                with self.database._session_lock:
+                with self.database.session_guard():
                     item = next((item for item in list_backups(self.database) if item['name'] == name), None)
                     self.source_created_at = item['created_at'] if item and item['managed'] else None
                     copy_file(backup_path(self.database, name), self.uploaded,
-                              limit=MAX_CONTAINER_BYTES, operation=self.operation)
+                              limit=MAX_CONTAINER_BYTES, operation=operation)
             await run.io_bound(copy)
             if not self.disposed:
                 await self.show_credentials(name)
@@ -222,7 +208,7 @@ class BackupRestoreView:
             self.finish()
 
     async def inspect(self):
-        if self.is_busy():
+        if self.progress.busy():
             return
         if self.prepared or not self.credentials.visible:
             return
@@ -231,13 +217,13 @@ class BackupRestoreView:
             return
         self.clear_preview()
         self.focus_password = True
-        self.start()
+        operation = self.progress.start()
         secret = self.password.value
-        self.clear_secrets()
         try:
+            self.clear_secrets()
             if self.check_only:
                 result = await run.io_bound(check_recovery, self.database, self.uploaded, secret,
-                                            file_label=self.selected.text, operation=self.operation, recovery=self.use_code.value)
+                                            file_label=self.selected.text, operation=operation, recovery=self.use_code.value)
                 if self.disposed:
                     return
                 if result is None:
@@ -250,7 +236,7 @@ class BackupRestoreView:
                 summary = result['summary']
             else:
                 self.prepared = await run.io_bound(prepare_restore, self.database, self.uploaded, secret,
-                                                   expected_kind=None if self.auto_detect else self.kind, operation=self.operation,
+                                                   expected_kind=None if self.auto_detect else self.kind, operation=operation,
                                                    allow_missing=self.initial, initial=self.initial, recovery=self.use_code.value)
                 if self.disposed:
                     return
@@ -285,7 +271,7 @@ class BackupRestoreView:
             self.finish()
 
     async def restore(self):
-        if self.is_busy():
+        if self.progress.busy():
             return
         if not self.prepared or not self.confirm.value:
             ui.notify('파일을 검사하고 복원 미리보기를 확인한 뒤 교체 확인에 체크해 주세요.', type='warning')
@@ -298,10 +284,10 @@ class BackupRestoreView:
             ui.notify('복원 전 백업을 위해 현재 마음나래 비밀번호를 입력해 주세요.', type='warning')
             return
         self.clear_secrets()
-        self.start()
+        operation = self.progress.start()
         try:
             def apply(plan, credential):
-                path = apply_restore(self.database, plan, operation=self.operation,
+                path = apply_restore(self.database, plan, operation=operation,
                                      current_password=None if self.initial else credential,
                                      new_password=credential if self.initial else None)
                 return (path,)  # Distinguish successful first install from an interrupted worker.
@@ -309,14 +295,13 @@ class BackupRestoreView:
             result = await run.io_bound(apply, self.prepared, secret)
             secret = ''
             if result is None:
-                self.cancel_operation()
+                operation.cancel()
                 raise DatabaseError('복원 결과를 확인할 수 없습니다. 마음나래를 다시 열어 주세요.')
             recovery, = result
             self.prepared = None
             if self.disposed:
                 return
-            self.working = False
-            self.clear()
+            self.clear_files()
             self.dialog.close()
             invalidate_prints()
             with ui.dialog().props('persistent') as completed, ui.card().classes('w-full max-w-xl p-6 gap-4'):
@@ -337,16 +322,16 @@ class BackupRestoreView:
             self.finish()
 
     async def save_backup(self, kind, button):
-        if self.is_busy():
+        if self.progress.busy():
             return
-        from maeumnarae.services.data_management import independent_backup
         if hasattr(self, 'independent_export'):
             self.independent_export.open(kind)
             return
-        self.start()
+        operation = self.progress.start(button)
+        if operation is None:
+            return
         try:
-            with backup_button_progress(button, self.operation):
-                await run.io_bound(create_local_backup, self.database, kind=kind, operation=self.operation)
+            await run.io_bound(create_local_backup, self.database, kind=kind, operation=operation)
             if not self.disposed:
                 ui.notify('백업을 이 컴퓨터에 보관했습니다. 목록에서 내보내거나 복원할 수 있습니다.')
         except (DatabaseError, ValueError) as error:
@@ -419,9 +404,7 @@ class BackupRestoreView:
                 self.repeat.set_visibility(self.initial)
                 self.confirm = ui.checkbox('확인한 자료로 마음나래를 시작합니다.' if self.initial else '확인한 범위의 기존 데이터를 교체합니다.')
             self.approval.set_visibility(False)
-            self.dialog_progress = ui.label('').props('role=status').classes('text-sm text-primary')
-            self.dialog_cancel_job = ui.button('작업 취소', on_click=self.cancel_operation).props('flat')
-            self.dialog_cancel_job.set_visibility(False)
+            self.progress = BackupProgress(self.is_busy, self.set_busy)
             with ui.row().classes('w-full justify-end gap-2'):
                 cancel = ui.button('닫기', on_click=self.close).props('flat')
                 self.restore_button = ui.button('복원', icon='restore', on_click=self.restore).props('unelevated rounded')
@@ -435,5 +418,4 @@ class BackupRestoreView:
         if download is not None:
             self.controls.append(download)
         self.apply_busy(self.is_busy())
-        ui.timer(.25, self.update_progress)
-        ui.context.client.on_delete(self.dispose)
+        ui.context.client.on_delete(self.clear)

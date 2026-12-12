@@ -1,14 +1,13 @@
 """직접 편집하는 학교 시정표와 한국 시각 기준 현재 교시 표시."""
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
 from nicegui import run, ui
 
+from maeumnarae.core.dates import KST, today_kst
 from maeumnarae.widgets.base import BuiltinWidget
 
 from maeumnarae.core.database import DatabaseError
 from maeumnarae.views.shared.time_inputs import storage_time, time_input
-
-KST = timezone(timedelta(hours=9))
 
 
 def active_period(rows, now):
@@ -67,7 +66,7 @@ class SchoolTimetable(BuiltinWidget):
             ui.label(f'현재 {current["label"]} · {current["end"]} 종료' if current else
                      '현재 진행 중인 교시/활동이 없습니다.').classes('text-xs leading-5 font-semibold text-red-700')
             # The school config defines one bell schedule shared across weekdays.
-            monday = datetime.now(KST).date()
+            monday = today_kst()
             monday -= timedelta(days=monday.weekday())
             with ui.element('table').classes('timetable-week w-full text-center text-sm'):
                 with ui.element('thead'), ui.element('tr'):

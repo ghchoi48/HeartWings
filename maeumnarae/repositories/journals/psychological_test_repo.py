@@ -2,7 +2,7 @@
 from maeumnarae.core.database import Database, NotFoundError
 from maeumnarae.core.models import PsychologicalTest, PsychologicalTestInput
 from maeumnarae.repositories.journals.attachment_repo import insert_attachments
-from maeumnarae.repositories.shared._support import check_page, now_text, values
+from maeumnarae.repositories.shared._support import check_page, input_values, now_text
 
 
 class PsychologicalTestRepository:
@@ -23,7 +23,7 @@ class PsychologicalTestRepository:
             return [PsychologicalTest.model_validate(dict(row)) for row in rows]
 
     def save(self, value: PsychologicalTestInput, entry_id: int | None = None, *, attachments=()) -> PsychologicalTest:
-        data = values(PsychologicalTestInput.model_validate(value.model_dump(include=set(PsychologicalTestInput.model_fields))))
+        data = input_values(value, PsychologicalTestInput)
         data['updated_at'] = now_text()
         with self.database.session(write=True) as connection:
             if entry_id is None:

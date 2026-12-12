@@ -3,14 +3,13 @@ from dataclasses import replace
 from datetime import date, datetime
 
 from nicegui import run, ui
+from maeumnarae.core.dates import KST, current_school_year, today_kst
 from maeumnarae.views.shared.search_fields import search_select
 
 from maeumnarae.core.database import DatabaseError
-from maeumnarae.core.models import current_school_year
 from maeumnarae.repositories.reports.journal_export_repo import JournalExportRepository
 from maeumnarae.repositories.reports.journal_print_repo import JournalPrintRepository
 from maeumnarae.services.reports.journal_print_models import PrintRequest, KINDS
-from maeumnarae.services.reports.reporting import KST
 from maeumnarae.views.shared.settings_card import settings_card
 
 JOURNAL_PDF_VISIBLE = False
@@ -187,7 +186,7 @@ def build_all_print(database):
             year = search_select({}, label='학년도', with_input=True).props('outlined').classes('flex-1 min-w-[200px]')
             year.bind_visibility_from(period, 'value', backward=lambda value: value == 'year')
             start = ui.date_input('시작일', value=f'{current_school_year()}-03-01').props('outlined').classes('flex-1 min-w-[200px]')
-            end = ui.date_input('종료일', value=datetime.now(KST).date().isoformat()).props('outlined').classes('flex-1 min-w-[200px]')
+            end = ui.date_input('종료일', value=today_kst().isoformat()).props('outlined').classes('flex-1 min-w-[200px]')
             start.bind_visibility_from(period, 'value', backward=lambda value: value == 'custom')
             end.bind_visibility_from(period, 'value', backward=lambda value: value == 'custom')
             status = ui.select({'completed': '완료만', 'completed_scheduled': '완료 및 예약'},

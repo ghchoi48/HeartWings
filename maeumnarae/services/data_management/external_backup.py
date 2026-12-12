@@ -75,7 +75,7 @@ def _check_owner(folder, state):
 def save_external_backup_settings(database, *, enabled, root, retain):
     if type(enabled) is not bool or type(retain) is not int or not 1 <= retain <= 30:
         raise ValueError('외부 백업 보관 개수는 1~30 사이의 정수여야 합니다.')
-    with database._session_lock:
+    with database.session_guard():
         if database.is_locked:
             raise DatabaseError('DB를 다시 연 뒤 설정해 주세요.')
         try:
@@ -166,7 +166,7 @@ def copy_external_backup(database, source, *, retry=False, now=None, operation=N
     published = False
     reserved = False
     transfer = None
-    with database._session_lock:
+    with database.session_guard():
         try:
             state = external_backup_state(database)
             if not state['enabled']:
@@ -253,8 +253,15 @@ def copy_external_backup(database, source, *, retry=False, now=None, operation=N
 
 
 def retry_external_backup(database, *, retry=False, now=None):
-    if database.is_locked or not database._session_lock.acquire(blocking=False):
+    if database.is_locked:
         return {'status': 'skipped'}
+    with database.session_guard(blocking=False) as acquired:
+        if not acquired:
+            return {'status': 'skipped'}
+        return _retry_external_backup_locked(database, retry, now)
+
+
+def _retry_external_backup_locked(database, retry, now):
     try:
         state = external_backup_state(database)
         if not state['enabled']:
@@ -275,5 +282,3 @@ def retry_external_backup(database, *, retry=False, now=None):
         return copy_external_backup(database, database.path.parent / 'backups' / name, retry=retry, now=now)
     except (DatabaseError, OSError) as error:
         return {'status': 'failed', 'error': str(error)}
-    finally:
-        database._session_lock.release()

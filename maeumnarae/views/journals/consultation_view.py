@@ -1,9 +1,12 @@
 """자문 페이지의 교사 목록, 교사 정보 편집 및 자문 일지 목록 영역."""
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime
 
+from maeumnarae.core.dates import KST
+from maeumnarae.views.shared.confirm_dialog import confirm_discard
 from maeumnarae.views.shared.table_selection import bind_current_row
-from maeumnarae.views.journals.journal_pagination import PAGE_SIZE, load_page
+from maeumnarae.views.journals.journal_card import journal_card
+from maeumnarae.views.journals.journal_list import JournalList
 
 from nicegui import run, ui
 from maeumnarae.views.shared.rich_text_editor import rich_text_editor
@@ -23,7 +26,6 @@ from maeumnarae.repositories.journals.consultation_repo import ConsultationRepos
 from maeumnarae.views.journals.counseling_content import clean_html
 from maeumnarae.views.shared.time_inputs import parse_time, time_input
 
-KST = timezone(timedelta(hours=9))
 STATUSES = {'scheduled': '예약', 'completed': '완료', 'cancelled': '취소'}
 
 
@@ -32,13 +34,16 @@ class ConsultationView:
         self.transcripts = None
         self.teachers = teachers
         self.consultations = ConsultationRepository(teachers.database)
-        self.log_request = 0
-        self.log_offset = 0
         self.selected: Teacher | None = None
         self.list_request = 0
         self.selection_request = 0
         self.editor_open = False
         self.exclude_transferred = True
+        self.logs = JournalList(
+            self.load_logs, self.render_logs,
+            loading='자문 일지를 불러오는 중입니다…',
+            empty='등록된 자문 일지가 없습니다. 새 자문 일지를 작성해 보세요.',
+        )
 
     def build(self) -> None:
         with ui.column().classes('w-full gap-5 p-4 md:p-8'):
@@ -107,8 +112,6 @@ class ConsultationView:
 
     async def select_teacher(self, teacher_id: int) -> None:
         self.selection_request += 1
-        self.log_request += 1
-        self.log_offset = 0
         request = self.selection_request
         self.selected = None
         if hasattr(self, 'pdf_tools'):
@@ -143,18 +146,10 @@ class ConsultationView:
                 ui.label('자문 일지 목록').classes('text-lg font-bold')
                 self.add_log = ui.button('새 자문 일지', icon='edit_note', on_click=lambda: self.open_log_editor())
                 self.add_log.set_enabled(teacher is not None)
-            self.logs = ui.column().classes('w-full gap-3')
-            self.log_message = ui.label().classes('text-sm text-slate-500')
-            with ui.row().classes('w-full items-center justify-end'):
-                self.previous = ui.button('일지 이전', on_click=lambda: self.log_page(-1)).props('flat')
-                self.page_label = ui.label()
-                self.next = ui.button('일지 다음', on_click=lambda: self.log_page(1)).props('flat')
-            self.previous.disable()
-            self.next.disable()
+            self.logs.build()
 
     async def after_teacher_deleted(self):
         self.selection_request += 1
-        self.log_request += 1
         self.selected = None
         if hasattr(self, 'pdf_tools'):
             self.pdf_tools.set_scope(None)
@@ -162,53 +157,25 @@ class ConsultationView:
         await self.reload()
 
     async def after_log_deleted(self):
-        self.log_offset = 0
         await self.load_logs()
 
-    async def log_page(self, direction: int) -> None:
-        self.log_offset = max(0, self.log_offset + direction * PAGE_SIZE)
-        await self.load_logs()
-
-    async def load_logs(self) -> None:
+    async def load_logs(self, offset: int = 0) -> None:
         if self.selected is None:
             return
-        self.log_request += 1
-        request = self.log_request
-        self.logs.clear()
-        self.previous.disable()
-        self.next.disable()
-        self.page_label.text = ''
-        self.log_message.text = '자문 일지를 불러오는 중입니다…'
-        try:
-            entries, offset, pages = await run.io_bound(
-                load_page, self.consultations.list, self.consultations.count, self.log_offset,
-                self.selected.id)
-        except DatabaseError as error:
-            if request == self.log_request:
-                self.log_message.text = str(error)
-            return
-        if request != self.log_request:
-            return
-        self.log_offset = offset
-        with self.logs:
-            pdf = list_print_tools(self, self.teachers.database, 'consultation', self.selected.id)
-            for entry in entries[:PAGE_SIZE]:
-                open_log = lambda entry_id=entry.id: self.open_log_editor(entry_id)
-                with ui.row().classes(
-                        'w-full items-center justify-between border rounded-xl p-4 cursor-pointer hover:bg-slate-50 focus-visible:outline'
-                ).props('role=button tabindex=0 aria-label="일지 열기"').on('click', open_log).on(
-                        'keydown.enter.self.prevent', open_log).on('keydown.space.self.prevent', open_log):
-                    with ui.column().classes('gap-1'):
-                        ui.label(entry.consultation_area or '자문 분야 미지정').classes('font-semibold')
-                        ui.label(f'{entry.starts_at.astimezone(KST):%Y.%m.%d %H:%M} · {STATUSES[entry.status]} · 자문 · {entry.duration_minutes}분').classes('text-sm text-slate-500')
-                    with ui.row().classes('items-center gap-2 flex-nowrap shrink-0'):
-                        pdf.row(entry.id)
-                        delete_button(self.teachers.database, 'consultation', lambda entry=entry: entry, self.after_log_deleted, blocked=lambda: self.editor_open, icon_only=True)
+        await self.logs.load(
+            offset, self.consultations.list, self.consultations.count,
+            self.selected.id)
 
-        self.log_message.text = f'이 페이지에 {min(len(entries), PAGE_SIZE)}건 · 한국 표준시' if entries else '등록된 자문 일지가 없습니다. 새 자문 일지를 작성해 보세요.'
-        self.page_label.text = f'{self.log_offset // PAGE_SIZE + 1}페이지/{pages}페이지'
-        self.previous.set_enabled(self.log_offset > 0)
-        self.next.set_enabled(self.log_offset // PAGE_SIZE + 1 < pages)
+    def render_logs(self, entries) -> None:
+        pdf = list_print_tools(self, self.teachers.database, 'consultation', self.selected.id)
+        for entry in entries:
+            with journal_card(
+                title=entry.consultation_area or '자문 분야 미지정',
+                details=f'{entry.starts_at.astimezone(KST):%Y.%m.%d %H:%M} · {STATUSES[entry.status]} · 자문 · {entry.duration_minutes}분',
+                on_open=lambda entry_id=entry.id: self.open_log_editor(entry_id),
+            ):
+                pdf.row(entry.id)
+                delete_button(self.teachers.database, 'consultation', lambda entry=entry: entry, self.after_log_deleted, blocked=lambda: self.editor_open, icon_only=True)
 
     async def open_log_editor(self, entry_id: int | None = None) -> None:
         if self.editor_open or self.selected is None:
@@ -233,14 +200,8 @@ class ConsultationView:
                     return False
                 if save_button.attachments.pending or original != {key: field.value for key, field in fields.items()}:
                     with self.log_panel.client.content:
-                        with ui.dialog().props('persistent') as confirm, ui.card():
-                            ui.label('저장하지 않은 내용을 버릴까요?')
-                            ui.button('계속 작성', on_click=lambda: confirm.submit(False))
-                            ui.button('변경 내용 버리기', on_click=lambda: confirm.submit(True))
-                    discard = await confirm
-                    confirm.delete()
-                    if not discard:
-                        return False
+                        if not await confirm_discard():
+                            return False
                 dialog.submit(False)
                 return True
 
@@ -285,7 +246,6 @@ class ConsultationView:
             if await dialog:
                 ui.notify('자문 일지를 저장했습니다.', type='positive')
                 if self.selected and self.selected.id == teacher.id:
-                    self.log_offset = 0
                     await self.load_logs()
         finally:
             self.editor_open = False

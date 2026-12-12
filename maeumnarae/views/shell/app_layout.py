@@ -2,8 +2,8 @@
 
 from nicegui import run, ui
 from collections.abc import Awaitable, Callable
-from datetime import datetime
 
+from maeumnarae.core.dates import today_kst
 from maeumnarae.core.database import DatabaseError
 from maeumnarae.repositories.journals.counseling_repo import CounselingRepository
 from maeumnarae.repositories.students.student_repo import StudentRepository
@@ -18,7 +18,6 @@ from maeumnarae.repositories.reports.reporting_repo import ReportingRepository
 from maeumnarae.views.calendar.calendar_view import CalendarView
 from maeumnarae.repositories.calendar.calendar_repo import CalendarRepository
 from maeumnarae.services.calendar.calendar_window import CalendarWindow
-from maeumnarae.services.reports.reporting import KST
 from maeumnarae.views.reports.statistics_view import StatisticsView
 from maeumnarae.views.journals.special_education_view import SpecialEducationView
 from maeumnarae.views.journals.consultation_view import ConsultationView
@@ -138,7 +137,7 @@ class AppLayout:
             self.automatic_backup.install()
 
     def prepare_calendar(self) -> None:
-        self.calendar_window.prepare(self.calendar_view.anchor if self.calendar_view else datetime.now(KST).date())
+        self.calendar_window.prepare(self.calendar_view.anchor if self.calendar_view else today_kst())
 
     async def lock_database(self) -> None:
         self.automatic_backup.stop()

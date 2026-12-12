@@ -2,7 +2,7 @@
 
 from maeumnarae.core.database import Database, NotFoundError
 from maeumnarae.core.models import Teacher, TeacherInput
-from maeumnarae.repositories.shared._support import check_page, now_text, values
+from maeumnarae.repositories.shared._support import check_page, input_values, now_text
 
 
 class TeacherRepository:
@@ -11,8 +11,7 @@ class TeacherRepository:
 
     def create_many(self, teachers: list[TeacherInput]) -> list[Teacher]:
         """교사들을 한 트랜잭션으로 등록하여 부분 저장을 방지한다."""
-        data = [values(TeacherInput.model_validate(
-            teacher.model_dump(include=set(TeacherInput.model_fields)))) for teacher in teachers]
+        data = [input_values(teacher, TeacherInput) for teacher in teachers]
         saved = []
         with self.database.session(write=True) as connection:
             for item in data:
@@ -65,7 +64,7 @@ class TeacherRepository:
             return Teacher.model_validate(dict(row)) if row else None
 
     def save(self, value: TeacherInput, teacher_id: int | None = None) -> Teacher:
-        data = values(TeacherInput.model_validate(value.model_dump(include=set(TeacherInput.model_fields))))
+        data = input_values(value, TeacherInput)
         data['updated_at'] = now_text()
         with self.database.session(write=True) as connection:
             if teacher_id is None:

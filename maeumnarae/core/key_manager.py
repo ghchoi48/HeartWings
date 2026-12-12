@@ -207,6 +207,16 @@ def _password_bytes(value, *, new=False):
         raise AuthenticationError() from None
 
 
+def validate_new_password(password: str) -> None:
+    """키 슬롯에 새로 등록할 비밀번호의 형식과 길이를 검사한다."""
+    _password_bytes(password, new=True)
+
+
+def verify_legacy_password(password: str, expected: str) -> None:
+    if not hmac.compare_digest(_password_bytes(password), expected.encode("utf-8")):
+        raise AuthenticationError()
+
+
 def _kek(kind, secret, salt):
     if kind == "recovery":
         return _derive(secret, salt, b"hw/live/recovery/v1")

@@ -1,8 +1,11 @@
 """왼쪽 학생 목록과 오른쪽 학생별 심리검사 일지 목록."""
 from datetime import datetime
 
+from maeumnarae.core.dates import KST
+from maeumnarae.views.shared.confirm_dialog import confirm_discard
 from maeumnarae.views.shared.table_selection import bind_current_row
-from maeumnarae.views.journals.journal_pagination import PAGE_SIZE, load_page
+from maeumnarae.views.journals.journal_card import journal_card
+from maeumnarae.views.journals.journal_list import JournalList
 
 from nicegui import run, ui
 from maeumnarae.views.shared.rich_text_editor import rich_text_editor
@@ -20,7 +23,6 @@ from maeumnarae.views.shared.time_inputs import storage_time, time_input
 from maeumnarae.core.database import DatabaseError
 from maeumnarae.core.models import PsychologicalTestInput
 from maeumnarae.repositories.journals.psychological_test_repo import PsychologicalTestRepository
-from maeumnarae.views.journals.counseling_view import KST
 from maeumnarae.views.students.student_list import StudentList
 from maeumnarae.views.journals.counseling_content import clean_html, editor_html
 
@@ -35,14 +37,19 @@ class PsychologicalTestView:
         self.selected = None
         if hasattr(self, 'pdf_tools'):
             self.pdf_tools.set_scope(None)
-        self.request = 0
-        self.offset = 0
+        self.student_request = 0
         self.journal_selection = JournalSelection()
         self.editor_saving = False
         self.editor_request = 0
         self.editor_values = lambda: ()
         self.editor_original = ()
         self.editor_attachments = None
+        self.logs = JournalList(
+            self.load_logs, self.render_logs,
+            loading='심리검사 일지를 불러오는 중입니다…',
+            empty='등록된 심리검사 일지가 없습니다.',
+            selection=self.journal_selection, count_suffix='',
+        )
 
     @property
     def editor_open(self):
@@ -53,15 +60,7 @@ class PsychologicalTestView:
             return False
         if not self.editor_open:
             return True
-        with ui.context.client.content:
-            with ui.dialog().props('persistent') as confirm, ui.card():
-                ui.label('저장하지 않은 내용을 버릴까요?')
-                ui.button('계속 작성', on_click=lambda: confirm.submit(False))
-                ui.button('변경 내용 버리기', on_click=lambda: confirm.submit(True))
-        try:
-            return bool(await confirm)
-        finally:
-            confirm.delete()
+        return await confirm_discard()
 
     def clear_editor(self):
         self.journal_selection.select(None)
@@ -91,14 +90,8 @@ class PsychologicalTestView:
                         ui.label('심리검사 일지 목록').classes('text-lg font-bold')
                         self.add = ui.button('새 심리검사 일지', icon='edit_note', on_click=lambda: self.open_editor())
                         self.add.disable()
-                    self.logs = ui.column().classes('w-full gap-3')
-                    self.message = ui.label('학생 관리에서 상담 대상 학생을 선택해 주세요.').classes('text-sm text-slate-500')
-                    with ui.row().classes('w-full items-center justify-end'):
-                        self.previous = ui.button('일지 이전', on_click=lambda: self.change_page(-1)).props('flat')
-                        self.page_label = ui.label()
-                        self.next = ui.button('일지 다음', on_click=lambda: self.change_page(1)).props('flat')
-                    self.previous.disable()
-                    self.next.disable()
+                    self.logs.build()
+                    self.logs.message.text = '학생 관리에서 상담 대상 학생을 선택해 주세요.'
 
                 with ui.card().classes('w-full min-w-0 rounded-2xl shadow-sm p-5'):
                     self.editor_container = ui.column().classes('w-full min-w-0 gap-4')
@@ -108,94 +101,60 @@ class PsychologicalTestView:
         if not await self.confirm_editor_discard():
             return
         self.clear_editor()
-        self.request += 1
-        request = self.request
+        self.student_request += 1
+        request = self.student_request
         self.selected = None
         if hasattr(self, 'pdf_tools'):
             self.pdf_tools.set_scope(None)
-        self.offset = 0
         self.add.disable()
-        self.journal_selection.rows.clear()
-        self.logs.clear()
-        self.previous.disable()
-        self.next.disable()
-        self.page_label.text = ''
+        self.logs.reset()
         self.student_heading.text = '검사 대상 학생을 선택해 주세요.'
-        self.message.text = '학생 관리에서 상담 대상 학생을 선택해 주세요.'
+        self.logs.message.text = '학생 관리에서 상담 대상 학생을 선택해 주세요.'
         if student_id is None:
             return
-        self.message.text = '학생 정보를 불러오는 중입니다…'
+        self.logs.message.text = '학생 정보를 불러오는 중입니다…'
         try:
             student = await run.io_bound(self.students.get, student_id)
         except DatabaseError as error:
-            if request == self.request:
-                self.message.text = str(error)
+            if request == self.student_request:
+                self.logs.message.text = str(error)
             return
-        if request != self.request:
+        if request != self.student_request:
             return
         if student is None:
-            self.message.text = '학생이 존재하지 않습니다. 학생 목록을 새로고침해 주세요.'
+            self.logs.message.text = '학생이 존재하지 않습니다. 학생 목록을 새로고침해 주세요.'
             return
         self.selected = student
         self.student_heading.text = f'{student.name} · {student.enrollment_label}'
         self.add.enable()
         await self.load_logs()
 
-    async def change_page(self, direction):
-        self.offset = max(0, self.offset + direction * PAGE_SIZE)
-        await self.load_logs()
-
     async def after_log_deleted(self):
         self.clear_editor()
-        self.offset = 0
         await self.load_logs()
 
-    async def load_logs(self):
+    async def load_logs(self, offset: int = 0) -> None:
         if self.selected is None:
             return
-        self.request += 1
-        request = self.request
-        self.journal_selection.rows.clear()
-        self.logs.clear()
-        self.previous.disable()
-        self.next.disable()
-        self.page_label.text = ''
-        self.message.text = '심리검사 일지를 불러오는 중입니다…'
-        try:
-            entries, offset, pages = await run.io_bound(
-                load_page, self.repository.list, self.repository.count, self.offset,
-                self.selected.id)
-        except DatabaseError as error:
-            if request == self.request:
-                self.message.text = str(error)
-                self.previous.set_enabled(self.offset > 0)
-            return
-        if request != self.request:
-            return
-        self.offset = offset
-        with self.logs:
-            pdf = list_print_tools(self, self.repository.database, 'test', self.selected.id)
-            for entry in entries[:PAGE_SIZE]:
-                open_log = lambda entry=entry: self.open_editor(entry)
-                with ui.row().classes(
-                        'w-full items-center justify-between border rounded-xl p-4 cursor-pointer hover:bg-slate-50 focus-visible:outline'
-                ).props('role=button tabindex=0 aria-label="일지 열기"').on('click', open_log).on(
-                        'keydown.enter.self.prevent', open_log).on('keydown.space.self.prevent', open_log) as row:
-                    self.journal_selection.register(entry.id, row)
-                    with ui.column().classes('gap-1 min-w-0 flex-1'):
-                        ui.label(entry.title).classes('font-semibold break-words w-full')
-                        details = [f'{entry.test_date:%Y.%m.%d}' + (f' {entry.test_time}' if entry.test_time else ''), entry.target]
-                        if entry.duration_minutes is not None:
-                            details.append(f'{entry.duration_minutes}분')
-                        ui.label(' · '.join(details)).classes('text-sm text-slate-500')
-                    with ui.row().classes('items-center gap-2 flex-nowrap shrink-0'):
-                        pdf.row(entry.id)
-                        delete_button(self.repository.database, 'test', lambda entry=entry: entry, self.after_log_deleted, blocked=lambda: self.editor_open, icon_only=True)
+        await self.logs.load(
+            offset, self.repository.list, self.repository.count,
+            self.selected.id)
 
-        self.message.text = f'이 페이지에 {min(len(entries), PAGE_SIZE)}건' if entries else '등록된 심리검사 일지가 없습니다.'
-        self.page_label.text = f'{self.offset // PAGE_SIZE + 1}페이지/{pages}페이지'
-        self.previous.set_enabled(self.offset > 0)
-        self.next.set_enabled(self.offset // PAGE_SIZE + 1 < pages)
+    def render_logs(self, entries) -> None:
+        pdf = list_print_tools(self, self.repository.database, 'test', self.selected.id)
+        for entry in entries:
+            details = [f'{entry.test_date:%Y.%m.%d}' + (f' {entry.test_time}' if entry.test_time else ''), entry.target]
+            if entry.duration_minutes is not None:
+                details.append(f'{entry.duration_minutes}분')
+            with journal_card(
+                title=entry.title,
+                details=' · '.join(details),
+                on_open=lambda entry=entry: self.open_editor(entry),
+                wrap_title=True,
+            ) as row:
+                self.journal_selection.register(entry.id, row)
+                pdf.row(entry.id)
+                delete_button(self.repository.database, 'test', lambda entry=entry: entry, self.after_log_deleted, blocked=lambda: self.editor_open, icon_only=True)
 
     async def open_editor(self, entry=None):
         if self.selected is None:
@@ -271,7 +230,6 @@ class PsychologicalTestView:
                 self.editor_original = current_values()
                 message.text = ''
                 ui.notify('심리검사 일지를 저장했습니다.', type='positive')
-                self.offset = 0
                 await self.load_logs()
             finally:
                 self.editor_saving = False
