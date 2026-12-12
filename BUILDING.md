@@ -1,124 +1,134 @@
-# 릴리스 소스로 빌드하기
+# 마음나래 개발 및 빌드 가이드
 
-## 1. 자료와 환경 확인
+소스에서 화면과 기능을 확인하려면 [개발용 실행](#개발용-실행)까지 진행하세요. 배포 파일을 만들려면 이어서 테스트와 패키징을 진행합니다. 완성된 Windows 앱의 설치와 사용법은 [README](README.md)에 있습니다.
 
-정식 빌드는 `python scripts/build_desktop.py`로 만듭니다. 완료되면 `dist/release/`에
-실행 파일/설치 프로그램, `*-sources.zip`, `*-release.json`이 함께 생성됩니다.
-이를 같은 릴리스에 함께 게시하세요. 스크립트는 게시·업로드하지 않습니다.
-JSON의 SHA-256으로 실행 파일과 소스 ZIP의 대응을 확인할 수 있습니다.
+## 소스 준비
 
-소스 ZIP을 새 폴더에 풀고 그 폴더에서 명령을 실행합니다. Git 없이 빌드 가능합니다.
-`release/build-environment.json`에는 Python 버전, OS/CPU, Python 패키지 버전,
-조회 가능한 SQLCipher·SQLite·시스템 패키지 버전과 각 소스 파일 해시가 들어 있습니다.
-`release/requirements-rebuild.txt`는 해당 OS/CPU 환경의 정확한 Python 패키지 목록입니다.
-다른 OS에 그대로 설치하지 마세요. OS별 별도 빌드와 기록을 사용하세요.
-이 파일은 전체 관찰 환경을 기록하므로 정식 빌드는 전용 가상환경에서 수행하세요.
-
-소스 ZIP은 앱 소스·리소스·빌드 도구·회귀 테스트·동봉 라이선스 소스를 포함합니다.
-모든 외부 패키지의 오프라인 미러는 아닙니다. 일반 의존성 설치에는 인터넷이 필요합니다.
-패키지 인덱스가 제공하지 않는 플랫폼별 wheel/네이티브 의존성은 아래 환경 준비가 필요합니다.
-
-## 2. Python 및 OS 의존성 준비
-
-기록된 Python 버전과 같은 OS·CPU를 준비합니다. Python 실행 파일에 대한 명령은
-이하 `python`으로 표기하며, 가상환경 생성 전 macOS/Linux에서는 `python3`일 수 있습니다.
+**저장소에서 개발할 때**는 Git으로 소스를 내려받습니다.
 
 ```sh
-python -m venv .venv
+git clone https://github.com/ghchoi48/HeartWings.git
+cd HeartWings
 ```
 
-- macOS/Linux: `source .venv/bin/activate`
-- Windows PowerShell: `.venv\Scripts\Activate.ps1`
+**특정 릴리스를 다시 빌드할 때**는 해당 운영체제와 CPU에 맞는 `*-sources.zip`을 빈 폴더에 풀고 그 폴더로 이동합니다. Git은 필요 없습니다. ZIP 안의 `release/build-environment.json`에서 Python 버전, 운영체제, CPU와 네이티브 라이브러리 정보를 먼저 확인하세요.
 
-릴리스 ZIP이라면:
+이후 명령은 모두 `main.py`가 있는 폴더에서 실행합니다.
+
+## 운영체제와 가상환경 준비
+
+저장소에서 시작할 때는 Python 3.14를 권장합니다. [빌드 스크립트](scripts/build_desktop.py)는 실행 중인 운영체제와 CPU에 맞춰 패키지를 만듭니다. 여러 플랫폼에 배포하려면 각 환경에서 별도로 빌드하세요.
+
+| 환경 | 실행 및 패키징에 필요한 항목 |
+| --- | --- |
+| Windows x64 | Tcl/Tk를 포함한 x64 Python과 WebView2 Runtime. 설치 파일을 만들려면 Inno Setup 6.3 이상이 필요합니다. |
+| macOS | 대상 CPU에 맞는 Python. DMG 생성 시 `hdiutil`로 이미지를 마운트하고 AppleScript로 Finder 창을 설정하므로 로그인한 데스크톱에서 실행합니다. |
+| Linux | 데스크톱 창에 GTK 3, PyGObject, WebKit2GTK가 필요합니다. 배포판에 맞는 개발 패키지와 컴파일 도구를 준비하세요. |
+
+**Windows PowerShell**
+
+```powershell
+py -3.14 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+```
+
+**macOS · Linux**
 
 ```sh
-python -m pip install -r release/requirements-rebuild.txt
+python3.14 -m venv .venv
+source .venv/bin/activate
 ```
 
-저장소 소스에서 시작한다면:
+### 의존성 설치
+
+아래에서 목적에 맞는 **한 가지**를 선택합니다. 배포용으로는 새 가상환경을 사용하세요. 빌드 스크립트는 현재 환경에서 조회되는 모든 Python 패키지 버전을 기록합니다.
+
+| 목적 | 가상환경에서 실행할 명령 |
+| --- | --- |
+| 저장소에서 앱 실행과 테스트 | `python -m pip install -r requirements/desktop.txt` |
+| 저장소에서 실행 파일까지 빌드 | `python -m pip install -r requirements/build.txt setuptools` |
+| 릴리스 소스 ZIP에서 환경 재구성 | `python -m pip install -r release/requirements-rebuild.txt` |
+
+[build.txt](requirements/build.txt)는 [desktop.txt](requirements/desktop.txt)와 PyInstaller를, `desktop.txt`는 [base.txt](requirements/base.txt)와 pywebview를 포함합니다. 릴리스 ZIP의 패키지 목록은 해당 빌드 환경 전용입니다. 패키지 다운로드에는 인터넷 연결이 필요하며 시스템 라이브러리와 설치 도구는 별도로 준비합니다.
+
+- `sqlcipher3` 설치 중 컴파일 오류가 나면 Python 버전·OS·CPU에 맞는 wheel이 있는지 확인하세요. 직접 컴파일하려면 SQLCipher 헤더와 라이브러리, C 컴파일러가 필요합니다.
+- Linux에서 GTK 모듈을 찾지 못하면 시스템 의존성을 먼저 확인한 뒤 가상환경에 `python -m pip install 'pywebview[gtk]'`로 GTK 지원을 설치하세요.
+
+## 개발용 실행
+
+다음 명령은 저장소 안의 `dev.db`를 엽니다. 처음에는 새 비밀번호를 정하고 가상의 학생과 상담 기록으로 시험하세요.
 
 ```sh
-python -m pip install -r requirements/build.txt
-python -m pip install setuptools
+python main.py --browser --db ./dev.db
 ```
 
-OS별 추가 조건:
+브라우저에서 <http://127.0.0.1:8080>을 엽니다. 소스의 Python 파일을 수정하면 자동으로 다시 로드됩니다. 포트가 사용 중이면 `--port 8081`을 추가하고, 브라우저를 직접 열려면 `--no-open`을 추가하세요.
 
-- Windows: x64 Python(Tcl/Tk 포함), Inno Setup 6.3 이상. 가능하면 기록된 Inno Setup
-  버전을 사용하세요. `ISCC.exe`를 PATH에 추가하거나 `ISCC_PATH`를 지정합니다.
-  WebView2 Runtime이 필요하며 설치 프로그램은 없을 때 다운로드합니다.
-- macOS: 동일 CPU의 macOS와 필요 시 Xcode Command Line Tools. SQLCipher wheel이 없으면
-  SQLCipher 및 C 컴파일 도구를 준비합니다. 기록된 네이티브 버전을 참고하세요.
-- Linux: GTK 3, PyGObject, WebKit2GTK 및 해당 배포판의 개발 패키지와 빌드 도구가 필요합니다.
-  최초 환경 구성에는 `python -m pip install 'pywebview[gtk]'`가 필요할 수 있습니다.
-- SQLCipher: 대상 Python/OS/CPU용 sqlcipher3 wheel이 없으면 SQLCipher 헤더·라이브러리와
-  컴파일러를 준비해야 합니다. Python 버전 기록만으로 네이티브 환경이 재현되지는 않습니다.
+터미널에서 `Ctrl+C`로 종료한 뒤 같은 자료를 데스크톱 창에서 확인합니다.
 
-시스템 패키지/설치 도구 버전이 자동 수집되지 않았다면 배포자는 그 버전과 설치 방법을
-릴리스 설명에 추가하세요. 서명·공증·운영체제 정책은 빌드 의존성과 구분합니다.
+```sh
+python main.py --db ./dev.db
+```
 
-## 3. 앱 빌드 및 실행
+> [!IMPORTANT]
+> `--db`를 생략하면 사용자 데이터 폴더에서 소스 실행은 `dev.db`, 패키징한 앱은 `maeumnarae.db`를 엽니다. 직접 빌드한 앱도 설치본의 자료를 열 수 있으므로 테스트할 때는 DB 경로를 명시하세요. DB 옆의 보안 설정 파일도 함께 유지하세요.
+
+### 수정할 코드 찾기
+
+| 작업 | 시작점 |
+| --- | --- |
+| 실행 옵션과 창 설정 | [application.py](maeumnarae/application.py) |
+| 첫 실행과 메뉴 이동 | [views/shell](maeumnarae/views/shell/) |
+| 학생 관리와 상담 일지 | [views/students](maeumnarae/views/students/), [views/journals](maeumnarae/views/journals/) |
+| 데이터 조회와 저장 | [repositories](maeumnarae/repositories/), [core/live_database.py](maeumnarae/core/live_database.py) |
+| 보고서 출력과 백업·복원 | [services/reports](maeumnarae/services/reports/), [services/data_management](maeumnarae/services/data_management/) |
+
+## 테스트
+
+```sh
+python -m unittest discover -s tests -q
+python main.py --verify-distribution keyslots --verification-report build/source-check.json
+```
+
+두 번째 명령은 임시 DB를 만들고 비밀번호 변경, 복구 키를 통한 비밀번호 재설정과 재접속을 검사합니다. 성공하면 종료 코드는 0이고 보고서에 `"status": "passed"`, `"frozen": false`가 기록됩니다.
+
+macOS나 Linux에서 임시 경로에 문제가 있어 새 테스트 DB를 만들지 못하면 다음처럼 별도 폴더를 지정하고 위 검사를 다시 실행하세요.
+
+```sh
+mkdir -p build/test-tmp
+export TMPDIR="$PWD/build/test-tmp"
+```
+
+## 데스크톱 패키지 생성
+
+실행용 의존성만 설치했다면 먼저 빌드용 패키지를 설치하세요. Windows에서 설치 컴파일러를 찾지 못하면 `ISCC.exe`가 있는 폴더를 PATH에 추가하거나 `ISCC_PATH`에 실행 파일의 전체 경로를 지정합니다.
 
 ```sh
 python scripts/build_desktop.py
 ```
 
-빌드 전 앱 소스와 환경을 기록합니다.
-빌드 도중 소스나 환경이 바뀌면 대응 자료가 잘못 생성되지 않도록 중단합니다.
+스크립트는 [프로그램 정보](maeumnarae/core/program_info.py)에서 버전을 읽고 [PyInstaller 설정](packaging/maeumnarae.spec)으로 앱을 만든 다음 운영체제별 배포 파일을 생성합니다. 빌드 전후에 소스·리소스 또는 Python 환경이 달라지면 중단되므로 변경을 마친 뒤 다시 실행하세요.
 
-개발자의 서명 키를 사용하지 않는 로컬 빌드를 지원합니다. macOS spec은 개인 서명 ID를
-지정하지 않으며, Windows Inno Setup 설정에도 인증서 서명 명령을 요구하지 않습니다.
-개인 서명·공증이 있는 공식 배포본과 동일한 신뢰 표시는 보장하지 않습니다.
+| 환경 | 배포 형식 | 설치하지 않고 별도 DB로 실행 |
+| --- | --- | --- |
+| Windows PowerShell | Inno Setup `-setup.exe` | `& .\dist\maeumnarae\maeumnarae.exe --db .\build\test.db` |
+| macOS | `.dmg` | `./dist/마음나래.app/Contents/MacOS/maeumnarae --db ./build/test.db` |
+| Linux | `.tar.gz` | `./dist/maeumnarae/maeumnarae --db ./build/test.db` |
 
-수정본 검증에는 별도 DB를 사용하세요. 운영 DB를 복사하거나 덮어쓸 필요가 없습니다.
+Windows와 Linux에서는 실행 파일과 함께 `dist/maeumnarae/` 폴더 전체를 유지합니다. Windows 설치 프로그램은 업데이트 시 기존 설치 폴더의 `_internal`과 `maeumnarae.exe`를 교체합니다. 기존 설치를 유지하면서 시험하려면 표의 명령으로 실행하세요.
 
-- Windows PowerShell: `& .\dist\maeumnarae\maeumnarae.exe --db .\build\modified-test.db`
-- macOS: `./dist/마음나래.app/Contents/MacOS/maeumnarae --db ./build/modified-test.db`
-- Linux: `./dist/maeumnarae/maeumnarae --db ./build/modified-test.db`
-
-Windows는 설치 프로그램 없이 `dist/maeumnarae` 전체(내부 리소스 포함)로 실행할 수도
-있습니다. 설치 프로그램을 실행하면 같은 AppId의 기존 설치에 영향을 줄 수 있으므로
-수정본 검증에는 위 폴더 실행을 사용하세요. macOS도 빌드 디렉터리의 앱으로 실행할 수 있습니다.
-OS가 실행을 제한하면 해당 OS가 제공하는 앱 실행 승인 절차를 사용하세요.
-
-Windows 설치 프로그램은 새 파일을 복사하기 전에 설치 폴더의 `_internal` 폴더와
-`maeumnarae.exe`를 삭제합니다. 업데이트·재설치 시 이전 버전의 라이브러리가 남아
-새 버전과 섞이는 것을 방지하며, 처음 설치할 때 해당 파일이 없으면 그대로 진행합니다.
-실행 중인 앱은 기존 `CloseApplications=yes` 설정에 따라 종료 안내를 표시합니다.
-사용자 DB·설정과 설치 폴더의 다른 파일은 이 정리 대상에 포함하지 않습니다.
-Windows 릴리스 검증 시에는 이전 설치의 `_internal`에 임시 파일을 넣은 뒤 업데이트하여
-해당 파일이 제거되고 새 앱이 정상 실행되며 기존 DB·설정이 유지되는지 확인하세요.
-
-배포할 때는 `dist/release/`에서 이번 빌드에 해당하는 실행 파일·소스 ZIP·release.json을
-함께 제공하세요. 오래된 타깃/버전 파일을 섞지 마세요. 소스 ZIP과 설치 파일을 게시하기
-전에 실제 설치본의 XLSB 가져오기와 소스 저장 버튼을 확인해야 합니다.
-
-## 4. 소스 자료만 생성 / 현재 검증 범위
+### 소스 묶음만 확인하기
 
 ```sh
 python scripts/build_desktop.py --sources-only
 ```
 
-실행 파일을 만들지 않고 현재 환경의 소스 자료를 `dist/source-preview/`에 생성합니다.
-정식 릴리스의 소스 ZIP을 덮어쓰지 않습니다. 상태는
-`source-only-unverified`이며 실제 배포 실행 파일에 대응한다고 주장하지 않습니다.
-정상 빌드 경로는 `paired-build`와 바이너리 해시를 기록하지만, 이것도 GUI·OS별 설치 검증
-완료를 의미하지 않습니다. 수동으로 spec만 실행하면 전체 릴리스 자료는 생성되지 않습니다.
+결과는 `dist/source-preview/`에 저장되며 상태는 `source-only-unverified`입니다. 이 명령은 실행 파일을 만들지 않습니다. [소스 수집 코드](packaging/release_sources.py)는 Git 추적 여부와 관계없이 지정된 폴더에서 파일을 수집하므로 개인 자료나 로컬 테스트 파일이 ZIP에 들어가지 않았는지 확인하세요.
 
-울산형 XLSB 회귀 검사는 `python -m unittest discover -s tests -p test_calamine_xlsb.py`로 실행합니다.
+## 배포 전 검증
 
-## 5. 빌드된 실행 파일에서 데이터·고지 검증
+1. 위 표의 실행 명령에서 `--db`와 그 경로를 `--verify-distribution keyslots --verification-report build/bundle-check.json`으로 바꿔 실행합니다. 보고서에서 **`"status": "passed"`와 `"frozen": true`**를 모두 확인하세요.
+2. 별도 DB로 앱을 열어 가상 학생 등록, 상담 일지 저장과 재조회, 백업 내보내기와 복원을 확인합니다. 설치·업데이트 동작은 별도 테스트 환경에서 확인하세요.
+3. `dist/release/`에서 이번 빌드의 **배포 파일**, **`*-sources.zip`**, **`*-release.json`**을 함께 선택합니다. JSON의 `status`가 `paired-build`인지 확인하고 `artifacts_sha256`과 `source_archive_sha256`을 실제 파일의 SHA-256과 대조합니다.
 
-실행 파일에 다음 인자를 전달하면 GUI·서버·사용자 DB를 열지 않고 실제 번들 모듈로
-합성 XLSB를 읽고 리더 버전, 동봉 고지, certifi 원본 해시를 검사합니다.
-
-```sh
-./dist/마음나래.app/Contents/MacOS/maeumnarae --verify-distribution tests/fixtures/legacy_import/synthetic.xlsb --verification-report build/distribution-check.json
-```
-
-Windows/Linux는 앞서 안내한 해당 실행 파일 경로로 바꿉니다.
-성공 시 종료 코드 0, 실패 시 1이며 JSON에 결과를 기록합니다.
-`frozen: true`, 실제 python-calamine 버전, 행 번호, 날짜 변환, 소스 해시와 이관 지문을 확인합니다.
-기본 합성 자료의 지문은 `tests/fixtures/legacy_import/baseline.json`과 같아야 합니다.
-이 검사는 화면 조작·설치 프로그램·서명/공증 확인을 대신하지 않습니다.
+`paired-build`는 같은 빌드에서 실행 파일과 소스가 생성됐다는 뜻입니다. 운영체제별 설치 테스트와 코드 서명·공증 여부는 별도로 확인하세요.
