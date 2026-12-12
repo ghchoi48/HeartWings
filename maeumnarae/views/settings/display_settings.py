@@ -55,6 +55,8 @@ class DisplaySettings:
             body.body--dark { --app-primary-accent: var(--app-primary-dark); --app-calendar-timed-text: #ffffff; }
             .neis-school-name { color: #000000; }
             body.body--dark .neis-school-name { color: #ffffff; }
+            .counselor-name .q-field__messages { color: #b91c1c; font-weight: 600; }
+            body.body--dark .counselor-name .q-field__messages { color: #fca5a5; }
             .text-primary:not(.bg-primary) { color: var(--app-primary-accent) !important; }
             .app-primary-soft, .bg-app-primary-soft {
                 background-color: color-mix(in srgb, var(--q-primary) 12%, white) !important;

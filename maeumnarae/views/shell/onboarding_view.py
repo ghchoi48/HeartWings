@@ -132,7 +132,8 @@ class OnboardingView:
                     self.fields['neis_school_code'].value = self.settings.neis_school_code
                     self.fields['office_number'] = ui.input('사무실 전화번호', value=self.settings.office_number).props('maxlength=50')
                     self.fields['counselor_name'] = ui.input('상담교사 이름', value=self.settings.counselor_name).props(
-                        'maxlength=100 hide-hint hint="실명으로 입력해주세요. 일지 인쇄시 작성자 이름으로 사용됩니다."')
+                        'maxlength=100 hide-hint hint="실명으로 입력해주세요. 일지 인쇄시 작성자 이름으로 사용됩니다."'
+                    ).classes('counselor-name')
                     for key in ('neis_office_code', 'school_level', 'office_number', 'counselor_name'):
                         field = self.fields[key]
                         field.props('outlined').classes('w-full')
