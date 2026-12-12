@@ -115,6 +115,15 @@ def _layout(stream):
         raise
 
 
+def credential_hint(path):
+    """Unverified UI hint only. Always authenticate the selected file in inspect."""
+    try:
+        with Path(path).open('rb') as stream, _layout(stream) as archive:
+            return tuple(slot['type'] for slot in keys.parse(archive.read('keyslots.json'))['slots'])
+    except (DatabaseError, BadZipFile, ValueError, OSError, EOFError, struct.error):
+        return ()
+
+
 def inspect(path, destination, credential, operation, *, recovery=False):
     """Authenticate and extract encrypted payload to a caller-owned NEW temporary path.
 

@@ -279,12 +279,12 @@ class BackupPageTests(IsolatedAsyncioTestCase):
                     client = await user.open('/')
                     view = views[-1]
                     user.find(kind=ui.button, content='내보내기').click()
-                    user.find(kind=ui.input, content='백업 비밀번호 (12글자 이상)').type('cancelled secret')
+                    user.find(kind=ui.input, content='백업 비밀번호 (8글자 이상)').type('cancelled secret')
                     user.find(kind=ui.button, content='닫기').click()
                     self.assertEqual(view.password.value, '')
                     user.find(kind=ui.button, content='내보내기').click()
-                    user.find(kind=ui.input, content='백업 비밀번호 (12글자 이상)').type('synthetic backup ui password')
-                    user.find(kind=ui.input, content='백업 비밀번호 확인').type('synthetic backup ui password')
+                    user.find(kind=ui.input, content='백업 비밀번호 (8글자 이상)').type('backup88')
+                    user.find(kind=ui.input, content='백업 비밀번호 확인').type('backup88')
                     view.recovery.value = True
                     code = view.recovery_code
                     self.assertTrue(code)
@@ -297,6 +297,9 @@ class BackupPageTests(IsolatedAsyncioTestCase):
                     self.assertEqual(view.password.value, '')
                     paths = list((root / 'backups').glob('*.mnbak'))
                     self.assertEqual(len(paths), 1)
+                    from urllib.parse import unquote
+                    self.assertRegex(paths[0].name, r'^사용자요청-수동-전체-[0-9]{14}\.mnbak$')
+                    self.assertIn(paths[0].name, unquote(result.headers['content-disposition']))
                     ctx, probe = container.inspect(paths[0], root / 'recovered.db', code, BackupOperation(), recovery=True)
                     probe.lock()
                     client.delete()

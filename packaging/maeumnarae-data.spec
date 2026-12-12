@@ -6,6 +6,10 @@ from PyInstaller.utils.hooks import collect_all, copy_metadata
 root = Path(SPECPATH).parent
 runpy.run_path(str(root / 'packaging' / 'verify_certifi.py'), run_name='__main__')
 data, binaries, hidden = collect_all('sqlcipher3')
+data += [
+    (str(root / 'resources' / 'icons' / 'logo.png'), 'resources/icons'),
+    (str(root / 'resources' / 'fonts' / 'SpoqaHanSansNeo'), 'resources/fonts/SpoqaHanSansNeo'),
+]
 model_data, model_binaries, model_hidden = collect_all('pydantic')
 a = Analysis(
     [str(root / 'init_db.py')], pathex=[str(root)],

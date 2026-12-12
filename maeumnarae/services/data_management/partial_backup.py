@@ -15,6 +15,7 @@ from maeumnarae.core.database import (Database, DatabaseError, SCHEMA, SCHEMA_VE
                                      GOOGLE_CALENDAR_SCHEMA, SCHOOL_CALENDAR_SCHEMA, LEGACY_IMPORT_SCHEMAS)
 from maeumnarae.core.upload_limits import LEGACY_PARTIAL_BYTES as MAX_BACKUP_BYTES
 from maeumnarae.repositories.home.home_repo import HomeRepository
+from maeumnarae.services.data_management.backup_names import backup_filename
 
 KINDS = {'personal': '사용자 개인 데이터', 'counseling_school': '상담 데이터 및 학교 정보'}
 PartialBackupKind = Literal['personal', 'counseling_school']
@@ -55,8 +56,7 @@ COLUMNS, ORDER, TYPES = _schema()
 
 def partial_backup_filename(kind: PartialBackupKind, when: datetime | None = None) -> str:
     _check_kind(kind)
-    label = '개인데이터' if kind == 'personal' else '상담데이터'
-    return f'마음나래-{label}-{when or datetime.now():%Y%m%d-%H%M%S}.db'
+    return backup_filename('manual', kind, when or datetime.now(), '.db')
 
 
 def _check_kind(kind):

@@ -2,6 +2,7 @@
 
 from nicegui import run, ui
 
+from maeumnarae.core.key_manager import MIN_PASSWORD_LENGTH
 from maeumnarae.core.database import Database, DatabaseError, validate_new_password
 from maeumnarae.views.settings.recovery_settings_view import build_recovery_settings
 
@@ -30,8 +31,8 @@ def build_password_settings(database: Database) -> None:
             ui.notify('현재 비밀번호와 새 비밀번호, 확인란을 모두 입력해 주세요.', type='negative')
             return
         try:
-            if uses_slots and len(new_secret) < 12:
-                raise ValueError('새 비밀번호를 12자 이상 입력해 주세요.')
+            if len(new_secret) < MIN_PASSWORD_LENGTH:
+                raise ValueError(f'새 비밀번호를 {MIN_PASSWORD_LENGTH}글자 이상 입력해 주세요.')
             validate_new_password(new_secret)
         except ValueError as error:
             ui.notify(str(error), type='negative')
@@ -64,7 +65,7 @@ def build_password_settings(database: Database) -> None:
 
     with ui.dialog().props('persistent') as dialog, ui.card().classes('w-full max-w-md p-6 gap-4'):
         ui.label('비밀번호 변경').classes('text-xl font-bold')
-        ui.label(f'새 비밀번호를 {12 if uses_slots else 4}글자 이상 입력해 주세요.')
+        ui.label(f'새 비밀번호를 {MIN_PASSWORD_LENGTH}글자 이상 입력해 주세요.')
         if uses_slots:
             ui.label('이전 보안 설정 파일과 당시 비밀번호를 함께 가진 사람은 변경 후에도 데이터에 접근할 수 있습니다. '
                      '유출이 의심되면 상세 보안 설정에서 암호화 키를 교체하세요.')

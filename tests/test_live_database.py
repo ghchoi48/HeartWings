@@ -8,7 +8,7 @@ from unittest.mock import patch
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from maeumnarae.core import live_database as live
+from maeumnarae.core import live_database as live, slot_management
 from maeumnarae.core.database import DatabaseError
 from maeumnarae import cli
 
@@ -52,15 +52,17 @@ class LiveDatabaseTests(unittest.TestCase):
         self.assertEqual(live.slots_path(self.path).read_bytes(), original)
 
     def test_recovery_confirmation_precedes_publication(self):
-        data, document, code = live.issue_recovery_material(self.password)
-        saved = self.path.with_suffix('.recovery')
-        saved.write_bytes(document)
-        for invalid in ((data, b'{}', code), (data, saved.read_bytes(), 'incorrect')):
+        data, code = live.issue_recovery_material(self.password)
+        for invalid in ((b'{}', code), (data, 'incorrect')):
             with self.assertRaises(ValueError):
                 self.open(create=True, recovery_material=invalid)
             self.assertTrue(live.is_new_target(self.path))
-        self.open(create=True, recovery_material=(data, saved.read_bytes(), code)).lock()
-        recovered = live.open_live_database(code, self.path, recovery=True)
+        self.open(create=True, recovery_material=(data, code)).lock()
+        with self.assertRaises(live.km.AuthenticationError):
+            live.open_live_database(code, self.path)
+        replacement = 'synthetic new password'
+        self.assertIsNone(slot_management.reset_password(self.path, code, replacement))
+        recovered = live.open_live_database(replacement, self.path)
         with recovered.session() as con:
             self.assertEqual(con.execute('SELECT COUNT(*) FROM students').fetchone()[0], 0)
         recovered.lock()
@@ -117,13 +119,16 @@ class LiveDatabaseTests(unittest.TestCase):
 
     def test_cli_recovery_file_roundtrip(self):
         code = live.km.generate_recovery_key()
-        recovery_file = self.path.with_suffix('.recovery')
+        recovery_file = self.path.with_suffix('.pdf')
         with patch.object(live.km, 'generate_recovery_key', return_value=code):
             status = self.run_cli(['--keyslots', '--recovery-file', str(recovery_file)],
                                   [self.password, self.password, code], terminal=True)
         self.assertEqual(status, 0)
         self.assertTrue(recovery_file.is_file())
-        self.assertEqual(self.run_cli(['--recovery'], [code]), 0)
+        self.assertEqual(self.run_cli([], [code]), 1)
+        with patch.object(sys, 'stderr', StringIO()), self.assertRaises(SystemExit) as error:
+            self.run_cli(['--recovery'], [code])
+        self.assertEqual(error.exception.code, 2)
 
     def test_idle_timeout_releases_live_handle(self):
         from maeumnarae.views.shell.auto_lock import AutoLock
@@ -189,22 +194,31 @@ class LivePageTests(unittest.IsolatedAsyncioTestCase):
                 secret = 'synthetic password'
                 user.find(kind=ui.input, content='DB 비밀번호').type(secret)
                 user.find('비밀번호 분실에 대비해 복구 키 보관').click()
-                user.find('복구 파일 받기').click()
+                user.find('복구 키 PDF 받기').click()
                 document = (await user.download.next(timeout=10)).content
                 code = next(e.text for e in client.elements.values()
                             if isinstance(e, ui.label) and len(e.text.split('-')) == 14)
-                upload = next(iter(user.find(kind=ui.upload, content='저장한 복구 파일 확인').elements))
-                response = await user.http_client.post(upload.props['url'], files={'file': ('copy.json', document)})
-                self.assertEqual(response.status_code, 200)
-                await user.should_not_see(code, retries=100)
+                self.assertTrue(document.startswith(b'%PDF-'))
                 user.find(kind=ui.input, content='기록한 복구 키').type(code)
                 user.find('다음').click()
                 await user.should_see('2 / 4', retries=100)
                 self.assertTrue(live.slots_path(path).is_file())
                 client.delete()
                 client = await user.open('/')
-                user.find('복구 키로 열기').click()
-                user.find(kind=ui.input, content='복구 키').type(code)
+                await user.should_not_see('복구 키로 열기')
+                user.find(kind=ui.input, content='DB 비밀번호').type(code)
+                user.find('DB 열기').click()
+                await user.should_see('비밀번호가 올바르지 않습니다.', retries=100)
+                await user.should_not_see('2 / 4')
+                user.find('비밀번호를 잊으셨나요?').click()
+                replacement = 'reset123'
+                user.find(kind=ui.input, content='보관한 복구 키').type(code)
+                user.find(kind=ui.input, content='새 비밀번호 (8글자 이상)').type(replacement)
+                user.find(kind=ui.input, content='새 비밀번호 확인').type(replacement)
+                user.find(kind=ui.button, content='새 비밀번호 설정').click()
+                await user.should_see('새 비밀번호를 설정했습니다.', retries=100)
+                await user.should_not_see('2 / 4')
+                user.find(kind=ui.input, content='DB 비밀번호').type(replacement)
                 user.find('DB 열기').click()
                 await user.should_see('2 / 4', retries=100)
                 client.delete()
@@ -221,34 +235,45 @@ class LivePageTests(unittest.IsolatedAsyncioTestCase):
             async with user_simulation() as user:
                 register_page(path)
                 client = await user.open('/')
-                user.find(kind=ui.input, content='DB 비밀번호').type('wrong')
+                user.find(kind=ui.input, content='기존 비밀번호').type('wrong')
                 user.find(kind=ui.button, content='DB 열기').click()
                 await user.should_see('파일 상태', retries=100)
                 await user.should_not_see('마음나래 보안 시스템 업데이트')
-                user.find(kind=ui.input, content='DB 비밀번호').type('1234')
+                user.find(kind=ui.input, content='기존 비밀번호').type('1234')
                 user.find(kind=ui.button, content='DB 열기').click()
                 await user.should_see('마음나래 보안 시스템 업데이트', retries=100)
-                user.find(kind=ui.button, content='나중에 진행').click()
-                await user.should_see('2 / 4', retries=100)
+                await user.should_not_see('나중에 진행')
+                await user.should_not_see('2 / 4')
+                submit = user.find(kind=ui.button, content='보안 시스템 업데이트')
+                submit.click()
+                await user.should_see('새 비밀번호를 8글자 이상 입력해 주세요.')
+                user.find(kind=ui.input, content='새 비밀번호 (8글자 이상)').type('newpass8')
+                user.find(kind=ui.input, content='새 비밀번호 확인').type('different')
+                submit.click()
+                await user.should_see('새 비밀번호가 일치하지 않습니다.')
                 self.assertFalse(live.slots_path(path).exists())
-                client.delete()
-                client = await user.open('/')
-                user.find(kind=ui.input, content='DB 비밀번호').type('1234')
-                user.find(kind=ui.button, content='DB 열기').click()
-                await user.should_see('마음나래 보안 시스템 업데이트', retries=100)
-                user.find(kind=ui.button, content='보안 시스템 업데이트').click()
+                user.find(kind=ui.input, content='새 비밀번호 확인').type('newpass8')
+                submit.click()
                 document = (await user.download.next(timeout=15)).content
+                await user.should_see('백업과 무결성 검사를 마쳤습니다.')
+                user.find(kind=ui.button, content='복구 키 PDF 다시 받기').click()
+                self.assertEqual((await user.download.next(timeout=5)).content, document)
                 code = next(e.text for e in client.elements.values()
                             if isinstance(e, ui.label) and len(e.text.split('-')) == 14)
                 self.assertFalse(live.slots_path(path).exists())
-                upload = next(iter(user.find(kind=ui.upload, content='저장한 복구 파일 확인').elements))
-                response = await user.http_client.post(upload.props['url'], files={'file': ('saved.json', document)})
-                self.assertEqual(response.status_code, 200)
-                await user.should_not_see(code, retries=100)
-                user.find(kind=ui.input, content='기록한 복구 키').type(code)
-                user.find(kind=ui.button, content='복구 키 확인 및 업데이트 완료').click()
+                self.assertTrue(document.startswith(b'%PDF-'))
+                await user.should_not_see('저장한 복구 파일 확인')
+                await user.should_not_see('기록한 복구 키')
+                user.find(kind=ui.button, content='업데이트 완료').click()
                 await user.should_see('2 / 4', retries=150)
                 client.delete()
-                live.open_live_database(code, path, recovery=True).lock()
-                live.open_live_database('1234', path).lock()
+                with self.assertRaises(live.km.AuthenticationError):
+                    live.open_live_database(code, path)
+                with self.assertRaises(live.km.AuthenticationError):
+                    live.open_live_database('1234', path)
+                opened = live.open_live_database('newpass8', path)
+                try:
+                    slot_management.verify_recovery(opened, code)
+                finally:
+                    opened.lock()
                 self.assertTrue((live._archive(path) / 'previous.db').is_file())

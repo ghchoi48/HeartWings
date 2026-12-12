@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 from uuid import uuid4
 
+from maeumnarae.services.data_management.backup_names import filename_reason
 from maeumnarae.core.database import Database, DatabaseError
 from maeumnarae.core.upload_limits import MAX_BACKUP_BYTES, MAX_CONTAINER_BYTES
 
@@ -102,7 +103,7 @@ def list_backups(database: Database) -> list[dict]:
                          and info.get('kind') in BACKUP_KINDS and isinstance(info.get('reason'), str)
                          and info.get('size') == stat.st_size
                          and info.get('mtime_ns') == stat.st_mtime_ns)
-                reason = info.get('reason') if known else next(
+                reason = info.get('reason') if known else filename_reason(path.name) or next(
                     (key for key in reversed(REASONS) if path.name.startswith(key + '-')), None)
                 items.append({
                     'name': path.name, 'size': stat.st_size,

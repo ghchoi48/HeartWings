@@ -36,6 +36,8 @@ class ContainerTests(TestCase):
         container.write(self.path, self.payload, self.slots, self.ctx, self.dek, BackupOperation())
 
     def test_password_recovery_and_no_plaintext_metadata(self):
+        self.assertEqual(container.credential_hint(self.path), ('password', 'recovery'))
+        self.assertEqual(container.credential_hint(self.payload), ())
         for index, (credential, recovery) in enumerate(((self.password, False), (self.code, True))):
             ctx, db = container.inspect(self.path, self.root / f'opened{index}.db', credential, BackupOperation(), recovery=recovery)
             try:

@@ -1,18 +1,16 @@
 """Full and partial encrypted backups with verified credentials."""
 
-from uuid import uuid4
-
 from nicegui import run, ui
 
+from maeumnarae.core.key_manager import MIN_PASSWORD_LENGTH
 from maeumnarae.core import key_manager as km
 from maeumnarae.core.database import DatabaseError
 from maeumnarae.services.data_management import independent_backup as service
+from maeumnarae.services.data_management.backup_catalog import BACKUP_KINDS
 from maeumnarae.services.data_management.backup_container import MAX_CONTAINER_BYTES
 from maeumnarae.services.data_management.backup_io import BackupOperation, BackupWorkspace, copy_file
 from maeumnarae.views.data_management.backup_download import deliver_backup
 
-PARTIAL = {'personal': '사용자 개인 데이터', 'counseling_school': '상담·학교 데이터'}
-LABELS = {'full': '전체 데이터', **PARTIAL}
 SCOPE = {
     'full': '개인 설정과 상담 자료, 첨부파일, 녹음을 모두 포함합니다.',
     'personal': '개인 일정, 할 일, 상담교사 이름과 연동 정보를 포함합니다.',
@@ -36,28 +34,24 @@ class IndependentBackupView:
         self.working = self.disposed = False
         self.operation = None
         self.recovery_code = None
-        self.default_kind = kind
+        self.default_kind = self.kind = kind
         with ui.dialog().props('persistent') as self.dialog, ui.card().classes(
-                'w-full max-w-xl rounded-2xl p-5 sm:p-6 gap-3 max-h-[90vh] overflow-auto'):
+                'w-full max-w-xl rounded-2xl p-5 sm:p-6 gap-3 max-h-[90vh] overflow-auto').style('word-break: keep-all; overflow-wrap: anywhere'):
             with ui.row().classes('items-center gap-2'):
                 ui.icon('inventory_2', color='primary', size='25px')
                 self.heading = ui.label().classes('text-xl font-bold')
             ui.separator()
-            with ui.column().classes('w-full gap-1') as self.scope:
-                ui.label('백업할 데이터').classes('font-semibold')
-                self.kind = ui.radio(LABELS, value=kind).props('dense').classes('gap-2')
-                ui.separator().classes('mt-2')
             ui.label('백업 파일 보호 방식').classes('font-semibold')
             self.reuse = ui.radio({False: '별도의 백업 비밀번호 설정', True: '현재 마음나래 비밀번호 사용'},
                                   value=False).props('dense').classes('gap-2')
             self.warning = ui.label('현재 비밀번호를 입력하세요. 같은 비밀번호가 유출되면 현재 자료와 백업이 함께 위험해집니다.').classes('text-sm')
-            self.password = ui.input('백업 비밀번호 (12글자 이상)', password=True, password_toggle_button=True).props(
+            self.password = ui.input(f'백업 비밀번호 ({MIN_PASSWORD_LENGTH}글자 이상)', password=True, password_toggle_button=True).props(
                 'outlined rounded autofocus autocomplete=off').classes('w-full')
             self.repeat = ui.input('백업 비밀번호 확인', password=True, password_toggle_button=True).props(
                 'outlined rounded autocomplete=off').classes('w-full')
             ui.separator()
             self.recovery = ui.checkbox('이 백업 전용 복구 키 만들기').props('dense')
-            ui.label('비밀번호를 잊었을 때 이 파일을 열 수 있습니다. 키는 백업 파일과 따로 보관하세요.').classes('text-sm')
+            ui.label('이 키는 해당 백업 파일만 열 수 있습니다. 마음나래 로그인용 복구 키와 구분해 별도로 보관하세요.').classes('text-sm')
             with ui.column().classes('w-full gap-2') as self.recovery_area:
                 ui.label('아래 키를 기록한 뒤 다시 입력해 주세요. 창을 닫으면 다시 볼 수 없습니다.').classes('text-sm')
                 self.shown = ui.label().classes('w-full break-all select-all font-mono')
@@ -73,12 +67,11 @@ class IndependentBackupView:
             self.save_button = ui.button('백업 파일 저장', icon='download', on_click=self.save).props(
                 'unelevated rounded').classes('w-full')
             self.close_button = ui.button('닫기', on_click=self.close).props('flat rounded').classes('w-full')
-        self.kind.on_value_change(self.refresh)
         self.reuse.on_value_change(self.reuse_changed)
         self.recovery.on_value_change(self.recovery_changed)
         for field in (self.password, self.repeat, self.confirm):
             field.on_value_change(self.refresh)
-        self.controls = [self.kind, self.password, self.repeat, self.reuse, self.recovery, self.confirm,
+        self.controls = [self.password, self.repeat, self.reuse, self.recovery, self.confirm,
                          self.close_button, self.save_button]
         self.dialog.on('hide', self.clear)
         ui.context.client.on_delete(self.dispose)
@@ -94,10 +87,9 @@ class IndependentBackupView:
         self.recovery_area.set_visibility(False)
 
     def refresh(self):
-        kind = self.kind.value
-        if kind not in LABELS:
-            return
-        self.summary.set_text('백업 설정 요약 · ' + LABELS[kind])
+        kind = self.kind
+        label = '전체 데이터' if kind == 'full' else BACKUP_KINDS[kind]
+        self.summary.set_text('백업 설정 요약 · ' + label)
         self.details.set_text(SCOPE[kind])
         protection = '현재 비밀번호' if self.reuse.value else '별도 비밀번호'
         if self.recovery.value:
@@ -106,12 +98,12 @@ class IndependentBackupView:
         self.warning.set_visibility(self.reuse.value)
         self.repeat.set_visibility(not self.reuse.value)
         password = self.password.value or ''
-        self.save_button.set_enabled(not self.working and len(password) >= 12
+        self.save_button.set_enabled(not self.working and len(password) >= MIN_PASSWORD_LENGTH
                                      and (self.reuse.value or password == self.repeat.value)
                                      and (not self.recovery.value or bool(self.confirm.value)))
 
     def reuse_changed(self):
-        self.password.set_label('현재 마음나래 비밀번호 (12글자 이상)' if self.reuse.value else '백업 비밀번호 (12글자 이상)')
+        self.password.set_label(f'현재 마음나래 비밀번호 ({MIN_PASSWORD_LENGTH}글자 이상)' if self.reuse.value else f'백업 비밀번호 ({MIN_PASSWORD_LENGTH}글자 이상)')
         self.password.value = self.repeat.value = ''
         self.password.update()
         self.repeat.update()
@@ -130,9 +122,8 @@ class IndependentBackupView:
             self.clear()
             kind = kind or self.default_kind
             partial = kind != 'full'
-            self.kind.set_options(PARTIAL if partial else {'full': LABELS['full']}, value=kind)
-            self.scope.set_visibility(partial)
-            self.heading.set_text('부분 백업 생성' if partial else '전체 백업 생성')
+            self.kind = kind
+            self.heading.set_text(f'{BACKUP_KINDS[kind]} 백업 생성' if partial else '전체 백업 생성')
             self.save_button.set_text('부분 백업 생성' if partial else '백업 파일 저장')
             self.refresh()
             self.progress.set_text('')
@@ -171,7 +162,7 @@ class IndependentBackupView:
         except ValueError as error:
             ui.notify(str(error), type='warning')
             return
-        kind, reuse = self.kind.value, bool(self.reuse.value)
+        kind, reuse = self.kind, bool(self.reuse.value)
         self.working = True
         self.operation = BackupOperation()
         self.set_busy(True)
@@ -182,8 +173,7 @@ class IndependentBackupView:
         workspace = None
         saved = False
         try:
-            destination = self.database.path.parent / 'backups' / f'manual-{kind}-{uuid4().hex}.mnbak'
-            path = await run.io_bound(service.create, self.database, destination, password, kind=kind,
+            path = await run.io_bound(service.create, self.database, destination=None, password=password, kind=kind,
                                       recovery_key=code, reuse_current=reuse, operation=self.operation)
             if path is None:
                 self.cancel_operation()
@@ -202,7 +192,7 @@ class IndependentBackupView:
                 raise DatabaseError('다운로드 준비가 중단되었습니다.')
             if self.disposed:
                 return
-            deliver_backup(workspace, download, f'마음나래-{LABELS[kind]}.mnbak')
+            deliver_backup(workspace, download, path.name)
             workspace = None  # one-use download route owns cleanup
             self.dialog.close()
             ui.notify('다운로드를 요청했습니다. 선택한 폴더에 파일이 저장됐는지 확인해 주세요.')

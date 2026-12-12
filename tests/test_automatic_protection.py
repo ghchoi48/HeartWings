@@ -21,7 +21,7 @@ class AutomaticProtectionTests(TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         material = live.issue_recovery_material(self.password)
-        self.code = material[2]
+        self.code = material[1]
         self.path = self.root / 'live' / 'db.db'
         self.db = live.open_live_database(self.password, self.path, create=True, recovery_material=material)
         self.addCleanup(self.db.lock)
@@ -49,6 +49,8 @@ class AutomaticProtectionTests(TestCase):
         with self.assertRaises(km.AuthenticationError):
             backup_keys.unlock(slots, km.generate_recovery_key(), recovery=True)
         copy = Path(external.external_backup_state(self.db)['last_path'])
+        self.assertEqual(first.name, '정기백업-자동-전체-20261201000000.mnbak')
+        self.assertEqual(copy.name, first.name)
         self.assertEqual(copy.read_bytes(), first.read_bytes())
         self.assertEqual(copy.suffix, '.mnbak')
         self.assertEqual(auto.run_automatic_backup(self.db, now=self.now)['status'], 'not_due')
@@ -70,6 +72,7 @@ class AutomaticProtectionTests(TestCase):
         plan = files.prepare_restore(self.db, Path(external.external_backup_state(self.db)['last_path']),
                                      self.code, recovery=True)
         safety = files.apply_restore(self.db, plan, current_password=self.password)
+        self.assertRegex(safety.name, r'^전체복원전-자동-전체-[0-9]{14}\.mnbak$')
         self.db = live.open_live_database(self.password, self.path)
         self.addCleanup(self.db.lock)
         with self.db.session() as con:
@@ -114,9 +117,9 @@ class AutomaticProtectionTests(TestCase):
         second = self.create(1)
         self.assertTrue(first.exists())
         files.prepare_restore(self.db, first, self.code, recovery=True).close()
-        files.prepare_restore(self.db, second, material[2], recovery=True).close()
+        files.prepare_restore(self.db, second, material[1], recovery=True).close()
         with self.assertRaises(DatabaseError):
-            files.prepare_restore(self.db, first, material[2], recovery=True)
+            files.prepare_restore(self.db, first, material[1], recovery=True)
 
     def test_legacy_scheduled(self):
         self.db.lock()

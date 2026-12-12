@@ -7,6 +7,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from maeumnarae.core.database import DatabaseError
+from maeumnarae.services.data_management.backup_names import available_path, backup_filename, filename_reason
 from maeumnarae.services.data_management.backup_catalog import database_id, list_backups, write_json, storage_error
 from maeumnarae.services.data_management.backup_io import BackupOperation, BackupWorkspace, copy_file, digest
 
@@ -129,7 +130,9 @@ def save_external_backup_settings(database, *, enabled, root, retain):
 
 def _entry_path(folder, entry):
     name = entry.get('name') if isinstance(entry, dict) else None
-    if not isinstance(name, str) or Path(name).name != name or not name.startswith('copy-') or not name.endswith(('.db', '.mnbak')) or ':' in name:
+    if (not isinstance(name, str) or Path(name).name != name or ':' in name
+            or not name.endswith(('.db', '.mnbak'))
+            or not (name.startswith('copy-') or filename_reason(name))):
         return None
     path = folder / name
     if path.is_symlink() or not path.is_file():
@@ -200,7 +203,8 @@ def copy_external_backup(database, source, *, retry=False, now=None, operation=N
             copy_file(source, temporary, limit=source.stat().st_size, operation=operation)
             if digest(temporary, operation) != source_hash or digest(source, operation) != source_hash:
                 raise DatabaseError('外부 사본이 원본과 일치하지 않습니다. 로컬 백업은 유지됩니다.')
-            destination = folder / f'copy-{uuid4().hex}{source.suffix}'
+            name = source.name if filename_reason(source.name) else backup_filename('external', 'full', now, source.suffix)
+            destination = available_path(folder, name)
             with destination.open('xb'):
                 reserved = True
             os.replace(temporary, destination)

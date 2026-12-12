@@ -41,7 +41,7 @@ def verify_keyslots() -> dict:
     from tempfile import TemporaryDirectory
     import cryptography
     from cryptography.hazmat.backends.openssl.backend import backend
-    from maeumnarae.core import live_database as live, key_rotation
+    from maeumnarae.core import live_database as live, key_rotation, slot_management
 
     notices = {item['name']: item for item in third_party_notices()['libraries']}
     if notices['cryptography']['version'] != cryptography.__version__ or not notices['cryptography']['text']:
@@ -53,15 +53,17 @@ def verify_keyslots() -> dict:
         try:
             with db.session() as con:
                 cipher = con.execute('PRAGMA cipher_version').fetchone()[0]
-            plan, document, code = key_rotation.prepare_rotation(db, first, second)
+            plan, code = key_rotation.prepare_rotation(db, first, second)
             try:
-                key_rotation.confirm_rotation(db, first, second, plan, document, code)
+                key_rotation.confirm_rotation(db, first, second, plan, code)
             finally:
                 plan.close()
         finally:
             db.lock()
         live.open_live_database(second, path).lock()
-        live.open_live_database(code, path, recovery=True).lock()
+        reset = 'synthetic reset password'
+        slot_management.reset_password(path, code, reset)
+        live.open_live_database(reset, path).lock()
     return dict(status='passed', frozen=bool(getattr(sys, 'frozen', False)), sqlcipher=cipher,
                 cryptography=cryptography.__version__, openssl=backend.openssl_version_text())
 

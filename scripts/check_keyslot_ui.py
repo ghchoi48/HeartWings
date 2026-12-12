@@ -49,8 +49,9 @@ def serve(folder, port, mode='keyslots'):
             ui.button('Select sample', on_click=lambda: view.select_backup(sample.name))
         elif mode == 'backup':
             from maeumnarae.views.data_management.independent_backup_view import IndependentBackupView
-            view = IndependentBackupView(db, preview=True, kind='counseling_school')
-            ui.button('백업 내보내기', on_click=view.open)
+            view = IndependentBackupView(db, preview=True)
+            ui.button('상담 데이터 백업', on_click=lambda: view.open('counseling_school'))
+            ui.button('개인 데이터 백업', on_click=lambda: view.open('personal'))
         else:
             build_password_settings(db)
             build_forgot_password(db.path)
@@ -117,7 +118,7 @@ async def check(folder, port, debug_port, mode='keyslots'):
                     data = await cdp('Page.captureScreenshot', format='png')
                     (output / f'{mode}-{theme}.png').write_bytes(base64.b64decode(data['data']))
 
-            ready = {'restore': 'Select sample', 'backup': '백업 내보내기', 'migration': '나중에 진행'}
+            ready = {'restore': 'Select sample', 'backup': '백업 내보내기', 'migration': '보안 시스템 업데이트'}
             for _ in range(100):
                 if await js("document.body?.innerText.includes(%s)" % json.dumps(ready.get(mode, '비밀번호를 잊으셨나요?'))):
                     break
@@ -129,9 +130,32 @@ async def check(folder, port, debug_port, mode='keyslots'):
                     await click('Theme')
                 if mode == 'migration':
                     assert await js("""document.body.innerText.includes('마음나래 보안 시스템 업데이트') &&
-                        document.body.innerText.includes('나중에 진행') &&
+                        !document.body.innerText.includes('나중에 진행') &&
+                        document.querySelectorAll('input[type=password]').length === 2 &&
                         document.documentElement.scrollWidth <= innerWidth + 1""")
                     await capture(theme)
+                    if theme == 'dark':
+                        for field in (0, 1):
+                            await js(f"document.querySelectorAll('input[type=password]')[{field}].focus()")
+                            await cdp('Input.insertText', text='testpass')
+                        await asyncio.sleep(.3)
+                        await click('보안 시스템 업데이트')
+                        guide = Path(folder) / '마음나래-복구-키.pdf'
+                        for _ in range(150):
+                            if guide.is_file() and await js("document.body.innerText.includes('복구 키 PDF 다시 받기')"):
+                                break
+                            await asyncio.sleep(.1)
+                        assert guide.read_bytes().startswith(b'%PDF-')
+                        assert await js('''!document.querySelector('input[type=file]') &&
+                            [...document.querySelectorAll('input')].every(e=>!e.value && !e.getClientRects().length) &&
+                            document.documentElement.scrollWidth <= innerWidth + 1''')
+                        await click('업데이트 완료')
+                        for _ in range(150):
+                            if (Path(folder) / 'screen.db.before-keyslots' / 'previous.db').is_file():
+                                break
+                            await asyncio.sleep(.1)
+                        else:
+                            raise AssertionError('Migration did not finish')
                     continue
                 if mode == 'restore':
                     await click('파일로 복원')
@@ -166,18 +190,18 @@ async def check(folder, port, debug_port, mode='keyslots'):
                     continue
                 if mode == 'backup':
                     for advanced in (False, True):
-                        await click('백업 내보내기')
+                        label = '개인 데이터' if advanced else '상담 데이터'
+                        await click(f'{label} 백업')
                         assert await js("""document.activeElement.type==='password' &&
                             [...document.querySelectorAll('.q-dialog input[type=password]')].every(e=>!e.value) &&
-                            document.body.innerText.includes('백업 설정 요약 · 상담·학교 데이터')""")
+                            !document.body.innerText.includes('백업할 데이터') &&
+                            document.querySelectorAll('.q-dialog .q-radio').length===2""")
+                        assert await js(f"""document.body.innerText.includes('{label} 백업 생성') &&
+                            document.body.innerText.includes('백업 설정 요약 · {label}')""")
                         if not advanced:
                             await capture(theme)
                         await cdp('Input.insertText', text='synthetic cancelled backup password')
                         if advanced:
-                            await js("""[...document.querySelectorAll('.q-dialog .q-radio')]
-                                .find(e=>e.innerText.includes('사용자 개인 데이터')).click()""")
-                            await asyncio.sleep(.3)
-                            assert await js("document.body.innerText.includes('백업 설정 요약 · 사용자 개인 데이터')")
                             await js("[...document.querySelectorAll('.q-dialog .q-checkbox')].find(e=>e.innerText.includes('복구 키 만들기')).click()")
                             await asyncio.sleep(.3)
                             assert await js("""[...document.querySelectorAll('.q-dialog input[type=password]')]
@@ -211,15 +235,13 @@ async def check(folder, port, debug_port, mode='keyslots'):
                         await cdp('Input.insertText', text='synthetic screen password')
                         assert await js("document.activeElement.value==='synthetic screen password'"), 'credential input'
                         await asyncio.sleep(.3)
-                        await click('복구 파일 받기')
+                        await click('복구 키 PDF 받기')
                         for _ in range(100):
                             if await js("document.body.innerText.includes('보관 확인 및 등록')"):
                                 break
                             await asyncio.sleep(.1)
                         assert await js("document.body.innerText.includes('보관 확인 및 등록')"), 'enrollment did not advance'
-                    if label == '비밀번호를 잊으셨나요?':
-                        await js("[...document.querySelectorAll('.q-dialog .q-expansion-item .q-item')][0].click()")
-                        await asyncio.sleep(.3)
+                    assert not await js("!!document.querySelector('.q-dialog input[type=file]')")
                     metrics = await js("""(() => {const card=document.querySelector('.q-dialog .q-card');
                         const r=card.getBoundingClientRect();
                         return {overflow:card.scrollWidth>card.clientWidth+1,
@@ -243,6 +265,8 @@ async def check(folder, port, debug_port, mode='keyslots'):
 def main():
     mode = next((name for name in ('restore', 'backup', 'migration') if '--' + name in sys.argv), 'keyslots')
     chrome = Path(os.environ.get('PROGRAMFILES', 'C:/Program Files')) / 'Google/Chrome/Application/chrome.exe'
+    if sys.platform == 'darwin':
+        chrome = Path('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')
     if not chrome.is_file():
         raise SystemExit('Chrome is required for this optional screen check')
     with TemporaryDirectory(prefix='heartwings-screen-') as folder:
@@ -253,7 +277,7 @@ def main():
                 flags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
                 children.append(subprocess.Popen([sys.executable, __file__, '--serve', folder, str(port), mode],
                     cwd=ROOT, stdout=log, stderr=log, creationflags=flags))
-                children.append(subprocess.Popen([str(chrome), '--headless=new', '--disable-gpu', '--no-sandbox', '--no-first-run',
+                children.append(subprocess.Popen([str(chrome), '--headless=new', '--disable-gpu', '--no-first-run',
                     '--no-default-browser-check', f'--remote-debugging-port={debug}',
                     f'--user-data-dir={Path(folder) / "profile"}', 'about:blank'],
                     stdout=log, stderr=log, creationflags=flags))

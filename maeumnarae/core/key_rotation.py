@@ -46,7 +46,7 @@ def _access(db, password):
 
 
 def prepare_rotation(db, current, new):
-    """Keep only ciphertext while the user saves the independent recovery document."""
+    """Keep only ciphertext while the user saves the new recovery key."""
     with _access(db, current) as (old, ctx):
         if current == new:
             raise ValueError('새 비밀번호는 현재 비밀번호와 다르게 입력해 주세요.')
@@ -77,23 +77,21 @@ def prepare_rotation(db, current, new):
                 data, key = km.create_key_file(new, recovery_key=code, **ctx)
                 if hmac.compare_digest(key, db._dek):
                     raise DatabaseError(live._INVALID)
-                document = km.export_recovery_file(data, key, **ctx)
-                return Rotation(folder, original, db._binding, data), document, code
+                return Rotation(folder, original, db._binding, data), code
             except BaseException:
                 folder.cleanup()
                 raise
 
 
-def confirm_rotation(db, current, new, plan, saved_file, code):
+def confirm_rotation(db, current, new, plan, code):
     with _access(db, current) as (old, ctx):
         if db._binding != plan.binding or current == new:
             raise DatabaseError(live._INVALID)
         ctx['generation'] += 1
         info = km.inspect_key_file(plan.slots)
         key = km.unlock_password(plan.slots, new, **ctx)
-        restored = km.open_recovery_file(saved_file, code, slot_id=info.recovery_slot_id, **ctx)
-        if (not hmac.compare_digest(key, restored) or hmac.compare_digest(key, db._dek)
-                or not hmac.compare_digest(key, km.unlock_recovery(plan.slots, code, **ctx))):
+        restored = km.unlock_recovery(plan.slots, code, **ctx)
+        if not hmac.compare_digest(key, restored) or hmac.compare_digest(key, db._dek):
             raise km.AuthenticationError()
         work = Path(plan.workspace.name) / 'transaction'
         target = work / 'next.db'

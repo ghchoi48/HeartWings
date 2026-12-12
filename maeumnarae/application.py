@@ -11,7 +11,11 @@ from maeumnarae.views.shell.onboarding_view import OnboardingView
 from maeumnarae.views.shell.security_update_view import show_security_update
 
 from maeumnarae.core.database import DatabaseError, default_database_path
-from maeumnarae.core.live_database import offers_recovery_unlock, is_new_target, open_live_database, rotation_pending
+from maeumnarae.core.key_manager import AuthenticationError
+from maeumnarae.core.live_database import (
+    has_key_files, is_new_target, migration_pending, needs_previous_password, offers_password_reset,
+    open_live_database, rotation_pending,
+)
 from maeumnarae.views.settings.recovery_settings_view import build_forgot_password
 from maeumnarae.services.data_management.database_maintenance import initialize_app_database
 from maeumnarae.repositories.journals.counseling_repo import CounselingRepository
@@ -318,15 +322,20 @@ def register_page(path: Path, *, native_window: bool = False, keyslots: bool = F
                     ui.icon('lock_outline', size='40px').classes('text-primary')
                     ui.label('학생들의 이야기를 안전하게').classes('text-xl font-bold')
                     if rotation_pending(path):
-                        ui.label('암호화 키 교체가 중단되었습니다. 새 비밀번호나 새 복구 키로 열면 교체를 마칩니다. '
+                        ui.label('암호화 키 교체가 중단되었습니다. 새 비밀번호로 열면 교체를 마칩니다. 비밀번호를 잊었다면 새 복구 키로 재설정하세요. '
                                  '저장 공간과 파일 권한을 확인하고 다른 창을 닫아 주세요.')
-                    password = ui.input('DB 비밀번호', password=True, password_toggle_button=True).props('outlined').classes('w-full')
-                    use_recovery = None
-                    if offers_recovery_unlock(path):
-                        def change_method(event):
-                            password.value = ''
-                            password.set_label('복구 키' if event.value else 'DB 비밀번호')
-                        use_recovery = ui.checkbox('복구 키로 열기', on_change=change_method)
+                    previous = None
+                    if migration_pending(path):
+                        ui.label('보안 업데이트가 중단되었습니다. 업데이트할 때 정한 새 비밀번호로 마무리하세요.')
+                        if needs_previous_password(path):
+                            ui.label('원본 확인을 위해 업데이트 전 비밀번호도 필요합니다.')
+                            previous = ui.input('업데이트 전 비밀번호', password=True, password_toggle_button=True).props(
+                                'outlined autocomplete=off').classes('w-full')
+                    legacy_candidate = not has_key_files(path)
+                    if legacy_candidate:
+                        ui.label('기존 비밀번호로 자료를 열면 보안 업데이트를 안내합니다.').classes('text-sm')
+                    password = ui.input('기존 비밀번호' if legacy_candidate else 'DB 비밀번호',
+                                        password=True, password_toggle_button=True).props('outlined autofocus').classes('w-full')
                     busy = False
 
                     async def unlock():
@@ -335,27 +344,34 @@ def register_page(path: Path, *, native_window: bool = False, keyslots: bool = F
                             return
                         secret = password.value or ''
                         if not secret:
-                            ui.notify('잠금 해제에 사용할 정보를 입력해 주세요.', type='warning')
+                            ui.notify('비밀번호를 입력해 주세요.', type='warning')
                             return
                         if is_new_target(path):
                             ui.navigate.to('/')
                             return
+                        old_secret = previous.value if previous else None
+                        if previous:
+                            if not old_secret:
+                                ui.notify('업데이트 전 비밀번호를 입력해 주세요.', type='warning')
+                                return
+                            previous.value = ''
                         busy = True
                         password.value = ''
-                        recovery = bool(use_recovery and use_recovery.value)
                         button.props('loading')
                         try:
                             def open_database():
                                 database = open_live_database(secret, path, legacy=True,
-                                    recovery=recovery, initialize=initialize_app_database)
+                                                              previous_password=old_secret, initialize=initialize_app_database)
                                 step = OnboardingRepository(database).get()
                                 settings = SchoolSettingsRepository(database).get()
                                 return database, step, settings
                             database, step, settings = await run.io_bound(open_database)
                             ui.context.client.on_delete(database.lock)
                         except (DatabaseError, ValueError) as error:
-                            ui.notify(str(error), type='negative')
+                            message = '비밀번호가 올바르지 않습니다.' if isinstance(error, AuthenticationError) else str(error)
+                            ui.notify(message, type='negative')
                             password.value = ''
+                            password.run_method('focus')
                             return
                         finally:
                             button.props(remove='loading')
@@ -378,7 +394,8 @@ def register_page(path: Path, *, native_window: bool = False, keyslots: bool = F
 
                     button = ui.button('DB 열기', icon='lock_open', on_click=unlock).classes('w-full')
                     password.on('keydown.enter', unlock)
-                    build_forgot_password(path)
+                    if offers_password_reset(path):
+                        build_forgot_password(path)
         ui.timer(0.5, update_check.check, once=True)
 
 

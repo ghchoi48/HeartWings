@@ -5,12 +5,12 @@ from functools import partial
 from nicegui import run, ui
 from pydantic import ValidationError
 
+from maeumnarae.core.key_manager import MIN_PASSWORD_LENGTH
 from maeumnarae.core.database import Database, DatabaseError, validate_new_password
-from maeumnarae.core.key_manager import MAX_FILE_BYTES
+from maeumnarae.core import recovery_pdf
 from maeumnarae.core.live_database import issue_recovery_material, open_live_database
 from maeumnarae.core.models import SchoolSettings
 from maeumnarae.core.settings_store import SettingsStore
-from maeumnarae.core.secure_upload import SecureUpload
 from maeumnarae.views.shell.auto_lock import AutoLock
 from maeumnarae.services.data_management.database_maintenance import initialize_app_database
 from maeumnarae.repositories.settings.onboarding_repo import OnboardingRepository
@@ -33,7 +33,7 @@ class OnboardingView:
         self.built_imports = set()
         self.recovery_view = None
         self.keyslots = keyslots
-        self.issued_slots = self.saved_recovery = None
+        self.issued_slots = None
         self.auto_lock = None
 
     def button(self, text, callback, **kwargs):
@@ -96,7 +96,7 @@ class OnboardingView:
                 with ui.tab_panel('password'):
                     ui.icon('lock_outline', size='40px').classes('text-primary')
                     ui.label('학생들의 이야기를 안전하게').classes('text-xl font-bold')
-                    ui.label(f'상담 자료를 보호할 DB 비밀번호를 {12 if self.keyslots else 4}글자 이상으로 설정해 주세요.')
+                    ui.label(f'상담 자료를 보호할 DB 비밀번호를 {MIN_PASSWORD_LENGTH}글자 이상으로 설정해 주세요.')
                     self.password = ui.input('DB 비밀번호', password=True, password_toggle_button=True).props('outlined').classes('w-full')
                     self.confirmation = ui.input('새 DB 비밀번호 확인', password=True, password_toggle_button=True).props('outlined').classes('w-full')
                     self.controls.extend([self.password, self.confirmation])
@@ -105,13 +105,11 @@ class OnboardingView:
                         ui.label('자동 백업과 복원 전 안전 백업에는 복구 키가 필요합니다. 이 단계를 건너뛰고 비밀번호를 잊으면 데이터를 복구할 수 없습니다.')
                         self.controls.append(self.want_recovery)
                         with ui.column().classes('w-full').bind_visibility_from(self.want_recovery, 'value'):
-                            ui.label('비밀번호 입력 후 복구 파일을 저장하고, 복구 키는 다른 장소에 기록해 주세요.')
-                            self.button('복구 파일 받기', self.issue_recovery)
+                            ui.label('PDF에 복구 키가 표시됩니다. 상담 자료와 분리해 안전하게 보관하세요.')
+                            self.button('복구 키 PDF 받기', self.issue_recovery)
                             self.code_display = ui.label().classes('break-all select-all')
                             self.recovery_input = ui.input('기록한 복구 키', password=True).props('outlined')
-                            self.upload = SecureUpload(label='저장한 복구 파일 확인', auto_upload=True,
-                                max_file_size=MAX_FILE_BYTES, on_upload=self.read_recovery)
-                            self.controls.extend([self.recovery_input, self.upload])
+                            self.controls.append(self.recovery_input)
                     self.button('다음', self.create_database, icon='arrow_forward')
                     self.confirmation.on('keydown.enter', self.create_database)
                     if self.database is None:
@@ -239,31 +237,25 @@ class OnboardingView:
         try:
             if self.password.value != self.confirmation.value:
                 raise ValueError('새 DB의 비밀번호를 다시 확인해 주세요.')
-            data, document, code = await run.io_bound(issue_recovery_material, self.password.value)
+            data, code = await run.io_bound(issue_recovery_material, self.password.value)
+            document = await run.io_bound(recovery_pdf.create, code)
             self.issued_slots = data
-            self.saved_recovery = None
             self.recovery_input.value = ''
             self.code_display.set_text(code)
-            self.upload.reset()
-            ui.download.content(document, '마음나래-복구.json')
+            ui.download.content(document, recovery_pdf.FILENAME, media_type='application/pdf')
             self.message.set_text('')
         except ValueError as error:
             self.message.set_text(str(error))
         finally:
             self.set_busy(False)
 
-    async def read_recovery(self, event):
-        self.saved_recovery = await event.file.read()
-        self.upload.reset()
-        self.code_display.set_text('')
-
     async def create_database(self):
         if self.busy or self.database is not None:
             return
         secret = self.password.value or ''
         try:
-            if self.keyslots and len(secret) < 12:
-                raise ValueError('새 비밀번호를 12자 이상 입력해 주세요.')
+            if len(secret) < MIN_PASSWORD_LENGTH:
+                raise ValueError(f'새 비밀번호를 {MIN_PASSWORD_LENGTH}글자 이상 입력해 주세요.')
             validate_new_password(secret)
         except ValueError as error:
             self.message.set_text(str(error))
@@ -275,9 +267,9 @@ class OnboardingView:
         try:
             material = None
             if self.keyslots and self.want_recovery.value:
-                if not self.issued_slots or not self.saved_recovery:
-                    raise ValueError('복구 파일을 받은 뒤 저장한 파일을 선택해 주세요.')
-                material = self.issued_slots, self.saved_recovery, self.recovery_input.value
+                if not self.issued_slots or not self.recovery_input.value:
+                    raise ValueError('PDF에 적힌 복구 키를 입력해 주세요.')
+                material = self.issued_slots, self.recovery_input.value
             def create():
                 return open_live_database(secret, self.path, create=True, legacy=not self.keyslots,
                     school=self.settings, onboarding=True, recovery_material=material,
@@ -286,7 +278,7 @@ class OnboardingView:
             ui.context.client.on_delete(self.database.lock)
             self.password.value = self.confirmation.value = ''
             if self.keyslots:
-                self.issued_slots = self.saved_recovery = None
+                self.issued_slots = None
                 self.code_display.set_text('')
                 self.recovery_input.value = ''
                 self.install_auto_lock()

@@ -17,14 +17,14 @@ class RotationTests(TestCase):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.path = Path(folder.name) / 'live' / 'test.db'
-        self.old, self.document, self.code = material = live.issue_recovery_material(self.current)
+        self.old, self.code = material = live.issue_recovery_material(self.current)
         self.db = live.open_live_database(self.current, self.path, create=True, recovery_material=material)
         self.addCleanup(self.db.lock)
 
     def prepare(self):
-        plan, saved, code = rotate.prepare_rotation(self.db, self.current, self.new)
+        plan, code = rotate.prepare_rotation(self.db, self.current, self.new)
         self.addCleanup(plan.close)
-        return plan, saved, code
+        return plan, code
 
     def test_real_rekey(self):
         key = self.db._dek
@@ -46,12 +46,11 @@ class RotationTests(TestCase):
         with self.assertRaises(DatabaseError):
             live._open_pair(self.path, self.old, self.code, recovery=True)
         from maeumnarae.core.slot_management import reset_password
-        with self.assertRaises(DatabaseError):
-            reset_password(self.path, self.code, self.current, self.document)
-        for secret, recovery in ((self.current, False), (self.code, True)):
+        with self.assertRaises(km.AuthenticationError):
+            reset_password(self.path, self.code, self.current)
+        for secret in (self.current, self.code, args[-1]):
             with self.assertRaises(km.AuthenticationError):
-                live.open_live_database(secret, self.path, recovery=recovery)
-        live.open_live_database(args[-1], self.path, recovery=True).lock()
+                live.open_live_database(secret, self.path)
         db = live.open_live_database(self.new, self.path)
         self.addCleanup(db.lock)
         self.assertNotEqual(db._dek, key)
@@ -83,15 +82,15 @@ class RotationTests(TestCase):
         with self.assertRaisesRegex(DatabaseError, '다른 창'):
             self.prepare()
         other.lock()
-        plan, saved, code = self.prepare()
+        plan, code = self.prepare()
         with self.assertRaises(km.AuthenticationError):
-            rotate.confirm_rotation(self.db, self.current, self.new, plan, saved, self.code)
+            rotate.confirm_rotation(self.db, self.current, self.new, plan, self.code)
         with self.assertRaises(km.KeyManagerError):
-            rotate.confirm_rotation(self.db, self.current, self.new, plan, self.document, code)
+            rotate.confirm_rotation(self.db, self.current, self.new, plan, km.generate_recovery_key())
         with self.db.session(write=True) as con:
             con.execute("INSERT INTO home_todos(title) VALUES('changed')")
         with self.assertRaisesRegex(DatabaseError, '변경'):
-            rotate.confirm_rotation(self.db, self.current, self.new, plan, saved, code)
+            rotate.confirm_rotation(self.db, self.current, self.new, plan, code)
         live.open_live_database(self.current, self.path).lock()
 
     def test_process_death_and_resume(self):
@@ -104,14 +103,14 @@ from pathlib import Path
 from maeumnarae.core import key_rotation as rotate, live_database as live
 path, phase, current, new = sys.argv[1:]
 db = live.open_live_database(current, Path(path))
-plan, saved, code = rotate.prepare_rotation(db, current, new)
+plan, code = rotate.prepare_rotation(db, current, new)
 move = live._move
 def crash(src, dst, **kwargs):
     move(src, dst, **kwargs)
     if dst == {'pending':live._pending(db.path), 'slots':live.slots_path(db.path), 'database':db.path}[phase]:
         os._exit(77)
 live._move = crash
-rotate.confirm_rotation(db, current, new, plan, saved, code)
+rotate.confirm_rotation(db, current, new, plan, code)
 """
         current = self.current
         for generation, phase in enumerate(('pending', 'slots', 'database'), 2):
@@ -129,7 +128,7 @@ rotate.confirm_rotation(db, current, new, plan, saved, code)
     def test_interrupted_publish_recovery_only(self):
         from maeumnarae.core.slot_management import remove_recovery
         remove_recovery(self.db, self.current)
-        plan, saved, code = self.prepare()
+        plan, code = self.prepare()
         original_move = live._move
 
         def blocked(src, dst, **options):
@@ -138,11 +137,12 @@ rotate.confirm_rotation(db, current, new, plan, saved, code)
             original_move(src, dst, **options)
 
         with patch.object(live, '_move', blocked), self.assertRaises(DatabaseError):
-            rotate.confirm_rotation(self.db, self.current, self.new, plan, saved, code)
+            rotate.confirm_rotation(self.db, self.current, self.new, plan, code)
         self.assertIsNone(self.db._dek)
-        self.assertTrue(live.offers_recovery_unlock(self.path))
-        live.open_live_database(code, self.path, recovery=True).lock()
-        live.open_live_database(self.new, self.path).lock()
+        self.assertTrue(live.offers_password_reset(self.path))
+        from maeumnarae.core.slot_management import reset_password
+        reset_password(self.path, code, 'synthetic reset password')
+        live.open_live_database('synthetic reset password', self.path).lock()
 
 
 class RotationScreenTests(IsolatedAsyncioTestCase):
@@ -164,14 +164,11 @@ class RotationScreenTests(IsolatedAsyncioTestCase):
                     fields = [e for e in client.elements.values() if isinstance(e, ui.input)]
                     for field, value in zip(fields, (current, new, new)):
                         field.value = value
-                    user.find(kind=ui.button, content='새 복구 파일 받기').click()
+                    user.find(kind=ui.button, content='새 복구 키 PDF 받기').click()
                     document = (await user.download.next(timeout=10)).content
                     code = next(e.text for e in client.elements.values()
                                 if isinstance(e, ui.label) and len(e.text.split('-')) == 14)
-                    upload = next(e for e in client.elements.values() if isinstance(e, ui.upload))
-                    response = await user.http_client.post(upload.props['url'], files={'file': ('saved.json', document)})
-                    self.assertEqual(response.status_code, 200)
-                    await user.should_not_see(code, retries=100)
+                    self.assertTrue(document.startswith(b'%PDF-'))
                     user.find(kind=ui.input, content='기록한 복구 키').type(code)
                     user.find(kind=ui.checkbox).click()
                     user.find(kind=ui.button, content='확인 및 교체').click()

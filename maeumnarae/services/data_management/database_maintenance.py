@@ -3,8 +3,9 @@
 import os
 from datetime import datetime
 from pathlib import Path
-from uuid import uuid4
 
+from maeumnarae.core.live_database import _move
+from maeumnarae.services.data_management.backup_names import available_path, backup_filename
 from maeumnarae.services.data_management.backup_catalog import (
     REASONS, write_json, record_status, storage_error, export_backup, database_id,
 )
@@ -162,23 +163,23 @@ def initialize_app_database(database: Database, school=None, *, onboarding: bool
 
 
 def create_managed_backup(database: Database, reason: str, *, allow_legacy: bool = False,
-                          enforce_limit: bool = False, operation=None) -> Path:
+                          enforce_limit: bool = False, operation=None, when=None) -> Path:
     """검증한 암호화 스냅샷과 관리 정보를 같은 폴더에 보관한다."""
     if reason not in REASONS:
         raise ValueError('지원하지 않는 백업 사유입니다.')
     with database._session_lock:
-        at = datetime.now().astimezone().isoformat(timespec='seconds')
+        when = when or datetime.now().astimezone()
+        at = when.isoformat(timespec='seconds')
         folder = database.path.parent / 'backups'
-        name = f'{reason}-{datetime.now():%Y%m%d-%H%M%S}-{uuid4().hex}.db'
-        destination = folder / name
         published = False
         try:
             if reason in ('automatic', 'before-restore', 'before-partial-restore'):
                 from maeumnarae.services.data_management import independent_backup
-                destination = destination.with_suffix('.mnbak')
-                independent_backup.create(database, destination, None, managed_reason=reason, operation=operation)
+                destination = independent_backup.create(
+                    database, destination=None, password=None, managed_reason=reason, operation=operation, when=when)
                 record_status(database, success=True, at=at, reason=reason)
                 return destination
+            destination = available_path(folder, backup_filename(reason, 'full', when, '.db'))
             folder.mkdir(mode=0o700, exist_ok=True)
             require_space(folder, database.path.stat().st_size + (Path(str(database.path) + '-wal').stat().st_size if Path(str(database.path) + '-wal').exists() else 0))
             if operation:
@@ -193,7 +194,7 @@ def create_managed_backup(database: Database, reason: str, *, allow_legacy: bool
                     schema_version = connection.execute('PRAGMA user_version').fetchone()[0]
                 if operation:
                     operation.step('백업 저장 중')
-                os.replace(candidate, destination)
+                _move(candidate, destination)
                 published = True
                 stat = destination.stat()
                 write_json(destination.with_suffix('.json'), {

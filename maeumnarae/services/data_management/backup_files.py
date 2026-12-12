@@ -3,7 +3,6 @@
 import os
 import secrets
 from datetime import datetime
-from uuid import uuid4
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -15,6 +14,7 @@ from maeumnarae.services.data_management.backup_io import (
     BackupOperation, BackupWorkspace, copy_file, digest, require_space,
 )
 from maeumnarae.services.data_management.database_maintenance import _verify, create_managed_backup
+from maeumnarae.services.data_management.backup_names import available_path
 from maeumnarae.services.data_management.backup_catalog import backup_path, storage_error, write_json, database_id, record_status
 from maeumnarae.services.data_management import partial_backup as partial
 from maeumnarae.services.data_management.partial_backup_files import stream_data, create_partial_file
@@ -223,8 +223,9 @@ def create_local_backup(database, *, kind='full', operation=None):
                 create_partial_file(database, kind, path, operation)
                 operation.check()
                 folder = database.path.parent / 'backups'
-                destination = folder / f'manual-{kind}-{uuid4().hex}.db'
-                at = datetime.now().astimezone().isoformat(timespec='seconds')
+                when = datetime.now().astimezone()
+                destination = available_path(folder, partial.partial_backup_filename(kind, when))
+                at = when.isoformat(timespec='seconds')
                 # 게시 전에 파일과 관리 정보를 함께 준비한다. 실패한 등록은 목록에 남기지 않는다.
                 stat = path.stat()
                 metadata = destination.with_suffix('.json')
@@ -236,7 +237,7 @@ def create_local_backup(database, *, kind='full', operation=None):
                         'mtime_ns': stat.st_mtime_ns, 'app_version': PROGRAM_VERSION,
                         'schema_version': SCHEMA_VERSION, 'verification': 'verified',
                     })
-                    os.replace(path, destination)
+                    live._move(path, destination)
                 except BaseException:
                     metadata.unlink(missing_ok=True)
                     raise

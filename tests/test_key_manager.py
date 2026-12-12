@@ -53,11 +53,9 @@ class KeyManagerTests(unittest.TestCase):
         doc, second = json.loads(self.data), json.loads(other)
         for field in ("slot_id", "salt", "nonce", "wrapped_dek"):
             self.assertEqual(len({s[field] for d in (doc, second) for s in d["slots"]}), 4)
-        bundle = km.export_recovery_file(self.data, self.dek, **self.target)
         for secret in (self.dek, self.password.encode(), self.code.encode(),
                        base64.urlsafe_b64encode(self.dek).rstrip(b"="), self.dek.hex().encode()):
-            self.assertNotIn(secret, self.data + bundle)
-        self.assertNotIn(b"password", bundle)
+            self.assertNotIn(secret, self.data)
 
     def test_tampered_slot_and_whole_document(self):
         for field in ("wrapped_dek", "salt", "nonce", "slot_id"):
@@ -144,6 +142,10 @@ class KeyManagerTests(unittest.TestCase):
     def test_password_policy_and_migration(self):
         with self.assertRaises(km.KeyManagerError):
             km.create_key_file("abcd")
+        with self.assertRaises(km.KeyManagerError):
+            km.create_key_file("1234567")
+        data, dek = km.create_key_file("12345678", **self.target)
+        self.assertEqual(km.unlock_password(data, "12345678", **self.target), dek)
         data, dek = km.create_key_file("abcd", existing_password=True, **self.target)
         self.assertEqual(km.unlock_password(data, "abcd", **self.target), dek)
 
@@ -169,16 +171,24 @@ class KeyManagerTests(unittest.TestCase):
         with self.assertRaises(km.AuthenticationError):
             km.change_slot(new, bytes(32), "recovery", code, **self.target)
 
-    def test_recovery_file_binding(self):
-        bundle = km.export_recovery_file(self.data, self.dek, **self.target)
-        sid = km.inspect_key_file(self.data).recovery_slot_id
-        self.assertEqual(km.open_recovery_file(bundle, self.code, slot_id=sid, **self.target), self.dek)
+    def test_pdf_guide(self):
+        import pypdfium2 as pdf
+        from maeumnarae.core import recovery_pdf
+        data = recovery_pdf.create(self.code)
+        with pdf.PdfDocument(data) as guide:
+            self.assertEqual(len(guide), 1)
+            text = guide[0].get_textpage().get_text_range()
+            self.assertIn('마음나래 복구 키', text)
+            self.assertNotIn('QR 코드', text)
+            self.assertIn(self.code, text)
+            self.assertNotIn('HeartWings-Recovery', guide.get_metadata_dict()['Subject'])
+            printed = next(line for line in text.splitlines() if line == self.code)
+            self.assertEqual(km.unlock_recovery(self.data, printed, **self.target), self.dek)
+
+    def test_replaced_key_no_longer_unlocks(self):
         changed = km.change_slot(self.data, self.dek, "recovery", km.generate_recovery_key(), **self.target)
-        with self.assertRaises(km.KeyFormatError):
-            km.open_recovery_file(bundle, self.code, slot_id=km.inspect_key_file(changed).recovery_slot_id,
-                                  **self.target)
         with self.assertRaises(km.AuthenticationError):
-            km.open_recovery_file(bundle, km.generate_recovery_key(), slot_id=sid, **self.target)
+            km.unlock_recovery(changed, self.code, **self.target)
 
     def test_atomic_save_and_bounded_read(self):
         with TemporaryDirectory() as directory:

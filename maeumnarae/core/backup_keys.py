@@ -29,11 +29,12 @@ class BackupRoot:
         self.source_id = binding[0]
 
 
-def context(kind, source_id, reason=None):
+def context(kind, source_id, reason=None, *, when=None):
     value = dict(purpose='backup', container_version=1, encryption_version=1,
                  schema_version=SCHEMA_VERSION, payload_version=1 if kind == 'full' else 3,
                  kind=kind, backup_id=str(uuid4()), source_id=source_id,
-                 created_at=datetime.now(timezone.utc).isoformat(timespec='seconds'), app_version=PROGRAM_VERSION)
+                 created_at=(when or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat(timespec='seconds'),
+                 app_version=PROGRAM_VERSION)
     if reason is not None:
         value['reason'] = reason
     check_context(value)

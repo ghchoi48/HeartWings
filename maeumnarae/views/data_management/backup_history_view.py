@@ -10,6 +10,7 @@ from maeumnarae.views.data_management.backup_presentation import backup_button_p
 
 from maeumnarae.core.database import DatabaseError
 from maeumnarae.services.data_management.backup_files import prepare_download
+from maeumnarae.services.data_management.backup_names import export_filename
 from maeumnarae.services.data_management.backup_io import BackupOperation
 from maeumnarae.views.data_management.backup_download import deliver_backup
 from maeumnarae.services.data_management.backup_catalog import (
@@ -220,7 +221,7 @@ class BackupHistoryView:
                             if self.on_restore and item['supported']:
                                 self.controls.append(ui.button(icon='restore', on_click=lambda name=item['name'], kind=item['kind_code']: self.on_restore(name, kind or 'full'))
                                                      .props('flat round dense aria-label="복원"').tooltip('복원'))
-                            export = ui.button(icon='download', on_click=lambda name=item['name']: self.export(name)) \
+                            export = ui.button(icon='download', on_click=lambda: self.export(item)) \
                                 .props('flat round dense aria-label="내보내기"').tooltip('내보내기')
                             if item['supported']:
                                 self.controls.append(export)
@@ -321,7 +322,7 @@ class BackupHistoryView:
         if self.export_operation:
             self.export_operation.cancel()
 
-    async def export(self, name):
+    async def export(self, item):
         if self.is_busy():
             return
         self.set_busy(True)
@@ -329,12 +330,12 @@ class BackupHistoryView:
         self.export_active = True
         self.update_export_progress()
         try:
-            workspace, path = await run.io_bound(prepare_download, self.database, name=name,
+            workspace, path = await run.io_bound(prepare_download, self.database, name=item['name'],
                                                  operation=self.export_operation)
             if self.disposed:
                 workspace.close()
                 return
-            deliver_backup(workspace, path, name)
+            deliver_backup(workspace, path, export_filename(item))
             ui.notify('다운로드를 요청했습니다. 저장된 파일을 확인해 주세요.')
         except DatabaseError as error:
             if not self.disposed:

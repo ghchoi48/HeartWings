@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from maeumnarae.core.database import Database, DatabaseError
+from maeumnarae.services.data_management.backup_names import is_automatic_name
 from maeumnarae.services.data_management.backup_catalog import (
     database_id, delete_backup, list_backups, storage_error, write_json,
 )
@@ -44,7 +45,7 @@ def automatic_backup_state(database: Database) -> dict:
                 raise ValueError()
         if ('last_backup' in data and (not isinstance(data['last_backup'], str)
                 or Path(data['last_backup']).name != data['last_backup']
-                or not data['last_backup'].startswith('automatic-'))):
+                or not is_automatic_name(data['last_backup']))):
             raise ValueError()
         if 'cleanup_pending' in data and type(data['cleanup_pending']) is not bool:
             raise ValueError()
@@ -104,7 +105,7 @@ def _automatic_items(database: Database) -> list[dict]:
     source_id = database_id(database)
     return [item for item in list_backups(database)
             if item['managed'] and item['reason_code'] == 'automatic'
-            and item['source_id'] == source_id and item['name'].startswith('automatic-')]
+            and item['source_id'] == source_id and is_automatic_name(item['name'])]
 
 
 def _prune(database: Database, state: dict) -> None:
@@ -161,7 +162,7 @@ def run_automatic_backup(database: Database, *, retry: bool = False,
         signature = _signature(database)
         if has_backup and state.get('signature') == signature:
             return {'status': 'unchanged', 'external': retry_external_backup(database, retry=retry, now=now)}
-        path = create_managed_backup(database, 'automatic', operation=operation)
+        path = create_managed_backup(database, 'automatic', operation=operation, when=now)
         # 모든 앱 쓰기·잠금·복원과 같은 잠금 안에서 스냅샷 직후의 상태를 기록한다.
         state.update(last_success=now.isoformat(), last_attempt=now.isoformat(), last_backup=path.name,
                      signature=_signature(database), last_error='', retry_after=None,

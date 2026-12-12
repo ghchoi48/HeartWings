@@ -22,9 +22,9 @@ class SlotManagementTests(unittest.TestCase):
         self.slots = live.slots_path(self.path)
 
     def enroll(self):
-        candidate, document, code = service.prepare_recovery(self.db, self.password)
-        service.confirm_recovery(self.db, self.password, candidate, document, code)
-        return document, code
+        candidate, code = service.prepare_recovery(self.db, self.password)
+        service.confirm_recovery(self.db, self.password, candidate, code)
+        return code
 
     def test_change_keeps_key_and_rejects_old_password(self):
         peer = live.open_live_database(self.password, self.path)
@@ -80,50 +80,50 @@ class SlotManagementTests(unittest.TestCase):
         self.assertFalse(live.staged_slots_path(self.path).exists())
 
     def test_recovery_lifecycle_requires_password(self):
-        for operation in (service.prepare_recovery, service.export_recovery, service.remove_recovery):
+        for operation in (service.prepare_recovery, service.remove_recovery):
             with self.assertRaises(km.AuthenticationError):
                 operation(self.db, 'incorrect')
-        old_file, old_code = self.enroll()
-        candidate, document, code = service.prepare_recovery(self.db, self.password)
-        for saved, supplied in ((old_file, code), (document, old_code)):
-            with self.assertRaises(ValueError):
-                service.confirm_recovery(self.db, self.password, candidate, saved, supplied)
-        service.verify_recovery(self.db, old_code)
-        service.confirm_recovery(self.db, self.password, candidate, document, code)
-        self.assertEqual(document, service.export_recovery(self.db, self.password))
+        old_code = self.enroll()
+        candidate, code = service.prepare_recovery(self.db, self.password)
         with self.assertRaises(ValueError):
-            service.reset_password(self.path, old_code, self.new, old_file)
+            service.confirm_recovery(self.db, self.password, candidate, old_code)
+        service.verify_recovery(self.db, old_code)
+        service.confirm_recovery(self.db, self.password, candidate, code)
+        with self.assertRaises(ValueError):
+            service.reset_password(self.path, old_code, self.new)
         with self.assertRaises(ValueError):
             service.verify_recovery(self.db, old_code)
         service.remove_recovery(self.db, self.password)
         with self.assertRaises(ValueError):
-            service.reset_password(self.path, code, self.new, document)
+            service.reset_password(self.path, code, self.new)
         live.open_live_database(self.password, self.path).lock()
 
-    def test_reset_and_rebuild_missing_slots(self):
-        document, code = self.enroll()
+    def test_reset_requires_existing_slots(self):
+        code = self.enroll()
         key = self.db._dek
         service.reset_password(self.path, code, self.new)
         self.assertTrue(self.db.is_locked)
-        self.slots.unlink()
-        service.reset_password(self.path, code, self.password, document)
-        restored = live.open_live_database(self.password, self.path)
-        self.addCleanup(restored.lock)
+        restored = live.open_live_database(self.new, self.path)
         self.assertEqual(key, restored._dek)
         service.verify_recovery(restored, code)
-        with self.assertRaises(ValueError):
-            live.open_live_database(self.new, self.path)
+        restored.lock()
+        self.slots.unlink()
+        original = self.path.read_bytes()
+        with self.assertRaises(DatabaseError):
+            service.reset_password(self.path, code, self.password)
+        self.assertFalse(self.slots.exists())
+        self.assertEqual(original, self.path.read_bytes())
 
     def test_wrong_recovery_preserves_both_files(self):
-        document, code = self.enroll()
+        code = self.enroll()
         other = live.open_live_database(self.password, self.path.with_suffix('.other'), create=True)
         self.addCleanup(other.lock)
-        candidate, foreign, foreign_code = service.prepare_recovery(other, self.password)
-        service.confirm_recovery(other, self.password, candidate, foreign, foreign_code)
+        candidate, foreign_code = service.prepare_recovery(other, self.password)
+        service.confirm_recovery(other, self.password, candidate, foreign_code)
         original = self.path.read_bytes(), self.slots.read_bytes()
-        for supplied, saved in ((foreign_code, None), (foreign_code, foreign), ('', document), (code, foreign)):
+        for supplied in (foreign_code, '', b'%PDF-1.4'):
             with self.assertRaises((ValueError, DatabaseError)):
-                service.reset_password(self.path, supplied, self.new, saved)
+                service.reset_password(self.path, supplied, self.new)
             self.assertEqual((self.path.read_bytes(), self.slots.read_bytes()), original)
 
     def test_simultaneous_changes(self):
@@ -178,14 +178,11 @@ class SecurityPageTests(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(cleared())
                     user.find(kind=ui.button, content='복구 키 만들기').click()
                     field(ui.input, '현재 비밀번호').type(pw)
-                    user.find(kind=ui.button, content='복구 파일 받기').click()
+                    user.find(kind=ui.button, content='복구 키 PDF 받기').click()
                     document = (await user.download.next(timeout=10)).content
                     code = next(e.text for e in client.elements.values()
                                 if isinstance(e, ui.label) and len(e.text.split('-')) == 14)
-                    upload = next(iter(field(ui.upload, '저장한 복구 파일 선택').elements))
-                    response = await user.http_client.post(upload.props['url'], files={'file': ('saved.json', document)})
-                    self.assertEqual(response.status_code, 200)
-                    await user.should_not_see(code, retries=100)
+                    self.assertTrue(document.startswith(b'%PDF-'))
                     user.find(kind=ui.input, content='기록한 복구 키').type(code)
                     user.find(kind=ui.button, content='보관 확인 및 등록').click()
                     await user.should_see('복구 키가 등록되어 있습니다.', retries=100)
@@ -193,7 +190,7 @@ class SecurityPageTests(unittest.IsolatedAsyncioTestCase):
                     self.assertFalse(any(isinstance(e, ui.label) and e.text == code for e in client.elements.values()))
                     user.find(kind=ui.button, content='비밀번호를 잊으셨나요?').click()
                     user.find(kind=ui.input, content='보관한 복구 키').type(code)
-                    user.find(kind=ui.input, content='12글자 이상').type(new)
+                    user.find(kind=ui.input, content='8글자 이상').type(new)
                     field(ui.input, '새 비밀번호 확인').type(new)
                     user.find(kind=ui.button, content='새 비밀번호 설정').click()
                     for _ in range(100):

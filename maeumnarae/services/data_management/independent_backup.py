@@ -3,6 +3,7 @@
 import hashlib
 import hmac
 import os
+from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
@@ -11,6 +12,7 @@ from maeumnarae.core.database import Database, DatabaseError, SCHEMA, GOOGLE_CAL
 from maeumnarae.core.upload_limits import MAX_BACKUP_BYTES
 from maeumnarae.services.data_management import partial_backup as partial, backup_container as container
 from maeumnarae.services.data_management.partial_backup_files import create_partial_file, read_rows
+from maeumnarae.services.data_management.backup_names import available_path, backup_filename
 from maeumnarae.services.data_management.backup_io import BackupOperation, BackupWorkspace, require_space
 
 # Phase 05 must validate restore before a product build can expose this feature.
@@ -137,19 +139,24 @@ def managed_credential(database):
 
 
 def create(database, destination, password, *, managed_reason=None, kind='full', recovery_key=None,
-           reuse_current=False, operation=None):
+           reuse_current=False, operation=None, when=None):
     """Create a new .mnbak without overwriting a file.
 
+    A None destination selects the standard local backup name.
     recovery_key must be a newly generated, user-confirmed backup-only key.
     No credential is retained after this synchronous operation returns.
     """
     operation = operation or BackupOperation()
-    destination = Path(destination).absolute()
     try:
         with database._session_lock:
             operation.check()
             if database.is_locked:
                 raise DatabaseError('현재 마음나래를 다시 연 뒤 백업해 주세요.')
+            when = when or datetime.now().astimezone()
+            if destination is None:
+                name = backup_filename(managed_reason or 'manual', kind, when)
+                destination = available_path(database.path.parent / 'backups', name)
+            destination = Path(destination).absolute()
             if destination.suffix.lower() != '.mnbak':
                 raise DatabaseError('백업 파일 이름은 .mnbak로 끝나야 합니다.')
             for path in (*reversed(destination.parents), destination):
@@ -160,7 +167,7 @@ def create(database, destination, password, *, managed_reason=None, kind='full',
                 authenticate_current(database, password)
             if managed_reason is not None:
                 password = managed_credential(database)
-            ctx = keys.context(kind, database._binding[0] if database._binding else str(uuid4()), managed_reason)
+            ctx = keys.context(kind, database._binding[0] if database._binding else str(uuid4()), managed_reason, when=when)
             slots, dek = keys.create(ctx, password, recovery_key)
             metadata = keys.internal_metadata(ctx, slots)
             # Use the destination volume so final publication is atomic.

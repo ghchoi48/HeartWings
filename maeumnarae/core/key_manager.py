@@ -20,6 +20,7 @@ from cryptography.hazmat.primitives.kdf.argon2 import Argon2id
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 
+MIN_PASSWORD_LENGTH = 8
 MAX_FILE_BYTES = 64 * 1024
 MAX_COUNTER = 2**63 - 1
 _PASSWORD_PARAMS = {"version": 19, "memory_kib": 65536, "iterations": 3, "lanes": 1}
@@ -198,8 +199,8 @@ def _recovery_bytes(code):
 def _password_bytes(value, *, new=False):
     if type(value) is not str or not value or "\x00" in value:
         raise AuthenticationError()
-    if new and len(value) < 12:
-        raise KeyManagerError("새 비밀번호를 12자 이상 입력해 주세요.")
+    if new and len(value) < MIN_PASSWORD_LENGTH:
+        raise KeyManagerError(f"새 비밀번호를 {MIN_PASSWORD_LENGTH}글자 이상 입력해 주세요.")
     try:
         return value.encode("utf-8")
     except UnicodeError:
@@ -369,44 +370,6 @@ def delete_slot(data, dek, kind, *, db_id, generation):
     doc["slots"].pop()
     doc["backup_context"] = None
     doc["slot_revision"] += 1
-    return _seal(doc, dek)
-
-
-def export_recovery_file(data, dek, *, db_id, generation):
-    doc = _parse(data, db_id, generation)
-    _authenticate(doc, dek)
-    return _json({**_header(doc), "slot": _slot(doc, "recovery")})
-
-
-def open_recovery_file(data, code, *, db_id, generation, slot_id):
-    """Caller checks these bindings against the decrypted DB before permitting writes."""
-    doc = _object(data)
-    _fields(doc, _HEADER | {"slot"})
-    _check_header(doc, db_id, generation)
-    slot = doc["slot"]
-    _check_slot(slot)
-    if slot["type"] != "recovery" or slot["slot_id"] != slot_id:
-        raise KeyFormatError()
-    return _unwrap(doc, slot, _recovery_bytes(code))
-
-
-def recovery_identity(data):
-    """Unauthenticated hints for locating the encrypted binding after unwrapping."""
-    doc = _object(data)
-    _fields(doc, _HEADER | {"slot"})
-    _check_header(doc, doc["db_id"], doc["key_generation"])
-    _check_slot(doc["slot"])
-    if doc["slot"]["type"] != "recovery":
-        raise KeyFormatError()
-    return doc["db_id"], doc["key_generation"], doc["slot"]["slot_id"]
-
-
-def rebuild_from_recovery(data, code, password, *, db_id, generation, slot_id, revision):
-    dek = open_recovery_file(data, code, db_id=db_id, generation=generation, slot_id=slot_id)
-    saved = _object(data)
-    doc = {**_header(saved), "slot_revision": revision + 1}
-    doc["slots"] = [_wrap(doc, "password", _password_bytes(password, new=True), dek), saved["slot"]]
-    doc["backup_context"] = _backup_context(doc, dek, _recovery_bytes(code))
     return _seal(doc, dek)
 
 

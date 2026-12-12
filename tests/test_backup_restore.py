@@ -88,8 +88,8 @@ class RestoreTests(TestCase):
 
     def target(self, name='b'):
         path = self.root / name / 'target.db'
-        data, saved, code = live.issue_recovery_material(self.current)
-        db = live.open_live_database(self.current, path, create=True, recovery_material=(data, saved, code))
+        data, code = live.issue_recovery_material(self.current)
+        db = live.open_live_database(self.current, path, create=True, recovery_material=(data, code))
         self.addCleanup(db.lock)
         with db.session(write=True) as con:
             con.execute("UPDATE school_settings SET school_name='target school', counselor_name='target name'")
@@ -97,7 +97,9 @@ class RestoreTests(TestCase):
         return db, code
 
     def assert_target(self, db, code, kind):
-        reopened = live.open_live_database(code, db.path, recovery=True)
+        from maeumnarae.core.slot_management import verify_recovery
+        reopened = live.open_live_database(self.current, db.path)
+        verify_recovery(reopened, code)
         self.addCleanup(reopened.lock)
         with reopened.session() as con:
             school, name = con.execute('SELECT school_name,counselor_name FROM school_settings').fetchone()
@@ -150,7 +152,7 @@ class RestoreTests(TestCase):
         with patch.object(files.partial, '_apply', side_effect=fail_after_write), self.assertRaises(DatabaseError):
             files.apply_restore(db, plan, current_password=self.current)
         self.assertEqual(db.path.read_bytes(), before)
-        self.assertTrue(list((db.path.parent / 'backups').glob('before-partial-restore-*.mnbak')))
+        self.assertTrue(list((db.path.parent / 'backups').glob('부분복원전-자동-전체-*.mnbak')))
 
     def test_full_restore(self):
         for version in (1, None):
@@ -334,21 +336,34 @@ class RestorePageTests(IsolatedAsyncioTestCase):
                     with client:
                         await view.save_backup('personal', None)
                         export = view.independent_export
-                        self.assertEqual(export.kind.value, 'personal')
+                        self.assertEqual(export.heading.text, '개인 데이터 백업 생성')
+                        await user.should_not_see('백업할 데이터')
                         export.password.value = export.repeat.value = secret
                         await export.save()
                         document = (await user.download.next(timeout=10)).content
                         item, = list_backups(db)
                         self.assertEqual(item['kind_code'], 'personal')
+                        self.assertRegex(item['name'], r'^사용자요청-수동-개인-[0-9]{14}\.mnbak$')
                         path = root / 'backups' / item['name']
                         self.assertTrue(check_recovery(db, path, secret)['success'])
                         with db.session(write=True) as con:
                             con.execute("UPDATE home_todos SET title='changed'")
+                        from maeumnarae.services.data_management import automatic_backup
+                        automatic_backup.save_automatic_backup_settings(db, enabled=True, retain=3)
+                        auto = Path(automatic_backup.run_automatic_backup(db)['path'])
+                        await view.select_backup(auto.name)
+                        self.assertTrue(view.use_code.value)
+                        self.assertFalse(view.use_code.visible)
+                        self.assertEqual(view.password.label, '마음나래 복구 키')
+                        view.password.value = 'discard on file change'
                         view.open_file_restore()
+                        self.assertEqual(view.password.value, '')
                         response = await user.http_client.post(view.upload.props['url'],
                                                                files={'file': ('test.mnbak', document)})
                         self.assertEqual(response.status_code, 200)
                         await user.should_see('test.mnbak', retries=100)
+                        self.assertFalse(view.use_code.visible)
+                        self.assertFalse(view.use_code.value)
                         view.password.value = secret
                         await view.inspect()
                         self.assertEqual(view.password.value, '')

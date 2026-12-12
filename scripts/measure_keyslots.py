@@ -63,7 +63,7 @@ def run(root):
         with measure('argon2id'):
             km._kek('password', b'synthetic only', b'0' * 16)
     path = root / 'live' / 'sample.db'
-    old, current, new = '1234', 'synthetic replacement', 'synthetic rotation'
+    old, migrated, current, new = '1234', 'synthetic migrated', 'synthetic replacement', 'synthetic rotation'
     db = live.open_live_database(old, path, legacy=True, create=True)
     seed(db)
     print('source bytes', path.stat().st_size)
@@ -71,18 +71,18 @@ def run(root):
     with measure('migration'), db._session_lock:
         work = root / 'transaction'
         work.mkdir()
-        live._prepare(work, db, old, False, None, False)
+        live._prepare(work, db, migrated, False, None, False)
         live._move(work, live._pending(path))
-        live._resume(db, old, allow_legacy=True).lock()
+        live._resume(db, migrated, allow_legacy=True).lock()
         db.lock()
     with measure('unlock'):
-        db = live.open_live_database(old, path)
+        db = live.open_live_database(migrated, path)
     with measure('password'):
-        db.change_password(old, current)
+        db.change_password(migrated, current)
     with measure('rotation'):
-        plan, document, code = key_rotation.prepare_rotation(db, current, new)
+        plan, code = key_rotation.prepare_rotation(db, current, new)
         try:
-            key_rotation.confirm_rotation(db, current, new, plan, document, code)
+            key_rotation.confirm_rotation(db, current, new, plan, code)
         finally:
             plan.close()
     db = live.open_live_database(new, path)
@@ -92,7 +92,7 @@ def run(root):
         with measure('restore ' + kind):
             prepared = files.prepare_restore(db, archive, current, expected_kind=kind)
             files.apply_restore(db, prepared, current_password=new)
-        db = live.open_live_database(code, path, recovery=True)
+        db = live.open_live_database(new, path)
         with db.session() as con:
             assert con.execute('SELECT sum(length(content)) FROM transcript_audio').fetchone()[0] == 64 * 2**20
             assert con.execute('SELECT length(content) FROM journal_attachments').fetchone()[0] == 8 * 2**20

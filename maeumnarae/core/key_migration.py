@@ -3,7 +3,7 @@
 import json
 import os
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -15,12 +15,14 @@ from maeumnarae.core.database import DatabaseError
 class Migration:
     folder: TemporaryDirectory
     manifest: str
+    new_password: str = field(repr=False)
 
     @property
     def work(self):
         return Path(self.folder.name) / 'transaction'
 
     def close(self):
+        self.new_password = ''
         self.folder.cleanup()
 
 
@@ -40,20 +42,23 @@ def _access(db):
             raise DatabaseError('업데이트를 마치지 못했습니다. 저장 공간과 파일 권한을 확인해 주세요.') from None
 
 
-def prepare(db):
+def prepare(db, new_password, *, on_phase=None):
     with _access(db):
+        km._password_bytes(new_password, new=True)
+        if new_password == db._legacy_secret:
+            raise ValueError('새 비밀번호는 기존 비밀번호와 다르게 입력해 주세요.')
         folder = TemporaryDirectory(dir=db.path.parent, prefix='.key-prepare-', ignore_cleanup_errors=True)
         try:
             work = Path(folder.name) / 'transaction'
             work.mkdir(mode=0o700)
-            document, code = live._prepare(work, db, db._legacy_secret, False, None, False, enroll=True)
-            return Migration(folder, live._hash(work / 'manifest')), document, code
+            code = live._prepare(work, db, new_password, False, None, False, enroll=True, on_phase=on_phase)
+            return Migration(folder, live._hash(work / 'manifest'), new_password), code
         except BaseException:
             folder.cleanup()
             raise
 
 
-def apply(db, plan, document, code):
+def apply(db, plan, code):
     with _access(db):
         work = plan.work
         for part in (work.parent, work, work / 'manifest', work / 'slots', work / 'previous.db',
@@ -67,18 +72,15 @@ def apply(db, plan, document, code):
         if (info.digest.hex() != journal['slots'] or live._hash(work / 'next.db') != journal['new']
                 or live._hash(work / 'previous.db') != journal['old']):
             raise DatabaseError(live._INVALID)
-        key = km.open_recovery_file(document, code, db_id=info.db_id, generation=info.generation,
-                                    slot_id=info.recovery_slot_id)
-        live._bound_database(work / 'next.db', key, info).lock()
         live._open_pair(work / 'next.db', data, code, recovery=True).lock()
         with live._exclusive(db):
             if live._hash(db.path) != journal['old']:
-                raise DatabaseError('준비 중 데이터가 바뀌었습니다. 나중에 진행을 선택하고 다시 열어 주세요.')
+                raise DatabaseError('준비 중 데이터가 바뀌었습니다. 잠금 버튼을 누른 뒤 다시 열어 주세요.')
         # Keep both the path lock and the cross-process lease until publication finishes.
         lease = db._process_lease
         try:
             live._move(work, live._pending(db.path))
-            result = live._resume(db, db._legacy_secret, allow_legacy=True)
+            result = live._resume(db, plan.new_password, allow_legacy=True)
         except BaseException:
             if os.path.lexists(live._pending(db.path)) or live.has_key_files(db.path):
                 db._invalidate_sessions()

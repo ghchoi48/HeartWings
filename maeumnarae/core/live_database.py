@@ -78,16 +78,25 @@ def rotation_pending(path):
     return slots_path(_pending(path) / "previous.db").is_file()
 
 
-def offers_recovery_unlock(path):
+def migration_pending(path):
+    return (_pending(path) / "previous.db").is_file() and not rotation_pending(path)
+
+
+def needs_previous_password(path):
+    return migration_pending(path) and not (_pending(path) / "displaced.db").exists()
+
+
+def offers_password_reset(path):
     if _pending(path).exists():
         return rotation_pending(path)
-    if not slots_path(path).is_file():
-        return False
-    try:
-        _safe(slots_path(path))
-        return km.inspect_key_file(km.read_key_file(slots_path(path))).recovery_slot_id is not None
-    except (DatabaseError, km.KeyManagerError):
-        return False
+    for source in (slots_path(path), staged_slots_path(path)):
+        try:
+            _safe(source)
+            if source.is_file() and km.inspect_key_file(km.read_key_file(source)).recovery_slot_id is not None:
+                return True
+        except (DatabaseError, km.KeyManagerError, OSError):
+            continue
+    return False
 
 
 class _Lease:
@@ -242,14 +251,12 @@ def _open_pair(path, data, password, *, recovery=False):
 
 def issue_recovery_material(password):
     code = km.generate_recovery_key()
-    data, dek = km.create_key_file(password, recovery_key=code)
-    info = km.inspect_key_file(data)
-    document = km.export_recovery_file(data, dek, db_id=info.db_id, generation=info.generation)
-    return data, document, code
+    data, _ = km.create_key_file(password, recovery_key=code)
+    return data, code
 
 
 def _prepare(work, live, password, create, school, onboarding, recovery_material=None, seed=None,
-             *, enroll=False):
+             *, enroll=False, on_phase=None):
     source_path = live.path
     old_hash = None
     size = 0 if create else source_path.stat().st_size
@@ -269,11 +276,13 @@ def _prepare(work, live, password, create, school, onboarding, recovery_material
             if old_hash != _hash(source_path):
                 raise DatabaseError(_INVALID)
         _record(work, "backup")
+        if on_phase:
+            on_phase("convert")
 
     if recovery_material is None:
-        data, dek = km.create_key_file(password, existing_password=not create)
+        data, dek = km.create_key_file(password)
     else:
-        data, saved_file, confirmed_code = recovery_material
+        data, confirmed_code = recovery_material
         info = km.inspect_key_file(data)
         dek = km.unlock_password(data, password, db_id=info.db_id, generation=info.generation)
     info = km.inspect_key_file(data)
@@ -288,11 +297,13 @@ def _prepare(work, live, password, create, school, onboarding, recovery_material
     elif create:
         candidate.initialize(school, onboarding=onboarding)
     else:
-        previous = Database(password, old)
+        previous = Database(live._legacy_secret, old)
         previous._existing_only = True
         with closing(previous._connect()) as source, closing(candidate._connect()) as target:
             _integrity(source)
             source.backup(target, pages=256)
+            if on_phase:
+                on_phase("verify")
             _same_contents(source, target)
             _integrity(target)
         # Apply supported application schema upgrades only to the verified candidate.
@@ -306,8 +317,7 @@ def _prepare(work, live, password, create, school, onboarding, recovery_material
         con.execute(_BIND_SQL)
         con.execute("INSERT INTO hw_key_binding VALUES (1,?,?,?,?,?)", _binding(info))
     if recovery_material is not None:
-        restored = km.open_recovery_file(saved_file, confirmed_code, db_id=info.db_id,
-                                         generation=info.generation, slot_id=info.recovery_slot_id)
+        restored = km.unlock_recovery(data, confirmed_code, db_id=info.db_id, generation=info.generation)
         _bound_database(next_path, restored, info).lock()
     km.save_key_file(work / "slots", data, dek, db_id=info.db_id, generation=info.generation)
     reopened = _open_pair(next_path, data, password)
@@ -322,7 +332,7 @@ def _prepare(work, live, password, create, school, onboarding, recovery_material
     _sync(manifest)
     _record(work, "prepared")
     if enroll and not create:
-        return km.export_recovery_file(data, dek, **ctx), code
+        return code
 
 
 def _resume(live, password, *, allow_legacy=False, recovery=False):
@@ -373,12 +383,10 @@ def _resume(live, password, *, allow_legacy=False, recovery=False):
         return resume_rotation(path, password, recovery, journal, data, previous_slots, identifier)
     if old_hash is not None and not allow_legacy:
         raise DatabaseError("기존 데이터의 보안 업데이트는 아직 지원하지 않습니다.")
-    if old_hash is not None:
-        if _hash(work / "previous.db") != old_hash:
-            raise DatabaseError(_INVALID)
-        backup = Database(password, work / "previous.db")
-        with backup.session() as con:
-            _legacy_schema(con)
+    # The original was opened and verified before displacement. After an interruption
+    # past that point, verify both retained copies by hash and authenticate the new pair.
+    if old_hash is not None and _hash(work / "previous.db") != old_hash:
+        raise DatabaseError(_INVALID)
     staged = next_path.is_file()
     candidate = next_path if staged else path
     if not candidate.is_file() or _hash(candidate) != journal["new"]:
@@ -387,7 +395,9 @@ def _resume(live, password, *, allow_legacy=False, recovery=False):
     if slots.exists() and km.read_key_file(slots) != data:
         raise DatabaseError(_INVALID)
     displaced = work / "displaced.db"
-    if staged and old_hash is not None and not displaced.exists():
+    if old_hash is not None and not displaced.exists():
+        if not staged:
+            raise DatabaseError(_INVALID)
         with _exclusive(live) as con:
             _legacy_schema(con)
             if _hash(path) != old_hash:
@@ -429,7 +439,17 @@ def _resume(live, password, *, allow_legacy=False, recovery=False):
 
 
 def open_live_database(password, path, *, create=False, school=None, onboarding=False,
-                       recovery_material=None, recovery=False, legacy=False, initialize=None, _restore_seed=None):
+                       recovery_material=None, legacy=False, initialize=None, _restore_seed=None,
+                       previous_password=None):
+    """Application sessions always require the database password."""
+    return _open_live_database(password, path, create=create, school=school, onboarding=onboarding,
+                               recovery_material=recovery_material, legacy=legacy, initialize=initialize,
+                               _restore_seed=_restore_seed, previous_password=previous_password)
+
+
+def _open_live_database(password, path, *, create=False, school=None, onboarding=False,
+                        recovery_material=None, recovery=False, legacy=False, initialize=None, _restore_seed=None,
+                        previous_password=None):
     """Create an explicit new pair, resume its publication, or authenticate an existing pair."""
     path = Path(path).absolute()
     live = Database(password, path)
@@ -459,6 +479,8 @@ def open_live_database(password, path, *, create=False, school=None, onboarding=
             elif _pending(path).exists():
                 if create:
                     raise DatabaseError("보안 설정을 마치려면 다시 열고 비밀번호를 입력해 주세요.")
+                if previous_password is not None and needs_previous_password(path):
+                    live._legacy_secret = previous_password
                 db = _resume(live, password, allow_legacy=True, recovery=recovery)
             elif create != is_new_target(path):
                 raise DatabaseError("데이터 파일 상태가 변경되었습니다. 다시 열어 주세요.")
