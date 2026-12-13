@@ -133,6 +133,9 @@ def register_page(path: Path, *, native_window: bool = False, keyslots: bool = T
                 min-height: 0;
                 overflow-y: auto;
                 flex-wrap: nowrap;
+            }
+            .scrollable-card-page .nicegui-card:not(.transcript-content-card),
+            .scrollable-card-page .transcript-content-scroll {
                 /* 내용과 함께 움직이는 배경이 스크롤 끝에 닿은 쪽의 그림자를 가린다. */
                 background-image:
                     linear-gradient(to bottom, var(--card-surface) 50%, transparent),
@@ -149,26 +152,19 @@ def register_page(path: Path, *, native_window: bool = False, keyslots: bool = T
                 --scroll-shadow: rgb(203 213 225 / 20%);
             }
             .scrollable-card-page .nicegui-card > * { flex-shrink: 0; }
-            .scrollable-card-page .transcript-content-card {
-                overflow: hidden;
-                isolation: isolate;
-            }
-            .scrollable-card-page .transcript-content-card > .transcript-content-scroll {
+            .scrollable-card-page .transcript-content-card > .transcript-review {
                 flex-shrink: 1;
-                background: inherit;
-                isolation: isolate;
             }
-            .transcript-content-scroll > * { flex-shrink: 0; }
             @supports (timeline-scope: --transcript-scroll) and (animation-range: 0px 10px) {
-                .scrollable-card-page .transcript-content-card {
-                    background-image: none;
+                .scrollable-card-page .transcript-body {
                     timeline-scope: --transcript-scroll;
                 }
-                .transcript-content-scroll {
+                .scrollable-card-page .transcript-content-scroll {
+                    background-image: none;
                     scroll-timeline: --transcript-scroll block;
                 }
-                .transcript-content-card::before,
-                .transcript-content-card::after {
+                .scrollable-card-page .transcript-body::before,
+                .scrollable-card-page .transcript-body::after {
                     content: '';
                     position: absolute;
                     inset-inline: 0;
@@ -179,12 +175,12 @@ def register_page(path: Path, *, native_window: bool = False, keyslots: bool = T
                     animation: transcript-scroll-shadow linear both;
                     animation-timeline: --transcript-scroll;
                 }
-                .transcript-content-card::before {
+                .scrollable-card-page .transcript-body::before {
                     top: 0;
                     background: linear-gradient(to bottom, var(--scroll-shadow), transparent);
                     animation-range: 0px 10px;
                 }
-                .transcript-content-card::after {
+                .scrollable-card-page .transcript-body::after {
                     bottom: 0;
                     background: linear-gradient(to top, var(--scroll-shadow), transparent);
                     animation-range: calc(100% - 10px) 100%;

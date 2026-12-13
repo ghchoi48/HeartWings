@@ -532,6 +532,20 @@ class TranscriptEditingTest(IsolatedAsyncioTestCase):
         self.assertEqual(self.view.repo.load(None, key).segments,
                          [segment('', start=5, end=5), segment('나', '1', 10.75, 12)])
 
+    async def test_only_messages_scroll_below_speaker_roles(self):
+        await self.open_transcript(*(segment(str(i)) for i in range(100)), audio=b'synthetic')
+        self.addCleanup(self.view.close)
+        review = self.view.review
+        scroller, = (e for e in review.descendants() if 'transcript-content-scroll' in e.classes)
+        self.assertIn('overflow-y-auto', scroller.classes)
+        messages, = (e for e in scroller if 'transcript-messages' in e.classes)
+        player, = (e for e in review if isinstance(e, ui.audio))
+        roles, = (e for e in review if any(getattr(child, 'text', '') == '화자 역할' for child in e))
+        self.scroll(95)
+        self.assertIn(self.blocks()[-1], messages)
+        self.assertIn(player, review)
+        self.assertIn(roles, review)
+
     async def test_initial_window_shares_menus_without_editors(self):
         for count in (10, 100, 500):
             with self.subTest(count=count):
@@ -546,7 +560,7 @@ class TranscriptEditingTest(IsolatedAsyncioTestCase):
                     view.render()
                     added = len(client.elements) - before
                     visible = min(count, INITIAL_ROWS)
-                    self.assertLessEqual(added, 20 + 10 * visible)
+                    self.assertLessEqual(added, 22 + 10 * visible)
                     self.assertEqual(len(view.draft.segments), count)
                     for kind, expected in [(ui.chat_message, visible), (ui.textarea, 0), (ui.context_menu, 1),
                                            (ui.menu, 1), (ui.select, 0)]:

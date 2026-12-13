@@ -9,27 +9,22 @@ INITIAL_ROWS = 12
 OVERSCAN = 3
 ESTIMATED_HEIGHT = 112
 
-# 인라인 카드와 대화상자가 서로 다른 스크롤 영역을 사용한다.
+# 스타일 적용 시점과 관계없이 두 검토 화면 모두 말풍선 목록의 부모가 스크롤을 담당한다.
 WATCH_VIEWPORT = '''vnode => {
     const list = vnode.el;
-    let parent = list.parentElement;
-    while (parent && !/auto|scroll/.test(getComputedStyle(parent).overflowY)) {
-        parent = parent.parentElement;
-    }
-    const scroller = parent || window;
+    const scroller = list.parentElement;
     let frame, previous, atEnd = false;
     const measure = () => {
         frame = null;
         if (!list.isConnected || !list.getClientRects().length) return;
         const rows = [...list.children].filter(e => e.classList.contains('transcript-message-block'));
         if (!rows.length) return;
-        const box = parent?.getBoundingClientRect();
-        const top = Math.max(0, box?.top ?? 0);
-        const bottom = Math.min(innerHeight, box?.bottom ?? innerHeight);
+        const box = scroller.getBoundingClientRect();
+        const top = Math.max(0, box.top);
+        const bottom = Math.min(innerHeight, box.bottom);
         if (bottom <= top) return;
-        const scroll = parent || document.scrollingElement;
         if (atEnd && list.dataset.end === list.dataset.count) {
-            scroll.scrollTop = scroll.scrollHeight;
+            scroller.scrollTop = scroller.scrollHeight;
             atEnd = false;
         }
         const offset = list.getBoundingClientRect().top;
@@ -47,8 +42,7 @@ WATCH_VIEWPORT = '''vnode => {
     };
     const schedule = () => { frame ??= requestAnimationFrame(measure); };
     const onScroll = () => {
-        const scroll = parent || document.scrollingElement;
-        atEnd = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 1
+        atEnd = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop < 1
             && list.dataset.end !== list.dataset.count;
         schedule();
     };
@@ -56,7 +50,7 @@ WATCH_VIEWPORT = '''vnode => {
     const observe = () => {
         resize.disconnect();
         resize.observe(list);
-        if (parent) resize.observe(parent);
+        resize.observe(scroller);
         for (const row of list.children) resize.observe(row);
         schedule();
     };

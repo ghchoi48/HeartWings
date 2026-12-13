@@ -90,12 +90,12 @@ class TranscriptView:
         parent = self.panel if self.panel is not None else ui.context.slot
         with parent, ui.column().classes('w-full gap-5 p-4 md:p-8'):
             ui.label('녹음 축어록').classes('text-3xl font-bold text-slate-800')
-            with ui.element('div').classes('w-full grid grid-cols-1 lg:grid-cols-[2fr_3fr] items-start gap-6'):
+            # 목록과 본문이 세로로 쌓여도 고정된 화자 역할 아래에 발화가 보이도록 한다.
+            with ui.element('div').classes('w-full grid grid-cols-1 lg:grid-cols-[2fr_3fr] items-start gap-6 '
+                                           'max-lg:grid-rows-[minmax(8rem,1fr)_minmax(20rem,1fr)]'):
                 self.list_card = ui.card().classes('w-full min-w-0 rounded-2xl shadow-sm p-5')
-                with ui.card().classes('transcript-content-card w-full min-w-0 rounded-2xl shadow-sm p-0'):
-                    with ui.column().classes('transcript-content-scroll w-full min-h-0 flex-nowrap overflow-y-auto p-6 gap-4'):
-                        self.details = ui.column().classes('w-full')
-                        self.show_empty_details()
+                self.details = ui.card().classes('transcript-content-card w-full min-w-0 rounded-2xl shadow-sm p-0')
+                self.show_empty_details()
 
     def build(self):
         self.prepare_details()
@@ -136,7 +136,7 @@ class TranscriptView:
 
     def show_empty_details(self):
         self.details.clear()
-        with self.details:
+        with self.details, ui.column().classes('w-full p-6'):
             ui.label('축어록 내용').classes('text-xl font-bold')
             ui.separator()
             ui.label('왼쪽 목록에서 축어록을 선택해 주세요.').classes('text-slate-500')
@@ -372,17 +372,17 @@ class TranscriptView:
             container = self.details
         else:
             with ui.context.client.content, ui.dialog().props('maximized') as self.dialog:
-                container = ui.card().classes('w-full max-w-5xl mx-auto')
+                container = ui.card().classes('transcript-content-card w-full max-w-5xl mx-auto p-0')
                 self.review_card = container
             self.dialog.open()
         with container:
-            with ui.row().classes('w-full items-center justify-between'):
+            with ui.row().classes('w-full items-center justify-between px-6 pt-6'):
                 ui.label(self.draft.title).classes('min-w-0 flex-1 text-2xl font-bold break-words')
                 with ui.row().classes('items-center gap-2'):
                     self.journal_button = ui.button('일지로 이동', icon='open_in_new', on_click=self.go_to_journal).props('outline')
                     self.link_button = ui.button(icon='link', on_click=self.link_journal).props('outline')
                     self.update_journal_buttons()
-            self.review = ui.column().classes('w-full min-w-0 max-w-full')
+            self.review = ui.column().classes('transcript-review w-full min-w-0 min-h-0 flex-nowrap')
             self.render()
 
     def update_journal_buttons(self):
@@ -666,7 +666,7 @@ class TranscriptView:
                     yield content[offset:min(offset + 65536, stop)]
             return StreamingResponse(chunks(), headers=headers, status_code=206 if requested else 200,
                                      media_type=MIME[Path(self.filename).suffix.lower()])
-        return ui.audio(route).classes('w-full')
+        return ui.audio(route).classes('w-full px-6 shrink-0')
 
     def render(self):
         ui.add_css('''
@@ -1001,21 +1001,23 @@ class TranscriptView:
 
         with self.review:
             player = self.audio_player() if self.source else None
-            with ui.row().classes('w-full items-center gap-3'):
+            with ui.row().classes('w-full items-center gap-3 px-6 shrink-0'):
                 ui.label('화자 역할').classes('font-semibold')
                 summary = ui.row().classes('flex-1 items-center gap-x-3 gap-y-1 text-sm')
                 edit_roles_button = ui.button('역할 편집', icon='edit', on_click=edit_roles).props('flat dense no-caps')
                 show_roles()
-            window = TranscriptWindow(draft.segments, build_message, remove_message)
+            with ui.element('div').classes('transcript-body relative grid w-full min-h-24'):
+                with ui.element('div').classes('transcript-content-scroll overflow-y-auto px-6 pb-6'):
+                    window = TranscriptWindow(draft.segments, build_message, remove_message)
+                    empty_button = ui.button(icon='add', on_click=lambda: insert_message(0, next(iter(draft.roles), '1'))).props(
+                        'flat dense no-caps size=sm aria-label="말풍선 추가"').classes('transcript-insert transcript-insert-empty')
+                    empty_button.set_visibility(not draft.segments)
             # 새 입력칸이 포커스를 받기 전에 브라우저에서 메뉴를 닫는다.
             with ui.context_menu().props('no-parent-event no-refocus auto-close') as message_menu:
                 ui.menu_item('위에 말풍선 추가', on_click=lambda: insert_relative(False), auto_close=False)
                 ui.menu_item('아래에 말풍선 추가', on_click=lambda: insert_relative(True), auto_close=False)
                 ui.menu_item('말풍선 삭제', on_click=delete_message, auto_close=False).classes('text-negative')
             speaker_menu = ui.menu().props('no-parent-event')
-            empty_button = ui.button(icon='add', on_click=lambda: insert_message(0, next(iter(draft.roles), '1'))).props(
-                'flat dense no-caps size=sm aria-label="말풍선 추가"').classes('transcript-insert transcript-insert-empty')
-            empty_button.set_visibility(not draft.segments)
             window.show()
 
     async def export(self, event):
