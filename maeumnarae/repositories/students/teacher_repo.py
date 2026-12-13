@@ -1,8 +1,15 @@
 """자문 대상 교사의 조회와 저장."""
 
 from maeumnarae.core.database import Database, NotFoundError
-from maeumnarae.core.models import Teacher, TeacherInput
+from maeumnarae.core.models import InputModel, Teacher, TeacherInput
 from maeumnarae.repositories.shared._support import check_page, input_values, now_text
+
+
+class TeacherSummary(InputModel):
+    id: int
+    name: str
+    extension: str
+    responsibilities: str
 
 
 class TeacherRepository:
@@ -33,6 +40,17 @@ class TeacherRepository:
                 ORDER BY name, id LIMIT ? OFFSET ?""",
                 (exclude_transferred, limit, offset)).fetchall()
             return [Teacher.model_validate(dict(row)) for row in rows]
+
+    def list_summaries(self, *, limit: int = 100, offset: int = 0,
+                       exclude_transferred: bool = False) -> list[TeacherSummary]:
+        check_page(limit, offset)
+        with self.database.session() as connection:
+            rows = connection.execute(
+                """SELECT id, name, extension, responsibilities FROM teachers
+                WHERE (? = 0 OR trim(extension) != '인사이동(전출)')
+                ORDER BY name, id LIMIT ? OFFSET ?""",
+                (exclude_transferred, limit, offset))
+            return [TeacherSummary.model_validate(dict(row)) for row in rows]
 
     def search(self, query: str, *, limit: int = 50,
                exclude_transferred: bool = False) -> list[Teacher]:

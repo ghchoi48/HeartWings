@@ -1,5 +1,7 @@
 """암호화 백업 다운로드, 파일 업로드 복원 컨트롤."""
 
+from collections.abc import Callable
+
 from nicegui import run, ui
 
 from maeumnarae.core.database import Database, DatabaseError
@@ -15,11 +17,13 @@ from maeumnarae.views.data_management.backup_restore_view import BackupRestoreVi
 from maeumnarae.views.data_management.backup_protection_view import BackupProtectionView
 
 
-def build_database_settings(database: Database, on_roster_import=None) -> None:
+def build_database_settings(database: Database, on_roster_import=None, *,
+                            active_visit: Callable[[], int | None] = lambda: 0) -> Callable[[], None]:
     busy = False
     import_views = []
     protection = BackupProtectionView(database, lambda: busy, lambda value: set_busy(value))
     history = BackupHistoryView(database, lambda: busy, lambda value: set_busy(value),
+                                active_visit=active_visit,
                                 on_restore=lambda name, kind: full_view.select_backup(name),
                                 on_backup=lambda kind, button: full_view.save_backup(kind, button))
     full_view = BackupRestoreView(database, 'full', lambda: busy, lambda value: set_busy(value),
@@ -207,3 +211,4 @@ def build_database_settings(database: Database, on_roster_import=None) -> None:
     legacy = LegacyImportView(database, lambda: busy, set_busy, imported)
     legacy.build(as_dialog=True)
     import_views.append(legacy)
+    return history.render

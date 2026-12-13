@@ -93,7 +93,7 @@ class GroupCounselingView:
         try:
             groups = []
             while True:
-                batch = await run.io_bound(self.repository.list, limit=1000, offset=len(groups))
+                batch = await run.io_bound(self.repository.list_summaries, limit=1000, offset=len(groups))
                 if request != self.list_request:
                     return
                 groups.extend(batch)

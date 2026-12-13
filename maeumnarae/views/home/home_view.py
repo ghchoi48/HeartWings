@@ -35,13 +35,14 @@ WELCOME_MESSAGES = (
 
 
 class HomeView:
-    def __init__(self, repository, teachers, on_students, school=None, *, on_calendar=None, on_open_schedule=None, on_open_linked=None, is_active=None):
+    def __init__(self, repository, teachers, on_students, *, on_calendar=None, on_open_schedule=None,
+                 on_open_linked=None, is_active=None, calendar_window=None):
         self.repository = repository
         self.teachers = teachers
         self.on_students = on_students
         self.navigation = (on_calendar, on_open_schedule, on_open_linked)
+        self.calendar_window = calendar_window
         self.is_active = is_active or (lambda: True)
-        self.school = school
         self.welcome_message = choice(WELCOME_MESSAGES)
         self.state = None
         self.cards = {}
@@ -50,12 +51,17 @@ class HomeView:
         self.busy = False
         self.serial = 0
 
-    def build(self):
+    def set_counselor_name(self, name: str) -> None:
+        name = name.strip()
+        self.greeting.text = f'{name + " " if name else ""}선생님, {self.welcome_message}'
+
+    def build(self, counselor_name: str = ''):
         with ui.column().classes('w-full mx-auto gap-6 p-4 md:p-8'):
             with ui.row().classes('w-full items-center justify-between gap-4'):
                 with ui.column().classes('gap-1'):
                     ui.label('오늘도, 마음을 잇는 시간').classes('text-3xl font-bold text-slate-800')
-                    self.greeting = ui.label(f'선생님, {self.welcome_message}').classes('text-slate-500')
+                    self.greeting = ui.label().classes('text-slate-500')
+                    self.set_counselor_name(counselor_name)
                 self.edit_button = ui.button('위젯 편집', icon='dashboard_customize', on_click=self.toggle_edit)
                 self.edit_button.disable()
             with ui.row().classes('w-full items-center gap-3') as self.controls:
@@ -77,10 +83,6 @@ class HomeView:
 
     async def load(self):
         try:
-            if self.school is not None:
-                settings = await run.io_bound(self.school.get)
-                name = settings.counselor_name.strip()
-                self.greeting.text = f'{name + " " if name else ""}선생님, {self.welcome_message}'
             self.state = await run.io_bound(self.repository.dashboard)
             self.retry.set_visibility(False)
             self.render()
@@ -123,7 +125,7 @@ class HomeView:
             for ident, kind in instances.items():
                 if ident not in self.cards:
                     context = WidgetContext(ident, self.repository, self.teachers, *self.navigation,
-                                            self.is_active, self.requests.fetch)
+                                            self.is_active, self.requests.fetch, calendar_window=self.calendar_window)
                     self.cards[ident] = WidgetCard(WIDGETS[kind], context, self.remove)
         saved = self.state['layouts']
         previews = {c: saved[str(c)] if str(c) in saved else layout.project(saved['24'], c)

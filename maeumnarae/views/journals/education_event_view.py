@@ -111,13 +111,13 @@ class EducationEventView:
         try:
             entries = []
             while True:
-                batch = await run.io_bound(self.repository.list, limit=1000, offset=len(entries))
+                batch = await run.io_bound(self.repository.list_summaries, limit=1000, offset=len(entries))
                 if request != self.list_request:
                     return
                 entries.extend(batch)
                 if len(batch) < 1000:
                     break
-            self.table.rows = [dict(id=e.id, title=e.title, category=e.category, event_date=e.event_date.isoformat()) for e in entries]
+            self.table.rows = entries
             self.table.update()
         except DatabaseError as error:
             if request == self.list_request:

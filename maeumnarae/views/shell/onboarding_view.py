@@ -352,4 +352,4 @@ class OnboardingView:
             return
         if self.auto_lock:
             self.auto_lock.uninstall()
-        self.on_start(self.database)
+        self.on_start(self.database, self.settings.header_title, self.settings.counselor_name)

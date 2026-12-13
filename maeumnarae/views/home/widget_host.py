@@ -42,6 +42,7 @@ class WidgetContext:
     on_open_linked: object
     is_active: object
     fetch: object
+    calendar_window: object = None
 
 
 class WidgetCard:
@@ -112,6 +113,13 @@ class WidgetCard:
             with self.body:
                 await callback()
             if self.context.is_active():
+                # A successful NEIS refresh writes the calendar cache itself.
+                # Only acknowledge changes already included in this card's result.
+                if self.view.kind == 'calendar':
+                    database = self.context.home.database
+                    topics = database.topic_versions(self.topic_names)
+                    if self.view.local_revision == database.shared_write_revision:
+                        versions = topics, versions[1]
                 self.versions = versions
         finally:
             self.last_refresh = monotonic()

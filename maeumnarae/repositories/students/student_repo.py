@@ -3,8 +3,18 @@
 import json
 
 from maeumnarae.core.database import ConflictError, Database, NotFoundError
-from maeumnarae.core.models import FamilyInput, Student, StudentInput, StudentEnrollment, StudentEnrollmentInput
+from maeumnarae.core.models import FamilyInput, InputModel, Student, StudentInput, StudentEnrollment, StudentEnrollmentInput
 from maeumnarae.repositories.shared._support import check_page, input_values, now_text, values
+
+
+class StudentSummary(InputModel):
+    id: int
+    name: str
+    nickname: str | None
+    gender: str | None
+    grade: int | None
+    classroom: str
+    status: str
 
 
 class StudentRepository:
@@ -113,6 +123,18 @@ class StudentRepository:
                 dict(search=search.strip(), grade=grade, limit=limit, offset=offset,
                      has_special_education_logs=has_special_education_logs)).fetchall()
             return [Student.model_validate(dict(row)) for row in rows]
+
+    def list_summaries(self, *, limit: int = 100, offset: int = 0,
+                       has_special_education_logs: bool = False) -> list[StudentSummary]:
+        check_page(limit, offset)
+        with self.database.session() as connection:
+            rows = connection.execute(
+                '''SELECT id, name, nickname, gender, grade, classroom, status FROM students
+                   WHERE (? = 0 OR EXISTS (
+                       SELECT 1 FROM special_education_logs WHERE student_id = students.id))
+                   ORDER BY grade IS NULL, grade, classroom, name, id LIMIT ? OFFSET ?''',
+                (has_special_education_logs, limit, offset))
+            return [StudentSummary.model_validate(dict(row)) for row in rows]
 
     def update(self, student_id: int, student: StudentInput) -> Student:
         """입력 필드 전체를 교체한다. 생성 시각과 ID는 보존한다."""

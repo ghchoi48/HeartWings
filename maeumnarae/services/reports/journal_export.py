@@ -182,7 +182,9 @@ def workbook_bytes(rows) -> bytes:
 
 
 def export_journals(database, options: ExportOptions) -> ExportResult:
-    rows, issues, counts = export_rows(JournalExportRepository(database).snapshot(), options)
+    snapshot = JournalExportRepository(database).snapshot(
+        start=options.start, end=options.end, status=options.status)
+    rows, issues, counts = export_rows(snapshot, options)
     return ExportResult(workbook_bytes(rows), len(rows), counts, issues)
 
 
@@ -218,7 +220,8 @@ def ledger_workbook_bytes(title, headers, rows, widths):
 
 
 def export_ledger(database, options: ExportOptions) -> LedgerExportResult:
-    snapshot = JournalExportRepository(database).snapshot(include_students=True)
+    snapshot = JournalExportRepository(database).snapshot(
+        start=options.start, end=options.end, status=options.status, include_students=True)
     rows, issues, counts = export_rows(snapshot, options, include_student_ids=True)
     linked_ids = {int(key.strip()) for row in rows for key in str(row[8] or '').split(',') if key.strip()}
     students = [(s['id'], s['grade'] if s.get('status', '재학') == '재학' else s['status'], s['classroom'], s['student_number'], s['gender'], s['name'])

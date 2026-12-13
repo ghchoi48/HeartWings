@@ -10,9 +10,7 @@ from maeumnarae.views.calendar.month_picker import month_picker
 from maeumnarae.core.database import DatabaseError
 from maeumnarae.repositories.calendar.calendar_repo import CalendarRepository
 from maeumnarae.services.calendar.calendar_dates import visible_days, event_dates, events_by_date, shift_month
-from maeumnarae.services.calendar.calendar_holidays import korean_holidays
-from maeumnarae.services.calendar.school_calendar import load_school_events
-from maeumnarae.services.calendar.google_calendar import load_google_events
+from maeumnarae.services.calendar.calendar_window import CalendarWindow
 from maeumnarae.views.calendar.google_calendar_editor import show_google_event
 from maeumnarae.views.calendar.calendar_event_editor import open_event_editor
 from maeumnarae.views.calendar.calendar_loading import calendar_refresh_button, set_calendar_refreshing
@@ -33,7 +31,9 @@ class CalendarWidget(BuiltinWidget):
 
     def __init__(self, context):
         super().__init__(context)
-        self.repository = CalendarRepository(context.home.database)
+        self.window = getattr(context, 'calendar_window', None) or CalendarWindow(CalendarRepository(context.home.database))
+        self.repository = self.window.repository
+        self.local_revision = None
         self.on_calendar = context.on_calendar
         self.on_open = context.on_open
         self.on_open_linked = context.on_open_linked
@@ -83,9 +83,11 @@ class CalendarWidget(BuiltinWidget):
         if not self.loading:
             await self.reload(force=True)
 
+    def can_display(self):
+        return self.is_active() and not self.body.is_deleted and not self.repository.database.is_locked
+
     async def refresh_periodically(self):
-        if (not self.is_active() or self.body.is_deleted or self.repository.database.is_locked
-                or self.loading or self.editor_open):
+        if not self.can_display() or self.loading or self.editor_open:
             return
         await self.reload(force=True)
 
@@ -105,56 +107,42 @@ class CalendarWidget(BuiltinWidget):
             self.render()
 
     async def reload(self, *, force=False):
-        if not self.is_active() or self.body.is_deleted or self.repository.database.is_locked:
+        if not self.can_display():
             return
         self.request += 1
         request = self.request
         self.loading = True
         set_calendar_refreshing(self.refresh_button, True)
         days = visible_days(self.anchor, 'month')
+        period = days[0], days[-1]
         self.add.disable()
-        try:
-            def load():
-                calendars = self.repository.list()
-                ids = [item.id for item in calendars if item.visible and item.source != 'holidays']
-                events = self.repository.events(days[0], days[-1], ids)
-                holidays = korean_holidays(days[0], days[-1]) if any(
-                    item.visible and item.source == 'holidays' for item in calendars) else {}
-                google_events, google_message = load_google_events(
-                    self.repository.database, calendars, days[0], days[-1], cache_only=True)
-                school, _ = load_school_events(
-                    self.repository.database, calendars, days[0], days[-1], cache_only=True)
-                return calendars, events, holidays, google_events + school, google_message
 
-            def current():
-                return (request == self.request and self.is_active()
-                        and not self.body.is_deleted and not self.repository.database.is_locked)
+        def current():
+            return request == self.request and self.can_display()
 
-            calendars, local, holidays, google, message = await run.io_bound(load)
-            if not current():
-                return
-            self.calendars = calendars
-            self.holidays = holidays
-            self.events = events_by_date(local + google, days)
+        def display(snapshot):
+            self.calendars, local, self.holidays, remote = snapshot
+            self.events = events_by_date(local + remote, days)
             self.render()
+
+        try:
+            loaded = await self.window.load(period, force=force)
+            if loaded is None or not current():
+                return
+            self.local_revision, snapshot = loaded
+            display(snapshot)
             self.body.props('aria-busy=false')
 
-            def refresh():
-                google, google_message = load_google_events(
-                    self.repository.database, calendars, days[0], days[-1], force)
-                school, school_message = load_school_events(
-                    self.repository.database, calendars, days[0], days[-1], force)
-                return google + school, ' · '.join(m for m in (school_message, google_message) if m)
-
-            remote, message = await run.io_bound(refresh)
-            if not current():
+            result = await self.window.refresh(period, loaded, force=force)
+            if result is None or not current():
                 return
-            self.events = events_by_date(local + remote, days)
+            self.local_revision, updated, message = result
+            if updated != snapshot:
+                display(updated)
             if message:
                 ui.notify(message, type='warning')
-            self.render()
         except DatabaseError as error:
-            if request == self.request and not self.body.is_deleted:
+            if current():
                 ui.notify(f'{error} · 새로고침을 눌러 다시 시도해 주세요.', type='negative')
         finally:
             if request == self.request:
@@ -177,8 +165,7 @@ class CalendarWidget(BuiltinWidget):
         self.month.configure(self.anchor, self.selected, markers=markers)
         entries = sorted(self.events.get(self.selected, []), key=lambda e: (not e.all_day, e.starts_at, e.source, e.id))
         agenda = [(e, e.starts_at + timedelta(minutes=e.duration_minutes) <= now) for e in entries]
-        snapshot = (self.selected, self.today_date, self.holidays.get(self.selected),
-                    [(e.model_dump(), ended) for e, ended in agenda])
+        snapshot = (self.selected, self.today_date, self.holidays.get(self.selected), agenda)
         if self._agenda_snapshot != snapshot:
             self._agenda_region.clear()
             with self._agenda_region:
@@ -202,16 +189,44 @@ class CalendarWidget(BuiltinWidget):
                     render_event_icons(entry)
 
     async def open_event(self, entry):
-        if entry.source == 'google_ics':
-            show_google_event(entry)
-        elif entry.source == 'neis':
-            show_school_event(entry)
-        elif entry.source == 'custom':
-            await self.edit(entry)
-        elif entry.source == 'counseling' and self.on_open:
-            await self.on_open(entry.id)
+        day, request = self.selected, self.request
+
+        def current():
+            return (self.can_display() and request == self.request and day == self.selected
+                    and entry in self.events.get(day, ()))
+
+        if not current():
+            return
+        revision = self.repository.database.shared_write_revision
+        target = entry
+        try:
+            if entry.source in ('custom', 'google_ics', 'neis'):
+                target = await run.io_bound(self.window.event_detail, entry)
+            elif revision != self.local_revision:
+                # 일지는 기존 편집기가 읽는다. DB가 바뀌었을 때만 선택일 요약을 재확인한다.
+                _, summaries, _ = await run.io_bound(self.repository.local_period, day, day)
+                if entry not in summaries:
+                    target = None
+        except DatabaseError as error:
+            if current():
+                ui.notify(str(error), type='negative')
+            return
+        if not current():
+            return
+        if target is None or revision != self.repository.database.shared_write_revision:
+            ui.notify('일정이 변경되었거나 삭제되었습니다.', type='warning')
+            await self.reload()
+            return
+        if target.source == 'google_ics':
+            show_google_event(target)
+        elif target.source == 'neis':
+            show_school_event(target)
+        elif target.source == 'custom':
+            await self.edit(target)
+        elif target.source == 'counseling' and self.on_open:
+            await self.on_open(target.id)
         elif self.on_open_linked:
-            await self.on_open_linked(entry)
+            await self.on_open_linked(target)
 
     async def edit(self, entry=None):
         if self.editor_open or self.loading or self.body.is_deleted:

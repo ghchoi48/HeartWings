@@ -293,8 +293,9 @@ def register_page(path: Path, *, native_window: bool = False, keyslots: bool = T
         ui.context.client.content.classes('bg-slate-50')
         root = ui.column().classes('app-content w-full flex-1 min-h-0 flex-nowrap overflow-auto bg-slate-50')
 
-        def start(database):
+        def start(database, header_title: str, counselor_name: str):
             root.clear()
+            school_heading.set_text(header_title)
 
             async def lock_database():
                 from maeumnarae.views.journals.attachment_preview import close_previews
@@ -306,10 +307,8 @@ def register_page(path: Path, *, native_window: bool = False, keyslots: bool = T
 
             AppLayout(StudentRepository(database), CounselingRepository(database),
                       ReportingRepository(database), on_lock=lock_database,
-                      display=display,
-                      on_school_change=lambda settings: school_heading.set_text(
-                          settings.header_title,
-                      )).build(root, drawer, header)
+                      display=display, counselor_name=counselor_name,
+                      on_header_change=school_heading.set_text).build(root, drawer, header)
             drawer.set_visibility(True)
             drawer.show()
             sidebar_toggle.set_visibility(True)
@@ -383,7 +382,7 @@ def register_page(path: Path, *, native_window: bool = False, keyslots: bool = T
                                 with root:
                                     OnboardingView(path, start, opened, step, settings, header=header).build()
                             else:
-                                start(opened)
+                                start(opened, settings.header_title, settings.counselor_name)
 
                         if database.uses_keyslots:
                             enter(database)

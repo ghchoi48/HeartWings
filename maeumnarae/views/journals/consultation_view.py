@@ -82,7 +82,7 @@ class ConsultationView:
         try:
             teachers = []
             while True:
-                batch = await run.io_bound(self.teachers.list, limit=1000, offset=len(teachers),
+                batch = await run.io_bound(self.teachers.list_summaries, limit=1000, offset=len(teachers),
                                            exclude_transferred=self.exclude_transferred)
                 if request != self.list_request:
                     return

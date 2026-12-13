@@ -230,65 +230,65 @@ class SecurityPageTests(unittest.IsolatedAsyncioTestCase):
         from maeumnarae.core import recovery_pdf
         from maeumnarae.views.settings.recovery_settings_view import build_recovery_settings
 
-        with TemporaryDirectory() as folder:
-            root = Path(folder)
-            password = 'synthetic settings password'
-            db = live.open_live_database(password, root / 'live.db', create=True)
-            self.addCleanup(db.lock)
-            window = AsyncMock()
-            existing = root / 'old.pdf'
-            existing.write_bytes(b'existing')
-            window.create_file_dialog.side_effect = [
-                None, str(existing), str(root / 'issued'), (str(root / 'copy.pdf'),)]
-            async with user_simulation() as user:
-                @ui.page('/')
-                def page():
-                    with patch.object(app.native, 'main_window', window):
-                        build_recovery_settings(db)
+        folder = self.enterContext(TemporaryDirectory())
+        root = Path(folder)
+        password = 'synthetic settings password'
+        db = live.open_live_database(password, root / 'live.db', create=True)
+        self.addCleanup(db.lock)
+        window = AsyncMock()
+        existing = root / 'old.pdf'
+        existing.write_bytes(b'existing')
+        window.create_file_dialog.side_effect = [
+            None, str(existing), str(root / 'issued'), (str(root / 'copy.pdf'),)]
+        async with user_simulation() as user:
+            @ui.page('/')
+            def page():
+                with patch.object(app.native, 'main_window', window):
+                    build_recovery_settings(db)
 
-                client = await user.open('/')
-                dialog = next(e for e in client.elements.values() if isinstance(e, ui.dialog))
-                submit = next(e for e in dialog.descendants() if isinstance(e, ui.button) and e.text == '확인')
-                submit.mark('submit-recovery')
+            client = await user.open('/')
+            dialog = next(e for e in client.elements.values() if isinstance(e, ui.dialog))
+            submit = next(e for e in dialog.descendants() if isinstance(e, ui.button) and e.text == '확인')
+            submit.mark('submit-recovery')
 
-                async def submit_and_wait():
-                    user.find(marker='submit-recovery').click()
-                    await asyncio.sleep(0)
-                    for _ in range(200):
-                        if submit.enabled:
-                            return
-                        await asyncio.sleep(.025)
-                    self.fail('복구 키 작업이 끝나지 않았습니다.')
+            async def submit_and_wait():
+                user.find(marker='submit-recovery').click()
+                await asyncio.sleep(0)
+                for _ in range(200):
+                    if submit.enabled:
+                        return
+                    await asyncio.sleep(.025)
+                self.fail('복구 키 작업이 끝나지 않았습니다.')
 
-                user.find(kind=ui.button, content='복구 키 만들기').click()
-                user.find(kind=ui.input, content='현재 비밀번호').type(password)
-                with patch.object(ui.download, 'content') as download:
-                    with patch.object(recovery_pdf, 'create', return_value=None):
-                        await submit_and_wait()
-                    window.create_file_dialog.assert_not_called()
-                    self.assertTrue(user.notify.contains('복구 키 PDF 생성을 다시 시도해 주세요.'))
-                    for _ in range(2):
-                        await submit_and_wait()
-                        self.assertEqual(submit.text, '복구 키 PDF 받기')
-                        self.assertFalse(db.has_recovery_key)
-                        self.assertFalse(user.notify.contains('복구 키 PDF를 저장했습니다.'))
-                    self.assertEqual(existing.read_bytes(), b'existing')
+            user.find(kind=ui.button, content='복구 키 만들기').click()
+            user.find(kind=ui.input, content='현재 비밀번호').type(password)
+            with patch.object(ui.download, 'content') as download:
+                with patch.object(recovery_pdf, 'create', return_value=None):
                     await submit_and_wait()
-                    self.assertTrue((root / 'issued.pdf').read_bytes().startswith(b'%PDF-'))
-                    self.assertEqual(submit.text, '보관 확인 및 등록')
+                window.create_file_dialog.assert_not_called()
+                self.assertTrue(user.notify.contains('복구 키 PDF 생성을 다시 시도해 주세요.'))
+                for _ in range(2):
                     await submit_and_wait()
+                    self.assertEqual(submit.text, '복구 키 PDF 받기')
                     self.assertFalse(db.has_recovery_key)
-                    self.assertTrue(user.notify.contains('PDF에 표시된 복구 키를 입력해 주세요.'))
-                    code = next(e.text for e in dialog.descendants()
-                                if isinstance(e, ui.label) and len(e.text.split('-')) == 14)
-                    user.find(kind=ui.input, content='기록한 복구 키').type(code)
-                    await submit_and_wait()
-                    self.assertTrue(db.has_recovery_key)
-                    user.find('등록한 복구 키 관리').click()
-                    user.find(kind=ui.button, content='복구 키 PDF 저장').click()
-                    user.find(kind=ui.input, content='보관한 복구 키').type(code)
-                    await submit_and_wait()
-                    self.assertTrue((root / 'copy.pdf').read_bytes().startswith(b'%PDF-'))
-                    self.assertFalse(user.notify.contains('복구 키 PDF 다운로드를 요청했습니다.'))
-                    download.assert_not_called()
-                client.delete()
+                    self.assertFalse(user.notify.contains('복구 키 PDF를 저장했습니다.'))
+                self.assertEqual(existing.read_bytes(), b'existing')
+                await submit_and_wait()
+                self.assertTrue((root / 'issued.pdf').read_bytes().startswith(b'%PDF-'))
+                self.assertEqual(submit.text, '보관 확인 및 등록')
+                await submit_and_wait()
+                self.assertFalse(db.has_recovery_key)
+                self.assertTrue(user.notify.contains('PDF에 표시된 복구 키를 입력해 주세요.'))
+                code = next(e.text for e in dialog.descendants()
+                            if isinstance(e, ui.label) and len(e.text.split('-')) == 14)
+                user.find(kind=ui.input, content='기록한 복구 키').type(code)
+                await submit_and_wait()
+                self.assertTrue(db.has_recovery_key)
+                user.find('등록한 복구 키 관리').click()
+                user.find(kind=ui.button, content='복구 키 PDF 저장').click()
+                user.find(kind=ui.input, content='보관한 복구 키').type(code)
+                await submit_and_wait()
+                self.assertTrue((root / 'copy.pdf').read_bytes().startswith(b'%PDF-'))
+                self.assertFalse(user.notify.contains('복구 키 PDF 다운로드를 요청했습니다.'))
+                download.assert_not_called()
+            client.delete()

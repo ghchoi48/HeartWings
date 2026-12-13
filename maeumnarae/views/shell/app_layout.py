@@ -1,6 +1,6 @@
 """사이드바와 클라이언트별 화면 전환. 화면 인스턴스를 유지해 검색 상태를 보존한다."""
 
-from nicegui import run, ui
+from nicegui import background_tasks, run, ui
 from collections.abc import Awaitable, Callable
 
 from maeumnarae.core.dates import today_kst
@@ -31,7 +31,6 @@ from maeumnarae.views.shell.auto_lock import AutoLock
 from maeumnarae.views.shell.automatic_backup import AutomaticBackupMonitor
 from maeumnarae.views.reports.journal_print_view import invalidate_prints
 from maeumnarae.core.settings_store import SettingsStore
-from maeumnarae.core.models import SchoolSettings
 from maeumnarae.repositories.settings.school_settings_repo import SchoolSettingsRepository
 
 
@@ -41,7 +40,7 @@ class AppLayout:
     def __init__(self, students: StudentRepository, counseling: CounselingRepository, reporting: ReportingRepository,
                  on_lock: Callable[[], Awaitable[None]] | None = None,
                  display: DisplaySettings | None = None,
-                 on_school_change: Callable[[SchoolSettings], None] | None = None):
+                 *, counselor_name: str = '', on_header_change: Callable[[str], None] | None = None):
         self.students = students
         self.counseling = counseling
         self.transcripts = TranscriptView(students.database, lambda: self.navigate('transcripts'), self.open_journal)
@@ -49,7 +48,8 @@ class AppLayout:
         self.on_lock = on_lock
         self.display = display
         self.auto_lock = AutoLock(display.store if display else SettingsStore(None), self.lock_database)
-        self.on_school_change = on_school_change
+        self.counselor_name = counselor_name
+        self.on_header_change = on_header_change
         self.school = SchoolSettingsRepository(students.database)
         self.active_page = 'home'
         self.student_view: StudentView | None = None
@@ -59,6 +59,7 @@ class AppLayout:
         self.calendar_repository = CalendarRepository(reporting.database)
         self.calendar_window = CalendarWindow(self.calendar_repository)
         self.statistics_view: StatisticsView | None = None
+        self.refresh_settings: Callable[[], Awaitable[None]] | None = None
         self.consultation_view: ConsultationView | None = None
         self.special_education_view: SpecialEducationView | None = None
         self.education_event_view: EducationEventView | None = None
@@ -103,11 +104,12 @@ class AppLayout:
                 self.home_view = HomeView(HomeRepository(self.students.database,
                                                           self.display.store if self.display else None),
                                           TeacherRepository(self.students.database),
-                                          lambda: self.navigate('students'), school=self.school,
+                                          lambda: self.navigate('students'),
+                                          calendar_window=self.calendar_window,
                                           on_calendar=lambda: self.navigate('calendar'),
                                           is_active=lambda: self.active_page == 'home',
                                           on_open_schedule=self.open_schedule, on_open_linked=self.open_linked_schedule)
-                self.home_view.build()
+                self.home_view.build(self.counselor_name)
             self.panels['students'] = ui.column().classes('w-full')
             self.panels['counseling'] = ui.column().classes('w-full')
             self.panels['groups'] = ui.column().classes('w-full')
@@ -115,14 +117,9 @@ class AppLayout:
             self.panels['consultation'] = ui.column().classes('w-full')
             self.panels['education_events'] = ui.column().classes('w-full')
             self.panels['settings'] = ui.column().classes('w-full')
-            with self.panels['settings']:
-                self.refresh_settings = build_settings(
-                    self.display, self.school, self.students.database, self.on_school_change,
-                    self.refresh_roster, auto_lock=self.auto_lock)
             self.panels['calendar'] = ui.column().classes('w-full')
             self.panels['transcripts'] = ui.column().classes('w-full')
-            with self.panels['transcripts']:
-                self.transcripts.build()
+            self.transcripts.panel = self.panels['transcripts']
             self.panels['statistics'] = ui.column().classes('w-full')
             for name, panel in self.panels.items():
                 if name not in ('home', 'settings', 'statistics', 'calendar'):
@@ -136,12 +133,20 @@ class AppLayout:
             self.automatic_backup = AutomaticBackupMonitor(self.students.database)
             self.automatic_backup.install()
 
+    def school_saved(self, header_title: str, counselor_name: str) -> None:
+        self.counselor_name = counselor_name
+        self.home_view.set_counselor_name(counselor_name)
+        if self.on_header_change is not None:
+            self.on_header_change(header_title)
+
     def prepare_calendar(self) -> None:
         self.calendar_window.prepare(self.calendar_view.anchor if self.calendar_view else today_kst())
 
     async def lock_database(self) -> None:
         self.automatic_backup.stop()
         try:
+            self.active_page = 'locked'
+            self.panels['settings'].clear()
             await self.clear_transcripts()
             self.calendar_window.stop()
             invalidate_prints(self.panels['home'].client)
@@ -210,10 +215,14 @@ class AppLayout:
             self.refreshing_students = False
 
     def navigate(self, page: str) -> None:
-        """화면을 다시 만들지 않고 전환한다. 학생 화면은 최초 진입 시에만 생성한다."""
+        """최초 진입 시 생성한 화면을 유지하며 전환한다."""
+        if self.active_page == 'locked':
+            return
         invalidate_prints(self.panels['home'].client)
         if page not in self.panels:
             raise ValueError(f'지원하지 않는 화면: {page}')
+        if page == 'transcripts' and self.transcripts.table is None:
+            self.transcripts.build()
         if page == 'students' and self.student_view is None:
             with self.panels['students']:
                 self.student_view = StudentView(self.students, self.counseling, self.school, self.open_student_counseling)
@@ -277,13 +286,19 @@ class AppLayout:
             with self.panels['statistics']:
                 self.statistics_view = StatisticsView(self.reporting, self.display)
                 self.statistics_view.build()
+        previous_page = self.active_page
         self.active_page = page
-        if page == 'settings':
-            with self.panels['settings']:
-                ui.timer(0, self.refresh_settings, once=True)
         self.home_view.update_widgets()
         for name, panel in self.panels.items():
             panel.set_visibility(name == page)
+        if page == 'settings' and previous_page != page:
+            if self.refresh_settings is None:
+                with self.panels['settings']:
+                    self.refresh_settings = build_settings(
+                        self.display, self.school, self.students.database, self.school_saved,
+                        self.refresh_roster, auto_lock=self.auto_lock, is_active=lambda: self.active_page == 'settings')
+            else:
+                background_tasks.create(self.refresh_settings(), context=self.panels['settings'])
         for name, button in self.buttons.items():
             if name == page:
                 button.classes(add='bg-primary font-bold')

@@ -21,6 +21,8 @@ class YearPreparationView:
         self.is_busy, self.set_busy = is_busy, set_busy
         self.on_imported = on_imported
         self.draft = None
+        self._review_entries = []
+        self._error_count = 0
         self.fix_errors_button = None
         self.review_editor = None
         self.review_card = None
@@ -100,10 +102,11 @@ class YearPreparationView:
         self.workspace.apply_busy(value)
         for control in (self.year, self.download, self.upload, self.cancel):
             control.set_enabled(not value)
-        errors = self.draft is not None and any(e['error'] for e in self.draft.validate())
-        self.save_button.set_enabled(not value and self.draft is not None and not errors)
-        if self.fix_errors_button is not None:
-            self.fix_errors_button.set_enabled(not value and bool(errors))
+        self._update_review_buttons(value)
+
+    def _update_review_buttons(self, busy):
+        self.save_button.set_enabled(not busy and self.draft is not None and not self._error_count)
+        self.fix_errors_button.set_enabled(not busy and bool(self._error_count))
 
     def clear(self):
         if self.is_busy() or not self.workspace.review.visible:
@@ -123,10 +126,13 @@ class YearPreparationView:
 
     def reset_file(self):
         self.draft = None
+        self._review_entries = []
+        self._error_count = 0
+        self.summary.text = ''
+        self.filename.text = ''
+        self.error.text = ''
         self.table.rows = []
-        self.save_button.disable()
-        if self.fix_errors_button is not None:
-            self.fix_errors_button.disable()
+        self._update_review_buttons(self.is_busy())
         self.upload.reset()
         self.message.text = ''
 
@@ -151,19 +157,21 @@ class YearPreparationView:
             if self.year.value is None or self.year.value != int(self.year.value):
                 raise ValueError('기준 학년도를 정수로 입력하세요.')
             content = await event.file.read()
-            self.draft = await run.io_bound(self.repository.preview, content, self.kind, int(self.year.value))
-            actions = sorted({e['action'] for e in self.draft.entries()} | set(ENROLLMENT_STATUSES) | {'신규', '진급', '갱신', '전출', '미해결'})
-            self.action.set_options(['전체', *actions], value='전체')
+            draft = await run.io_bound(self.repository.preview, content, self.kind, int(self.year.value))
+            entries = draft.validate()
+            actions = {e['action'] for e in entries} | set(ENROLLMENT_STATUSES) | {'신규', '진급', '갱신', '전출', '미해결'}
+            if self.kind == 'students':
+                actions.add('유예')
+            self.action.set_options(['전체', *sorted(actions)], value='전체')
             self.search.value = ''
             self.unresolved.value = False
             self.error.text = ''
-            self.refresh()
+            self._set_review(draft, entries)
             self.message.text = ''
             self.filename.text = event.file.name
             self.workspace.show(self.workspace.stage + 1)
         except (DatabaseError, ValueError, OSError) as error:
-            self.draft = None
-            self.upload.reset()
+            self.reset_file()
             self.message.text = f'{error} 파일을 확인한 뒤 다시 선택해 주세요.'
         finally:
             self.set_busy(False)
@@ -178,34 +186,39 @@ class YearPreparationView:
         classroom = f" {value['classroom']}반" if value.get('classroom') else ''
         return f"{name}{value.get('school_year', '')}년 {grade}{classroom} / {value.get('student_number') or '번호 없음'} / {value.get('status', '')} / 생년월일 {value.get('birth_date') or '미입력'}"
 
+    def _set_review(self, draft, entries):
+        self.draft = draft
+        self._review_entries = entries
+        counts = Counter(e['action'] for e in entries)
+        self._error_count = sum(bool(e['error']) for e in entries)
+        self.summary.text = (
+            f'{draft.base_year} → {draft.target_year}학년도 · 전체 {len(entries):,}명 · 오류·미해결 {self._error_count:,}명 · '
+            + ' / '.join(f'{k} {v}명' for k, v in counts.items())
+        )
+        self._update_review_buttons(self.is_busy())
+        self.refresh()
+
     def refresh(self):
         if self.draft is None:
             return
-        entries = self.draft.validate()
-        counts = Counter(e['action'] for e in entries)
-        errors = sum(bool(e['error']) for e in entries)
-        self.summary.text = f'{self.draft.base_year} → {self.draft.target_year}학년도 · 전체 {len(entries):,}명 · 오류·미해결 {errors:,}명 · ' + ' / '.join(f'{k} {v}명' for k, v in counts.items())
         query = (self.search.value or '').strip()
         self.table.rows = [dict(key=e['key'], name=e['value']['name'], before=self.describe(e['before'], include_name=False),
                                after=self.describe(e['value'], include_name=False), action=e['action'], error=e['error'])
-                            for e in entries if (not query or query in e['value']['name'] or query in e['before'].get('name', ''))
+                            for e in self._review_entries if (not query or query in e['value']['name'] or query in e['before'].get('name', ''))
                             and (self.action.value == '전체' or self.action.value == e['action'])
                             and (not self.unresolved.value or e['error'])]
-        self.save_button.set_enabled(not errors and not self.is_busy())
-        if self.fix_errors_button is not None:
-            self.fix_errors_button.set_enabled(bool(errors) and not self.is_busy())
 
     def edit_first_error(self):
         if self.is_busy() or self.draft is None:
             return
-        first = next((entry for entry in self.draft.validate() if entry['error']), None)
+        first = next((entry for entry in self._review_entries if entry['error']), None)
         if first is not None:
             self.edit(first['key'])
 
     def edit(self, key):
         if self.is_busy() or self.draft is None:
             return
-        entry = next(e for e in self.draft.entries() if e['key'] == key)
+        entry = next(e for e in self._review_entries if e['key'] == key)
         row = next((r for r in self.draft.rows if r.key == key), None)
         if self.kind == 'students' and row and not row.confirmed:
             linked = {r.person_id for r in self.draft.rows}
@@ -219,8 +232,6 @@ class YearPreparationView:
         teacher_before_fields = {}
         selected = replacement = target = None
         next_key = None
-        if reverse:
-            entry['before'].update(self.draft.enrollments[(entry['person_id'], self.draft.base_year)])
         width = 'max-w-6xl' if side_by_side else 'max-w-2xl'
         continuing = self.review_editor is not None and not self.review_editor.is_deleted
         self.table.selected = [{'key': key}]
@@ -267,7 +278,7 @@ class YearPreparationView:
                             ui.label('연결할 학생을 선택하고 정보를 확인하세요.' if reverse else '업로드한 교사 정보를 확인하고 수정하세요.').classes('text-sm text-slate-500')
             with ui.column().classes('w-full gap-3') as before_info:
                 if reverse:
-                    before = entry['before']
+                    before = {**entry['before'], **self.draft.enrollments[(entry['person_id'], self.draft.base_year)]}
                     for group in [
                         [('name', '이름'), ('nickname', '별명'), ('gender', '성별')],
                         [('school_year', '학년도'), ('grade', '학년'), ('classroom', '반'), ('student_number', '번호')],
@@ -317,8 +328,8 @@ class YearPreparationView:
                         def retain():
                             nonlocal next_key
                             self.draft.retain(entry['person_id'])
-                            self.refresh()
                             entries = self.draft.validate()
+                            self._set_review(self.draft, entries)
                             index = next((i for i, item in enumerate(entries) if item['key'] == key), -1)
                             next_key = next((item['key'] for item in entries[index + 1:] + entries[:index + 1]
                                              if item['error']), None)
@@ -427,8 +438,7 @@ class YearPreparationView:
                 if current and current['error']:
                     error_label.text = current['error']
                     return
-                self.draft = draft
-                self.refresh()
+                self._set_review(draft, entries)
                 index = next((i for i, e in enumerate(entries) if e['key'] == edit_key), -1)
                 next_key = next((e['key'] for e in entries[index + 1:] + entries[:index + 1] if e['error']), None)
                 advance()
@@ -451,9 +461,7 @@ class YearPreparationView:
         try:
             count = await run.io_bound(self.repository.save, self.draft)
             target_year = self.draft.target_year
-            self.draft = None
-            self.table.rows = []
-            self.upload.reset()
+            self.reset_file()
             self.workspace.finish(f'{target_year}학년도 {TITLES[self.kind]} {count:,}명의 명부를 확정했습니다.')
             succeeded = True
         except (DatabaseError, ValueError) as error:

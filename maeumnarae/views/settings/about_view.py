@@ -2,7 +2,10 @@
 
 from nicegui import ui
 
-from maeumnarae.core.program_info import AUTHOR, GITHUB_URL, PROGRAM_NAME, PROGRAM_VERSION, program_license, third_party_notices, third_party_source
+from maeumnarae.core.program_info import (
+    AUTHOR, GITHUB_URL, PROGRAM_NAME, PROGRAM_VERSION, program_license,
+    third_party_notice_list, third_party_notice_text, third_party_source,
+)
 from maeumnarae.views.settings.update_history import show_update_history
 
 
@@ -11,6 +14,47 @@ def license_text(text: str) -> None:
     ui.label(text).classes(
         'w-full whitespace-pre-wrap break-words font-mono text-sm text-slate-700'
     )
+
+
+def _build_notice(notice: dict[str, str]) -> None:
+    heading = notice['name']
+    if notice.get('version'):
+        heading += f" {notice['version']}"
+    if notice.get('license'):
+        heading += f" · {notice['license']}"
+    expanded = ui.expansion(heading).classes('w-full')
+    loaded = False
+
+    def load_notice(event) -> None:
+        nonlocal loaded
+        if not event.value or loaded:
+            return
+        text = third_party_notice_text(notice)
+        with expanded:
+            if notice.get('license'):
+                ui.label(notice['license']).classes('font-semibold text-slate-700')
+            if notice.get('source'):
+                ui.link('공식 사이트', notice['source'], new_tab=True)
+            if notice.get('note'):
+                ui.label(notice['note']).classes('text-sm text-slate-500')
+            if notice.get('license_source'):
+                ui.link('라이선스 원문 출처', notice['license_source'], new_tab=True)
+            if notice.get('source_archive'):
+                ui.link('고지 버전의 원본 소스 다운로드', notice['source_archive'], new_tab=True)
+            if notice.get('source_file'):
+                source_file = notice['source_file']
+                ui.button('동봉된 원본 소스 저장', icon='download',
+                          on_click=lambda path=source_file: ui.download.content(
+                              third_party_source(path), path.rsplit('/', 1)[-1],
+                              media_type='application/gzip'))
+            if text:
+                with ui.column().classes('w-full max-h-96 overflow-auto'):
+                    license_text(text)
+            else:
+                ui.label('라이선스 고지를 준비 중입니다.').classes('text-sm text-slate-500')
+        loaded = True
+
+    expanded.on_value_change(load_notice)
 
 
 def build_about() -> None:
@@ -33,34 +77,8 @@ def build_about() -> None:
     ui.label('오픈소스 라이선스').classes('text-lg font-bold text-slate-800')
     ui.label('마음나래 자체 코드는 MIT 라이선스로 제공됩니다. 포함된 라이브러리와 폰트에는 각각의 라이선스가 적용됩니다.').classes('text-sm text-slate-500')
     ui.label('항목을 펼치면 저작권 고지, 라이선스 전문과 제공된 소스 링크를 확인할 수 있습니다.').classes('text-sm text-slate-500')
-    notices = third_party_notices()
+    notices = third_party_notice_list()
     for category, title in (('libraries', '라이브러리'), ('fonts', '폰트')):
         with ui.expansion(title, icon='description', value=False).classes('w-full'):
             for notice in notices[category]:
-                heading = notice['name']
-                if notice.get('version'):
-                    heading += f" {notice['version']}"
-                if notice.get('license'):
-                    heading += f" · {notice['license']}"
-                with ui.expansion(heading).classes('w-full'):
-                    if notice.get('license'):
-                        ui.label(notice['license']).classes('font-semibold text-slate-700')
-                    if notice.get('source'):
-                        ui.link('공식 사이트', notice['source'], new_tab=True)
-                    if notice.get('note'):
-                        ui.label(notice['note']).classes('text-sm text-slate-500')
-                    if notice.get('license_source'):
-                        ui.link('라이선스 원문 출처', notice['license_source'], new_tab=True)
-                    if notice.get('source_archive'):
-                        ui.link('고지 버전의 원본 소스 다운로드', notice['source_archive'], new_tab=True)
-                    if notice.get('source_file'):
-                        source_file = notice['source_file']
-                        ui.button('동봉된 원본 소스 저장', icon='download',
-                                  on_click=lambda path=source_file: ui.download.content(
-                                      third_party_source(path), path.rsplit('/', 1)[-1],
-                                      media_type='application/gzip'))
-                    if notice['text']:
-                        with ui.column().classes('w-full max-h-96 overflow-auto'):
-                            license_text(notice['text'])
-                    else:
-                        ui.label('라이선스 고지를 준비 중입니다.').classes('text-sm text-slate-500')
+                _build_notice(notice)

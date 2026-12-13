@@ -1,8 +1,9 @@
 """로컬 전체 DB 백업 목록과 명시적인 내보내기·삭제."""
 
+from dataclasses import dataclass
 from subprocess import SubprocessError
 
-from nicegui import run, ui
+from nicegui import background_tasks, run, ui
 
 from maeumnarae.core.desktop import open_folder
 
@@ -22,8 +23,39 @@ from maeumnarae.services.data_management.automatic_backup import (
 )
 
 
+@dataclass
+class _History:
+    automatic: dict | None
+    automatic_error: str
+    failure: dict | None
+    items: list[dict] | None
+    list_error: str
+
+
+def _read_history(database, generation, blocking):
+    with database.session_guard(blocking=blocking) as acquired:
+        if not acquired or database.is_locked or database.session_generation != generation:
+            return None
+        try:
+            automatic = automatic_backup_state(database)
+            automatic_error = automatic.get('last_error') or getattr(database._state, 'automatic_backup_error', '')
+        except DatabaseError as error:
+            automatic, automatic_error = None, str(error)
+        attempt = backup_status(database).get('last_attempt')
+        failure = attempt if isinstance(attempt, dict) and attempt.get('success') is False else None
+        try:
+            items, list_error = list_backups(database), ''
+        except DatabaseError as error:
+            items, list_error = None, str(error)
+        return _History(automatic, automatic_error, failure, items, list_error)
+
+
 class BackupHistoryView:
-    def __init__(self, database, is_busy, set_busy, on_restore=None, on_backup=None):
+    def __init__(self, database, is_busy, set_busy, on_restore=None, on_backup=None, *, active_visit=lambda: 0):
+        self.active_visit = active_visit
+        self._request = None
+        self._refresh_pending = False
+        self._history = None
         self.on_backup = on_backup
         self.on_restore = on_restore
         self.database = database
@@ -31,11 +63,18 @@ class BackupHistoryView:
         self.set_busy = set_busy
         self.controls = []
         self.expanded_backups = set()
+        self.unknown_expanded = False
         self.syncing_settings = False
         self.saving_settings = False
         self.pending_settings = None
 
     def apply_busy(self, value):
+        if value and self._request is not None:
+            self._refresh_pending = True
+            self._request = None
+        elif not value and self._refresh_pending:
+            self._refresh_pending = False
+            self.render()
         for control in self.controls:
             control.set_enabled(not value)
         if hasattr(self, 'retry_automatic'):
@@ -55,13 +94,8 @@ class BackupHistoryView:
                     self.open_folder_button = ui.button('백업 폴더 열기', icon='folder_open',
                                                        on_click=self.open_backup_folder).props('flat dense')
             ui.label('백업을 골라 내보내세요. 다운로드한 파일을 USB나 외장 장치에 옮겨 보관할 수 있습니다.').classes('text-sm text-slate-500')
-            try:
-                settings = automatic_backup_state(self.database)
-            except DatabaseError as error:
-                settings = {'enabled': True, 'retain': DEFAULT_RETAIN}
-                ui.label(str(error)).classes('text-sm text-red-700')
-            self.saved_automatic_enabled = settings['enabled']
-            self.saved_automatic_retain = settings['retain']
+            self.saved_automatic_enabled = True
+            self.saved_automatic_retain = DEFAULT_RETAIN
             with ui.expansion('자동 백업 설정').classes('w-full border border-slate-200 rounded-lg') as self.automatic_settings:
                 with self.automatic_settings.add_slot('header'):
                     with ui.item_section().props('avatar'):
@@ -69,33 +103,32 @@ class BackupHistoryView:
                     with ui.item_section():
                         with ui.row().classes('items-center gap-2'):
                             ui.label('자동 백업 설정')
-                            self.automatic_status = ui.badge('사용 중' if settings['enabled'] else '꺼짐',
-                                                             color='primary' if settings['enabled'] else 'grey').props('rounded')
-                        self.automatic_last_success = ui.label(
-                            f"최근 자동 백업: {backup_time(settings.get('last_success'))}"
-                        ).classes('text-sm text-slate-500')
+                            self.automatic_status = ui.badge().props('rounded')
+                        self.automatic_last_success = ui.label().classes('text-sm text-slate-500')
                 if self.database.uses_keyslots:
                     ui.label('자동·복원 전 백업은 생성 당시 마음나래 복구 키로 열 수 있습니다. '
                              '키를 백업과 따로 보관하고 재발급 전의 키도 보존하세요. '
                              '복구 키를 등록하지 않으면 자동 백업과 기존 자료 복원이 중단됩니다.').classes('text-sm')
                 else:
                     ui.label('자동·복원 전 백업을 열려면 백업 당시 마음나래 비밀번호가 필요합니다.').classes('text-sm')
-                self.automatic_enabled = ui.switch('자동 백업 사용', value=settings['enabled'])
+                self.automatic_enabled = ui.switch('자동 백업 사용', value=self.saved_automatic_enabled)
                 self.automatic_retain = ui.select(list(range(1, MAX_RETAIN + 1)),
-                                                  value=settings['retain'], label='보관할 자동 백업 개수').props('outlined').classes('w-full max-w-sm')
+                                                  value=self.saved_automatic_retain, label='보관할 자동 백업 개수').props('outlined').classes('w-full max-w-sm')
                 ui.label('설정은 변경 즉시 저장됩니다. DB를 연 동안 변경이 있으면 하루 한 번 백업합니다. 실패 시 15분 후 재시도합니다. '
                          '새 백업 저장·검증 후 자동 백업만 정리하며, 수동·업데이트 전·복원 전 백업은 보존합니다.').classes('text-sm text-slate-500')
                 with ui.row().classes('gap-2'):
                     self.retry_automatic = ui.button('자동 백업 확인·재시도', icon='refresh', on_click=self.retry).props('outline')
+            self.automatic_settings.set_visibility(False)
             self.setting_controls = [self.automatic_enabled, self.automatic_retain,
                                      self.retry_automatic]
             self.automatic_enabled.on_value_change(self.settings_changed)
             self.automatic_retain.on_value_change(self.settings_changed)
             self.progress = BackupProgress(self.is_busy, self.set_busy, cancel_text='내보내기 취소', hide_idle=True)
+            self.messages = ui.column().classes('w-full gap-3')
             self.body = ui.column().classes('w-full gap-3')
         self.controls = [self.refresh_button, self.open_folder_button, *self.setting_controls]
         self.render()
-        ui.timer(60, self.refresh)
+        ui.timer(60, self.poll, immediate=False)
 
     @property
     def disposed(self):
@@ -108,40 +141,76 @@ class BackupHistoryView:
         self.automatic_status.props('color=primary' if enabled else 'color=grey')
 
     def render(self):
-        # 백업 스레드가 쓰기 잠금을 가진 동안 UI 이벤트 루프를 막지 않는다.
-        with self.database.session_guard(blocking=False) as acquired:
-            if acquired:
-                self._render()
+        """동기식 작업 완료 콜백에서도 이전 조회를 무효화하고 바로 갱신한다."""
+        self._request = None
+        if self.disposed or self.active_visit() is None or self.database.is_locked:
+            return
+        if self.is_busy():
+            self._refresh_pending = True
+            return
+        background_tasks.create(self.refresh(), context=self.body)
 
-    def _render(self):
-        self.body.clear()
-        self.controls = [self.refresh_button, self.open_folder_button, *self.setting_controls]
-        with self.body:
-            try:
-                automatic = automatic_backup_state(self.database)
-                self.saved_automatic_enabled = automatic['enabled']
-                self.saved_automatic_retain = automatic['retain']
-                self.update_automatic_status()
-                self.automatic_last_success.set_text(f"최근 자동 백업: {backup_time(automatic.get('last_success'))}")
-                error = automatic.get('last_error') or getattr(self.database._state, 'automatic_backup_error', '')
-                if error:
-                    ui.label(f'자동 백업 확인 필요: {error}').classes('text-sm text-red-700')
-                    if automatic.get('retry_after'):
-                        ui.label(f"다음 재시도 가능 시각: {backup_time(automatic['retry_after'])}").classes('text-sm text-slate-500')
-            except DatabaseError as error:
+    async def poll(self):
+        # 주기 조회는 진행 중인 조회나 DB 쓰기 작업 뒤에 쌓이지 않게 한다.
+        if self._request is None and not self.is_busy():
+            await self.refresh(blocking=False)
+
+    def refresh(self, *, blocking=True):
+        self._request = object()
+        return self._load(self._request, blocking=blocking)
+
+    async def _load(self, request, *, blocking):
+        if request is not self._request:
+            return
+        visit = self.active_visit()
+        generation = self.database.session_generation
+        try:
+            if visit is None or self.disposed or self.is_busy() or self.database.is_locked:
+                return
+            history = await run.io_bound(_read_history, self.database, generation, blocking)
+            if (history is None or request is not self._request or self.disposed or self.is_busy()
+                    or self.database.is_locked or self.database.session_generation != generation
+                    or self.active_visit() != visit or history == self._history):
+                return
+            self._render_status(history)
+            if self._history is None or history.items != self._history.items:
+                self._render(history.items)
+            self._history = history
+        finally:
+            if request is self._request:
+                self._request = None
+
+    def _render_status(self, history):
+        self.messages.clear()
+        with self.messages:
+            automatic = history.automatic
+            if automatic is None:
                 self.automatic_status.set_text('확인 필요')
                 self.automatic_status.props('color=negative')
                 self.automatic_last_success.set_text('최근 자동 백업: 확인 불가')
-                ui.label(str(error)).classes('text-sm text-red-700')
-            status = backup_status(self.database)
-            attempt = status.get('last_attempt')
-            if isinstance(attempt, dict) and attempt.get('success') is False:
+                ui.label(history.automatic_error).classes('text-sm text-red-700')
+            else:
+                self.saved_automatic_enabled = automatic['enabled']
+                self.saved_automatic_retain = automatic['retain']
+                self.restore_saved_settings()
+                self.automatic_last_success.set_text(f"최근 자동 백업: {backup_time(automatic.get('last_success'))}")
+                if history.automatic_error:
+                    ui.label(f'자동 백업 확인 필요: {history.automatic_error}').classes('text-sm text-red-700')
+                    if automatic.get('retry_after'):
+                        ui.label(f"다음 재시도 가능 시각: {backup_time(automatic['retry_after'])}").classes('text-sm text-slate-500')
+            attempt = history.failure
+            if attempt:
                 ui.label(f"최근 실패 ({backup_time(attempt.get('at'))}): {attempt.get('error', '백업 실패')}").classes('text-sm text-red-700')
-            try:
-                items = list_backups(self.database)
-            except DatabaseError as error:
-                ui.label(str(error)).classes('text-red-700')
-                return
+            if history.list_error:
+                ui.label(history.list_error).classes('text-red-700')
+        self.automatic_settings.set_visibility(True)
+
+    def _render(self, items):
+        self.body.clear()
+        self.controls = [self.refresh_button, self.open_folder_button, *self.setting_controls]
+        if items is None:
+            return
+        with self.body:
             if not items:
                 ui.label('보관 중인 백업이 없습니다.').classes('font-medium')
                 ui.label('아래 각 열의 백업 버튼으로 첫 백업을 만들어 주세요.').classes('text-sm text-slate-500')
@@ -167,7 +236,8 @@ class BackupHistoryView:
                                 self._render_item(item)
             unknown = [item for item in items if item['kind_code'] is None]
             if unknown:
-                with ui.expansion('종류 확인이 필요한 기존 백업').classes('w-full'):
+                with ui.expansion('종류 확인이 필요한 기존 백업', value=self.unknown_expanded,
+                                  on_value_change=lambda e: setattr(self, 'unknown_expanded', e.value)).classes('w-full'):
                     ui.label('파일 정보가 없어 분류하지 않았습니다. 복원 전 파일 내용을 확인하세요.').classes('text-sm text-slate-500')
                     for item in unknown:
                         self._render_item(item)
@@ -226,12 +296,6 @@ class BackupHistoryView:
                     ui.label(item['verification']).classes('text-sm text-slate-500')
             if not item['supported']:
                 ui.label('이 파일은 내보내거나 복원할 수 없습니다. 빈 파일이거나 512MB를 초과합니다.').classes('text-sm text-amber-700')
-
-    async def refresh(self):
-        if not self.is_busy() and not self.database.is_locked:
-            with self.database.session_guard(blocking=False) as acquired:
-                if acquired:
-                    self.render()
 
     def restore_saved_settings(self):
         self.syncing_settings = True
@@ -343,9 +407,12 @@ class BackupHistoryView:
         dialog.close()
         try:
             await run.io_bound(delete_backup, self.database, name)
-            ui.notify('백업 파일을 삭제했습니다.')
+            if not self.disposed:
+                ui.notify('백업 파일을 삭제했습니다.')
         except DatabaseError as error:
-            ui.notify(str(error), type='negative')
+            if not self.disposed:
+                ui.notify(str(error), type='negative')
         finally:
-            self.set_busy(False)
-            self.render()
+            if not self.disposed:
+                self.set_busy(False)
+                self.render()

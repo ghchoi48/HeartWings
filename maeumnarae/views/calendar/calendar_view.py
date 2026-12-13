@@ -285,6 +285,7 @@ class CalendarView:
         month = visible_days(self.anchor, 'month')
         first = min(month[0], self.visible_range[0])
         last = max(month[-1], self.visible_range[1])
+        period = first, last
         revision = self.repository.database.shared_write_revision
         self.pending_load = (first, last, revision, request)
         self.window.prepare(self.anchor)
@@ -297,24 +298,24 @@ class CalendarView:
 
         try:
             # Skip superseded periods before opening another encrypted connection.
-            snapshot = None if force else self.window.get((first, last))
-            if snapshot is None:
-                async with self.local_read_lock:
-                    if not current():
-                        return
-                    snapshot = await run.io_bound(self.window.read, (first, last), force=force)
-            calendars, local, holiday_days, cached_remote = snapshot
-            if not current():
+            async with self.local_read_lock:
+                if not current():
+                    return
+                loaded = await self.window.load(period, force=force)
+            if loaded is None or not current():
                 return
+            self.loaded_revision, snapshot = loaded
+            calendars, local, holiday_days, cached_remote = snapshot
             self.display_period(calendars, local + cached_remote, holiday_days)
-            self.loaded_range = (first, last)
-            self.loaded_revision = revision
+            self.loaded_range = period
             self.grid.props('aria-busy=false')
 
-            remote, message = await run.io_bound(self.window.linked_summaries, calendars, first, last, force=force)
-            if not current():
+            result = await self.window.refresh(period, loaded, force=force)
+            if result is None or not current():
                 return
-            if remote != cached_remote:
+            self.loaded_revision, updated, message = result
+            if updated != snapshot:
+                calendars, local, holiday_days, remote = updated
                 self.display_period(calendars, local + remote, holiday_days)
             if message:
                 ui.notify(message, type='warning')

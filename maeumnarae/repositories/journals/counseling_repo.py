@@ -2,11 +2,23 @@
 
 from datetime import datetime
 
+from pydantic import BaseModel
+
 from maeumnarae.core.database import Database, NotFoundError
 from maeumnarae.core.models import Counseling, CounselingInput, StudentTimelineEntry
 from maeumnarae.repositories.journals.attachment_repo import insert_attachments
 from maeumnarae.repositories.journals.transcript_repo import insert_transcript
 from maeumnarae.repositories.shared._support import check_page, input_values, now_text, utc_text
+
+
+class CounselingSummary(BaseModel):
+    id: int
+    starts_at: datetime
+    duration_minutes: int
+    category: str
+    status: str
+    title: str
+    counseling_area: str
 
 
 class CounselingRepository:
@@ -19,6 +31,17 @@ class CounselingRepository:
         with self.database.session() as connection:
             return connection.execute('SELECT COUNT(*) FROM counseling WHERE student_id=? AND case_id=?',
                                       (student_id, case_id)).fetchone()[0]
+
+    def list_case_summaries(self, *, student_id: int, case_id: int,
+                            limit: int = 100, offset: int = 0) -> list[CounselingSummary]:
+        check_page(limit, offset)
+        with self.database.session() as connection:
+            rows = connection.execute(
+                '''SELECT id, starts_at, duration_minutes, category, status, title, counseling_area
+                   FROM counseling WHERE student_id=? AND case_id=?
+                   ORDER BY starts_at DESC, id DESC LIMIT ? OFFSET ?''',
+                (student_id, case_id, limit, offset))
+            return [CounselingSummary.model_validate(dict(row)) for row in rows]
 
     def create(self, counseling: CounselingInput, *, attachments=(), transcripts=()) -> Counseling:
         """존재하는 학생의 상담을 추가한다. 마크다운 원문을 보존한다."""

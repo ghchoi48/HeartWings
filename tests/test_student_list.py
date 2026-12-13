@@ -1,0 +1,115 @@
+import asyncio
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest import IsolatedAsyncioTestCase
+from unittest.mock import patch
+
+from nicegui import Client, ui
+
+from maeumnarae.core.database import Database
+from maeumnarae.core.models import CounselingInput, FamilyInput, SpecialEducationInput, StudentInput
+from maeumnarae.repositories.journals.counseling_repo import CounselingRepository
+from maeumnarae.repositories.journals.special_education_repo import (
+    SpecialEducationLogRepository, SpecialEducationRepository,
+)
+from maeumnarae.repositories.students.student_repo import StudentRepository
+from maeumnarae.views.students.student_list import StudentList
+from maeumnarae.views.students.student_view import StudentView
+
+
+async def immediate(func, *args, **kwargs):
+    return func(*args, **kwargs)
+
+
+class StudentListTest(IsolatedAsyncioTestCase):
+    @classmethod
+    def setUpClass(cls):
+        folder = cls.enterClassContext(TemporaryDirectory())
+        cls.db = Database('test', Path(folder) / 'students.db')
+        cls.db.initialize()
+        cls.repo = StudentRepository(cls.db)
+        inputs = [StudentInput(name=f'학생{i // 2:04}', grade=1, classroom='가') for i in range(996)]
+        inputs.extend(StudentInput(name='이전학생', status=status)
+                      for status in ('전학', '자퇴', '조기졸업', '졸업'))
+        inputs.append(StudentInput(name='가람', nickname='별빛', gender='여', grade=2, classroom='나',
+                                   notes='상세 메모', student_contact='학생 연락처'))
+        saved = cls.repo.create_many(inputs)
+        cls.target = cls.repo.update_family(saved[-1].id, FamilyInput(
+            family_type='가족 정보', guardian_contact='보호자 연락처'))
+        cases = SpecialEducationRepository(cls.db)
+        cases.save(SpecialEducationInput(student_id=saved[0].id, title='일지 없는 교육', law='교원지위법'))
+        case = cases.save(SpecialEducationInput(student_id=cls.target.id, title='교육', law='교원지위법'))
+        for _ in range(2):
+            SpecialEducationLogRepository(cls.db).create(CounselingInput(
+                student_id=cls.target.id, case_id=case.id, title='일지', starts_at=datetime.now(timezone.utc)))
+
+    def setUp(self):
+        self.client = Client(ui.page('/test-student-list'))
+        self.addCleanup(self.client.delete)
+        self.enterContext(patch('nicegui.run.io_bound', immediate))
+
+    async def test_columns_results_search_and_detail(self):
+        view = StudentView(self.repo, CounselingRepository(self.db))
+        with self.client.content, patch.object(ui, 'timer'):
+            view.build()
+        listing = view.student_list
+        table = listing.table
+        search = next(e for e in self.client.elements.values() if isinstance(e, ui.input))
+        search.value = '별빛'
+        statements = []
+        session = self.db.session
+
+        @contextmanager
+        def traced_session():
+            with session() as connection:
+                connection.set_trace_callback(statements.append)
+                yield connection
+
+        with patch.object(self.db, 'session', traced_session):
+            old = self.repo.list(limit=1000) + self.repo.list(limit=1000, offset=1000)
+            await listing.reload()
+        selects = [' '.join(sql.lower().split()) for sql in statements
+                   if sql.lstrip().lower().startswith('select')]
+        self.assertEqual([sql.split(' from ')[0] for sql in selects], ['select *'] * 2 + [
+            'select id, name, nickname, gender, grade, classroom, status'] * 2)
+        self.assertTrue(selects[-1].endswith('limit 1000 offset 1000'))
+        self.assertEqual(len(table.rows), 1001)
+        self.assertEqual(table.rows, [
+            dict(id=s.id, name=s.name, nickname=s.nickname or '—', gender=s.gender or '—',
+                 grade=s.grade if s.status == '재학' else s.status, classroom=s.classroom) for s in old])
+        self.assertEqual({r['grade'] for r in table.rows[-4:]}, {'전학', '자퇴', '조기졸업', '졸업'})
+        self.assertEqual(table.filter, '별빛')
+        self.assertEqual([c['field'] for c in table.columns], ['name', 'nickname', 'gender', 'grade', 'classroom'])
+        row, = [r for r in table.rows if r['nickname'] == table.filter]
+        await listing._select_student(SimpleNamespace(args=row['id']))
+        self.assertEqual(view.selected, self.target)
+
+    async def test_filter_and_late_second_batch(self):
+        listing = StudentList(self.repo)
+        with self.client.content:
+            listing.build(autoload=False, special_education_filter=True)
+        pending = asyncio.Event()
+        release = asyncio.Event()
+
+        async def delayed(func, **kwargs):
+            rows = func(**kwargs)
+            if kwargs['offset'] == 1000:
+                pending.set()
+                await release.wait()
+            return rows
+
+        with patch('nicegui.run.io_bound', delayed):
+            previous = asyncio.create_task(listing.reload())
+            await asyncio.wait_for(pending.wait(), 5)
+            listing.table.pagination['page'] = 2
+            await listing._change_special_education_filter(SimpleNamespace(value=True))
+            release.set()
+            await previous
+        self.assertEqual(listing.table.pagination['page'], 1)
+        self.assertEqual(self.repo.list(has_special_education_logs=True), [self.target])
+        self.assertEqual([row['id'] for row in listing.table.rows], [self.target.id])
+        await listing._change_special_education_filter(SimpleNamespace(value=False))
+        self.assertEqual(len(listing.table.rows), 1001)

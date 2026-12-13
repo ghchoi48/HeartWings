@@ -2,12 +2,11 @@
 from datetime import date, datetime, timedelta
 
 from nicegui import run, ui
-from maeumnarae.core.dates import KST, current_school_year, school_year, today_kst
-from maeumnarae.views.shared.search_fields import search_select
 
 from maeumnarae.core.database import DatabaseError
-from maeumnarae.repositories.reports.journal_export_repo import JournalExportRepository
+from maeumnarae.core.dates import KST
 from maeumnarae.services.reports.journal_export import ExportOptions, XLSX_MIME, export_journals, export_ledger
+from maeumnarae.views.reports.journal_period_inputs import apply_year_options, journal_period_inputs
 from maeumnarae.views.shared.settings_card import settings_card
 
 
@@ -20,23 +19,12 @@ class JournalExportView:
         self.result = None
 
     def build(self, *, collapsible: bool = False):
-        today = today_kst()
-        current_year = school_year(today)
         title = '내부결재용 상담 대장 내보내기' if self.ledger else 'NEIS 업로드용 파일 내보내기'
         description = ('학생 ID를 포함한 상담 대장과 연결된 학생 정보 파일을 각각 내보냅니다.' if self.ledger else
                        '개인상담·집단상담·특별교육·자문·심리검사·교육/행사를 상담관리 업로드 서식으로 내보냅니다.')
         with settings_card(title, 'file_download', description, collapsible=collapsible):
-            with ui.row().classes('w-full items-end flex-nowrap overflow-x-auto'):
-                self.period = ui.select({'year': '학년도', 'custom': '기간 직접 입력'},
-                                        value='year', label='내보낼 기간').props('outlined').classes('flex-1 min-w-[200px]')
-                self.year = search_select({}, label='학년도', with_input=True).props('outlined').classes('flex-1 min-w-[200px]')
-                self.year.bind_visibility_from(self.period, 'value', lambda value: value == 'year')
-                self.start = ui.date_input('일지 시작일', value=str(date(current_year, 3, 1))).props('outlined').classes('flex-1 min-w-[200px]')
-                self.end = ui.date_input('일지 종료일', value=str(today)).props('outlined').classes('flex-1 min-w-[200px]')
-                self.start.bind_visibility_from(self.period, 'value', lambda value: value == 'custom')
-                self.end.bind_visibility_from(self.period, 'value', lambda value: value == 'custom')
-                self.status = ui.select({'completed': '완료만', 'completed_scheduled': '완료 및 예약'},
-                                        value='completed', label='내보낼 일지 상태').props('outlined').classes('flex-1 min-w-[200px]')
+            self.controls = journal_period_inputs(start_label='일지 시작일', end_label='일지 종료일')
+            self.period, self.year, self.start, self.end, self.status = self.controls
             with ui.row():
                 self.prepare = ui.button('상담 대장·학생 정보 만들기' if self.ledger else '일지 XLSX 만들기', icon='table_view', on_click=self.generate)
                 self.download_button = ui.button('내부결재용 상담 대장 내보내기' if self.ledger else 'XLSX 다운로드', icon='download', on_click=self.download).props('outline')
@@ -44,33 +32,15 @@ class JournalExportView:
                     self.students_download_button = ui.button('Wee클래스 보관용 학생 정보 대장 내보내기', icon='download', on_click=self.download_students).props('outline')
             self.message = ui.label().classes('text-sm text-slate-600')
             self.issues = ui.column().classes('w-full')
-        self.controls = (self.period, self.year, self.start, self.end, self.status)
         for control in self.controls:
             control.on_value_change(self.invalidate)
         self.invalidate()
-        ui.timer(0.01, self.load_school_years, once=True)
 
-    async def load_school_years(self):
+    def apply_school_years(self, years: list[int] | None):
         if self.busy or self.year.is_deleted:
             return
-        try:
-            years = await run.io_bound(JournalExportRepository(self.database).school_years)
-        except (DatabaseError, ValueError):
-            self.message.text = '학년도 목록을 불러오지 못했습니다.'
-            return
-        if self.busy or self.year.is_deleted:
-            return
-        current_year = current_school_year()
-        selected = self.year.value if self.year.value in years else (
-            current_year if current_year in years else (years[0] if years else None))
-        options = {year: f'{year}학년도' for year in years}
-        if self.year.options != options or self.year.value != selected:
-            self.year.set_options(options, value=selected)
+        apply_year_options(self.year, self.message, years)
         self.update_period_controls()
-        if not years:
-            self.message.text = '내보낼 일지 기록이 없습니다.'
-        elif self.message.text in ('내보낼 일지 기록이 없습니다.', '학년도 목록을 불러오지 못했습니다.'):
-            self.message.text = ''
 
     def invalidate(self):
         self.result = None

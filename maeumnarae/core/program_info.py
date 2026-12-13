@@ -5,9 +5,9 @@ from maeumnarae.core.paths import PROJECT_ROOT
 
 
 PROGRAM_NAME = '마음나래'
-PROGRAM_VERSION = '0.6.0'
+PROGRAM_VERSION = '1.5.0'
 AUTHOR = '전문상담교사 최규호 with GPT-6 Astra'
-GITHUB_URL = 'https://github.com/ghchoi48/HeartWings-TEST'
+GITHUB_URL = 'https://github.com/ghchoi48/HeartWings'
 RESOURCE_ROOT = PROJECT_ROOT
 
 
@@ -24,20 +24,27 @@ def program_license() -> str:
     return (RESOURCE_ROOT / 'LICENSE').read_text(encoding='utf-8')
 
 
-def third_party_notices() -> dict[str, list[dict[str, str]]]:
+def third_party_notice_list() -> dict[str, list[dict[str, str]]]:
     """manifest의 text_file은 licenses 폴더 기준 상대 경로다."""
     root = RESOURCE_ROOT / 'resources' / 'licenses'
     manifest = json.loads((root / 'manifest.json').read_text(encoding='utf-8'))
-    notices = {}
-    for category in ('libraries', 'fonts'):
-        notices[category] = []
-        for entry in manifest.get(category, []):
-            notice = dict(entry)
-            notice['text'] = ''
-            if entry.get('text_file'):
-                path = (root / entry['text_file']).resolve()
-                if not path.is_relative_to(root.resolve()):
-                    raise ValueError('라이선스 파일은 licenses 폴더 안에 있어야 합니다.')
-                notice['text'] = path.read_text(encoding='utf-8')
-            notices[category].append(notice)
+    return {category: manifest.get(category, []) for category in ('libraries', 'fonts')}
+
+
+def third_party_notice_text(notice: dict[str, str]) -> str:
+    if not notice.get('text_file'):
+        return ''
+    root = (RESOURCE_ROOT / 'resources' / 'licenses').resolve()
+    path = (root / notice['text_file']).resolve()
+    if not path.is_relative_to(root):
+        raise ValueError('라이선스 파일은 licenses 폴더 안에 있어야 합니다.')
+    return path.read_text(encoding='utf-8')
+
+
+def third_party_notices() -> dict[str, list[dict[str, str]]]:
+    """배포 검증용으로 모든 항목의 본문을 포함한다."""
+    notices = third_party_notice_list()
+    for entries in notices.values():
+        for notice in entries:
+            notice['text'] = third_party_notice_text(notice)
     return notices

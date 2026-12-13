@@ -285,17 +285,12 @@ class CounselingReport:
     areas: tuple[tuple[str, tuple[ReportBucket, ...]], ...] = ()
 
 
-class GroupCounselingInput(InputModel):
-    """집단 상담 프로그램의 기본 정보."""
+class GroupCounselingFields(InputModel):
+    """집단 상담 목록과 상세 정보의 공통 필드."""
 
     name: str = Field(min_length=1, max_length=200)
     facilitator: str = Field(default='', max_length=100)
     period: str = Field(default='', max_length=23)
-    counseling_area: str = Field(default='', max_length=100)
-    participants: str = Field(default='', max_length=20000)
-    student_ids: list[Annotated[int, Field(gt=0)]] = Field(default_factory=list)
-    purpose: str = Field(default='', max_length=20000)
-    notes: str = Field(default='', max_length=20000)
 
     @field_validator('period')
     @classmethod
@@ -310,13 +305,6 @@ class GroupCounselingInput(InputModel):
             raise ValueError('운영 종료일은 시작일보다 빠를 수 없습니다.')
         return ' - '.join(day.isoformat() for day in dates)
 
-
-class GroupCounseling(GroupCounselingInput, AuthoredRecord):
-    participant_labels: list[str] = Field(default_factory=list)
-    id: int
-    created_at: datetime
-    updated_at: datetime
-
     @property
     def school_year(self) -> int | None:
         """운영 시작일 기준 학년도. 기간이 없는 기존 자료는 미입력으로 둔다."""
@@ -324,6 +312,27 @@ class GroupCounseling(GroupCounselingInput, AuthoredRecord):
             return None
         start = date.fromisoformat(self.period.split(' - ')[0])
         return school_year(start)
+
+
+class GroupCounselingSummary(GroupCounselingFields):
+    id: int
+
+
+class GroupCounselingInput(GroupCounselingFields):
+    """집단 상담 프로그램의 기본 정보."""
+
+    counseling_area: str = Field(default='', max_length=100)
+    participants: str = Field(default='', max_length=20000)
+    student_ids: list[Annotated[int, Field(gt=0)]] = Field(default_factory=list)
+    purpose: str = Field(default='', max_length=20000)
+    notes: str = Field(default='', max_length=20000)
+
+
+class GroupCounseling(GroupCounselingInput, AuthoredRecord):
+    participant_labels: list[str] = Field(default_factory=list)
+    id: int
+    created_at: datetime
+    updated_at: datetime
 
 
 class GroupAttendanceInput(InputModel):

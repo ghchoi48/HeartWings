@@ -17,6 +17,15 @@ class EducationEventRepository:
                 (limit, offset)).fetchall()
             return [EducationEvent.model_validate(dict(row)) for row in rows]
 
+    def list_summaries(self, *, limit=100, offset=0) -> list[dict]:
+        check_page(limit, offset)
+        with self.database.session() as connection:
+            rows = connection.execute(
+                '''SELECT id, title, category, event_date FROM education_events
+                   ORDER BY event_date DESC, id DESC LIMIT ? OFFSET ?''',
+                (limit, offset))
+            return [dict(row) for row in rows]
+
     def get(self, event_id: int) -> EducationEvent | None:
         with self.database.session() as connection:
             row = connection.execute('SELECT * FROM education_events WHERE id=?', (event_id,)).fetchone()

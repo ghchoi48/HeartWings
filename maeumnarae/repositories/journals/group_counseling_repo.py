@@ -3,7 +3,9 @@
 import json
 
 from maeumnarae.core.database import Database, NotFoundError
-from maeumnarae.core.models import GroupCounseling, GroupCounselingInput, GroupLog, GroupLogInput
+from maeumnarae.core.models import (
+    GroupCounseling, GroupCounselingInput, GroupCounselingSummary, GroupLog, GroupLogInput,
+)
 from maeumnarae.repositories.journals.attachment_repo import insert_attachments
 from maeumnarae.repositories.shared._support import check_page, input_values, now_text
 
@@ -48,6 +50,13 @@ class GroupCounselingRepository:
         return GroupCounseling.model_validate(dict(row) | dict(
             student_ids=[m['id'] for m in members],
             participant_labels=[f"{m['name']} · {m['grade']}학년 {m['classroom']}반 · 번호 {m['student_number'] or '미입력'}" for m in members]))
+
+    def list_summaries(self, *, limit: int = 100, offset: int = 0) -> list[GroupCounselingSummary]:
+        check_page(limit, offset)
+        with self.database.session() as connection:
+            rows = connection.execute('''SELECT id, name, facilitator, period
+                FROM counseling_groups ORDER BY id DESC LIMIT ? OFFSET ?''', (limit, offset)).fetchall()
+        return [GroupCounselingSummary.model_validate(dict(row)) for row in rows]
 
     def list(self, *, limit: int = 100, offset: int = 0) -> list[GroupCounseling]:
         check_page(limit, offset)

@@ -63,7 +63,7 @@ class StudentList:
             students = []
             while True:
                 batch = await run.io_bound(
-                    self.students.list, limit=1000, offset=len(students),
+                    self.students.list_summaries, limit=1000, offset=len(students),
                     has_special_education_logs=self.has_special_education_logs)
                 if request != self.list_request:
                     return

@@ -51,6 +51,9 @@ class SpecialEducationView(CounselingView):
         self.editor_fields = {}
         self.editor_original = {}
 
+    def _list_logs(self, **kwargs):
+        return self.counseling.list(**kwargs)
+
     async def select_case(self, case: SpecialEducation) -> None:
         if self.editor_open or self.selected is None or case.student_id != self.selected.id:
             return
@@ -172,34 +175,10 @@ class SpecialEducationView(CounselingView):
                     self.logs.build()
 
     async def load_cases(self, preferred_id: int | None = None) -> None:
-        if self.selected is None:
-            return
-        self.case_request += 1
-        request = self.case_request
-        student_id = self.selected.id
-        previous_id = preferred_id or (self.selected_case.id if self.selected_case else None)
-        self.selected_case = None
-        self.add.disable()
-        self.logs.reset()
-        self.case_options = {}
-        self.case_select.set_options({}, value=None)
-        self.case_select.disable()
-        self.set_case_actions_enabled(False)
-        self.case_message.text = '특별 교육을 불러오는 중입니다…'
-        try:
-            cases = await run.io_bound(self.cases.list, student_id)
-        except DatabaseError as error:
-            if request == self.case_request:
-                self.case_message.text = str(error)
-            return
-        if request != self.case_request:
-            return
-        self.case_options = {case.id: case for case in cases}
-        self.case_select.set_options({case.id: case.title for case in cases})
-        self.case_select.set_enabled(bool(cases))
-        self.case_message.text = f'{len(cases)}개 특별 교육 · 특별 교육을 선택해 특별 교육 일지를 확인하세요.' if cases else '등록된 특별 교육이 없습니다. 새 특별 교육을 만들어 주세요.'
-        if cases:
-            await self.select_case(next((case for case in cases if case.id == previous_id), cases[0]))
+        await self._load_case_options(
+            preferred_id, loading='특별 교육을 불러오는 중입니다…',
+            loaded='{count}개 특별 교육 · 특별 교육을 선택해 특별 교육 일지를 확인하세요.',
+            empty='등록된 특별 교육이 없습니다. 새 특별 교육을 만들어 주세요.')
 
     async def open_case_editor(self, case: SpecialEducation | None = None) -> None:
         if self.editor_open or self.selected is None:

@@ -1,9 +1,13 @@
+import asyncio
 import json
 from contextlib import asynccontextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import get_ident
 from unittest import TestCase, IsolatedAsyncioTestCase
 from unittest.mock import Mock, patch
+
+from nicegui import Client, run, ui
 
 from maeumnarae.core import live_database as live, key_manager as km
 from maeumnarae.core.database import Database, DatabaseError
@@ -11,6 +15,8 @@ from maeumnarae.services.data_management import backup_files as files, independe
 from maeumnarae.services.data_management.backup_io import BackupCancelled, BackupOperation
 from maeumnarae.services.data_management.partial_backup import create_partial_backup
 from maeumnarae.services.data_management.restore_source import open_source
+from maeumnarae.views.data_management import backup_history_view as history, backup_restore_view
+from maeumnarae.views.settings import database_settings_view, settings_view
 
 
 class RestoreTests(TestCase):
@@ -391,6 +397,194 @@ class RestorePageTests(IsolatedAsyncioTestCase):
                 reopened.lock()
             finally:
                 db.lock()
+
+
+class BackupHistoryTests(IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        async def immediate(function, *args, **kwargs):
+            return function(*args, **kwargs)
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        self.folder = root / 'backups'
+        self.folder.mkdir()
+        self.db = Database('synthetic', root / 'test.db')
+        self.addCleanup(self.db.lock)
+        self.client = Client(ui.page('/test-backup-history'))
+        self.addCleanup(self.client.delete)
+        self.enterContext(patch('nicegui.core.loop', asyncio.get_running_loop()))
+        self.enterContext(patch.object(run, 'io_bound', immediate))
+        timer = self.enterContext(patch.object(ui, 'timer'))
+        self.read = self.enterContext(patch.object(history, 'list_backups', wraps=history.list_backups))
+        self.visible = True
+
+        def build_restore(*args, **kwargs):
+            self.restore = backup_restore_view.BackupRestoreView(*args, **kwargs)
+            return self.restore
+
+        self.enterContext(patch.object(database_settings_view, 'BackupRestoreView', build_restore))
+        self.enterContext(patch('maeumnarae.services.data_management.independent_backup.manual_enabled', return_value=False))
+        with self.client.content:
+            self.enter_settings = settings_view.build_settings(database=self.db, is_active=lambda: self.visible)
+        self.tabs = next(e for e in self.client.elements.values() if isinstance(e, ui.tabs))
+        self.read.assert_not_called()
+        await self.select('db')
+        tick, = [call for call in timer.call_args_list if call.args[0] == 60]
+        self.assertFalse(tick.kwargs['immediate'])
+        self.tick = tick.args[1]
+        self.view = self.tick.__self__
+        self.read.assert_called_once_with(self.db)
+
+    async def select(self, tab):
+        self.tabs.value = tab
+        await asyncio.sleep(0)  # 탭 변경 이벤트
+        await asyncio.sleep(0)  # 동기 콜백에서 예약한 이력 갱신
+
+    async def test_timer_only_reads_visible_tab_and_reentry_preserves_list(self):
+        self.read.reset_mock()
+        with patch.object(self.view.body, 'clear', wraps=self.view.body.clear) as redraw:
+            await self.select('general')
+            for _ in range(3):
+                await self.tick()
+            self.read.assert_not_called()
+            await self.select('db')
+            self.read.assert_called_once()
+            self.visible = False
+            for _ in range(3):
+                await self.tick()
+            self.read.assert_called_once()
+            self.visible = True
+            await self.enter_settings()
+            await asyncio.sleep(0)
+            self.assertEqual(self.read.call_count, 2)
+            await self.tick()
+            self.assertEqual(self.read.call_count, 3)
+            redraw.assert_not_called()
+
+    async def test_files_on_worker_and_render_on_ui_thread(self):
+        ui_thread = get_ident()
+        reads, renders = [], []
+        for name in ('automatic_backup_state', 'backup_status', 'list_backups'):
+            original = getattr(history, name)
+
+            def read(db, fn=original):
+                reads.append(get_ident())
+                return fn(db)
+
+            self.enterContext(patch.object(history, name, read))
+        (self.folder / 'example.db').write_bytes(b'synthetic')
+        with patch.object(run, 'io_bound', asyncio.to_thread), \
+                patch.object(self.view.body, 'clear', side_effect=lambda: renders.append(get_ident())):
+            await self.tick()
+        self.assertEqual(len(reads), 3)
+        self.assertNotIn(ui_thread, reads)
+        self.assertEqual(renders, [ui_thread])
+
+    async def test_poll_skips_busy_database_and_reentry_waits_for_current_action(self):
+        self.read.reset_mock()
+        with self.db.session_guard(), patch.object(run, 'io_bound', asyncio.to_thread):
+            await asyncio.wait_for(self.tick(), timeout=2)
+        self.view.set_busy(True)
+        await self.enter_settings()
+        await self.tick()
+        self.read.assert_not_called()
+        self.view.set_busy(False)
+        await asyncio.sleep(0)
+        self.read.assert_called_once()
+
+    async def test_failures_and_expansion_survive_refresh(self):
+        (self.folder / 'sample.db').write_bytes(b'synthetic')
+        await self.tick()
+
+        def expansions():
+            return [e for e in self.view.body.descendants() if isinstance(e, ui.expansion)]
+
+        for entry in expansions():
+            entry.open()
+        (self.folder / 'sample.db').write_bytes(b'changed')
+        await self.tick()
+        self.assertEqual([entry.value for entry in expansions()], [True, True])
+        attempt = {'success': False, 'error': '가상 실패'}
+        automatic = dict(enabled=False, retain=3, last_error='자동 오류', retry_after='2026-01-01T00:00:00')
+        with patch.object(history, 'backup_status', return_value={'last_attempt': attempt}), \
+                patch.object(history, 'automatic_backup_state', return_value=automatic), \
+                patch.object(self.view.body, 'clear') as redraw:
+            await self.tick()
+            redraw.assert_not_called()
+            self.assertFalse(self.view.automatic_enabled.value)
+            self.assertEqual(self.view.automatic_retain.value, 3)
+            messages = [e.text for e in self.view.messages.descendants()]
+            for text in ('가상 실패', '자동 오류', '다음 재시도'):
+                self.assertTrue(any(text in message for message in messages))
+        self.read.side_effect = DatabaseError('가상 폴더 오류')
+        await self.tick()
+        self.assertIn('가상 폴더 오류', [e.text for e in self.view.messages.descendants()])
+        self.read.side_effect = None
+        await self.tick()
+        self.assertFalse(list(self.view.messages.descendants()))
+        self.assertEqual([entry.value for entry in expansions()], [True, True])
+
+    async def test_manual_backup_restore_and_delete_refresh_without_tick(self):
+        path = self.folder / 'manual.db'
+        with self.client.content, patch.object(ui, 'notify'), \
+                patch.object(backup_restore_view, 'create_local_backup', side_effect=lambda *a, **kw: path.write_bytes(b'test')):
+            await self.view.on_backup('full', None)
+            await asyncio.sleep(0)
+            self.assertEqual(self.read.call_count, 2)
+            self.restore.prepared = Mock()
+            self.restore.confirm.value = True
+            with patch.object(backup_restore_view, 'apply_restore', return_value=path):
+                await self.restore.restore()
+            await asyncio.sleep(0)
+            self.assertEqual(self.read.call_count, 3)
+            await self.view.remove(path.name, Mock())
+            await asyncio.sleep(0)
+            self.assertEqual(self.read.call_count, 4)
+            self.assertFalse(path.exists())
+            self.assertFalse(any(isinstance(e, ui.expansion) for e in self.view.body.descendants()))
+
+    async def check_late_result(self, change):
+        result = asyncio.Future()
+
+        async def delayed(function, *args):
+            value = function(*args)
+            await result
+            return value
+
+        path = self.folder / 'old.db'
+        path.write_bytes(b'synthetic')
+        with patch.object(run, 'io_bound', delayed):
+            pending = asyncio.create_task(self.tick())
+            await asyncio.sleep(0)
+        self.assertEqual(self.read.call_count, 2)
+        self.assertFalse(pending.done())
+        await self.tick()
+        self.assertEqual(self.read.call_count, 2)
+        path.unlink()
+        change()
+        with patch.object(self.view, '_render_status') as apply:
+            result.set_result(None)
+            await pending
+            apply.assert_not_called()
+
+    async def test_late_result_after_hiding_tab(self):
+        await self.check_late_result(lambda: self.tabs.set_value('general'))
+
+    async def test_late_result_after_reentering_settings(self):
+        def reenter():
+            self.visible = False
+            self.visible = True
+            self.refresh = self.enter_settings()
+
+        await self.check_late_result(reenter)
+        await self.refresh
+        await asyncio.sleep(0)
+        self.assertEqual(self.read.call_count, 3)
+
+    async def test_late_result_after_lock(self):
+        await self.check_late_result(self.db.lock)
+
+    async def test_late_result_after_disposal(self):
+        await self.check_late_result(self.view.progress.dispose)
 
 
 class BackupProgressTests(IsolatedAsyncioTestCase):

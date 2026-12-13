@@ -13,7 +13,7 @@ from maeumnarae.views.shared.school_picker import build_school_picker
 
 
 def build_school_settings(repository: SchoolSettingsRepository,
-                          on_change: Callable[[SchoolSettings], None] | None = None) -> None:
+                          on_change: Callable[[str, str], None] | None = None) -> None:
     fields = {}
 
     with ui.column().classes('w-full gap-5'):
@@ -43,6 +43,9 @@ def build_school_settings(repository: SchoolSettingsRepository,
         ui.link('나이스 인증키 신청 열기', 'https://open.neis.go.kr/portal/guide/actKeyPage.do', new_tab=True)
     busy = False
 
+    def is_closed():
+        return save_button.is_deleted or repository.database.is_locked
+
     def enabled(value: bool):
         for key, field in fields.items():
             if key not in ('school_name', 'neis_school_code'):
@@ -52,17 +55,21 @@ def build_school_settings(repository: SchoolSettingsRepository,
 
     async def load():
         nonlocal busy
+        if busy or is_closed():
+            return
         busy = True
         enabled(False)
         try:
             settings = await run.io_bound(repository.get)
+            if is_closed():
+                return
             for key, field in fields.items():
                 field.value = getattr(settings, key)
-            if on_change is not None:
-                on_change(settings)
             enabled(True)
             retry.set_visibility(False)
         except DatabaseError as error:
+            if is_closed():
+                return
             ui.notify(str(error), type='negative')
             retry.set_visibility(True)
         finally:
@@ -70,25 +77,29 @@ def build_school_settings(repository: SchoolSettingsRepository,
 
     async def save():
         nonlocal busy
-        if busy:
+        if busy or is_closed():
             return
         busy = True
         enabled(False)
         try:
             settings = SchoolSettings(**{key: field.value or '' for key, field in fields.items()})
             settings = await run.io_bound(repository.save, settings)
+            if is_closed():
+                return
             for key, field in fields.items():
                 field.value = getattr(settings, key)
             if on_change is not None:
-                on_change(settings)
+                on_change(settings.header_title, settings.counselor_name)
             ui.notify('학교 정보를 저장했습니다.', type='positive')
         except ValidationError:
             ui.notify('입력 길이, 학교급과 나이스 학교 코드(숫자 7자리)를 확인해 주세요.', type='negative')
         except DatabaseError as error:
-            ui.notify(str(error), type='negative')
+            if not is_closed():
+                ui.notify(str(error), type='negative')
         finally:
             busy = False
-            enabled(True)
+            if not is_closed():
+                enabled(True)
 
     save_button = ui.button('학교 정보 저장', icon='save', on_click=save)
     retry = ui.button('학교 정보 다시 불러오기', on_click=load).props('flat')

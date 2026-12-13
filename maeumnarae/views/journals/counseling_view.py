@@ -228,6 +228,14 @@ class CounselingView:
         if not await self.confirm_editor_discard():
             return
         self.clear_editor()
+        await self._load_case_options(
+            preferred_id, loading='상담 사례를 불러오는 중입니다…',
+            loaded='{count}개 사례 · 사례를 선택해 상담 일지를 확인하세요.',
+            empty='등록된 사례가 없습니다. 새 상담 사례를 만들어 주세요.')
+
+    async def _load_case_options(self, preferred_id: int | None, *, loading: str, loaded: str, empty: str) -> None:
+        if self.selected is None:
+            return
         self.case_request += 1
         request = self.case_request
         student_id = self.selected.id
@@ -239,7 +247,7 @@ class CounselingView:
         self.case_select.set_options({}, value=None)
         self.case_select.disable()
         self.set_case_actions_enabled(False)
-        self.case_message.text = '상담 사례를 불러오는 중입니다…'
+        self.case_message.text = loading
         try:
             cases = await run.io_bound(self.cases.list, student_id)
         except DatabaseError as error:
@@ -251,9 +259,9 @@ class CounselingView:
         self.case_options = {case.id: case for case in cases}
         self.case_select.set_options({case.id: case.title for case in cases})
         self.case_select.set_enabled(bool(cases))
-        self.case_message.text = f'{len(cases)}개 사례 · 사례를 선택해 상담 일지를 확인하세요.' if cases else '등록된 사례가 없습니다. 새 상담 사례를 만들어 주세요.'
+        self.case_message.text = loaded.format(count=len(cases)) if cases else empty
         if cases:
-            await self.select_case(next((case for case in cases if case.id == previous_id), cases[0]))
+            await self.select_case(self.case_options.get(previous_id, cases[0]))
 
     async def change_case(self) -> None:
         case = self.case_options.get(self.case_select.value)
@@ -347,12 +355,15 @@ class CounselingView:
             if dialog is not None and not dialog.is_deleted:
                 dialog.delete()
 
+    def _list_logs(self, **kwargs):
+        return self.counseling.list_case_summaries(**kwargs)
+
     async def load_logs(self, offset: int = 0) -> None:
         """선택 학생의 상담 목록을 최신순으로 읽는다."""
         if self.selected is None or self.selected_case is None:
             return
         await self.logs.load(
-            offset, self.counseling.list, self.counseling.count,
+            offset, self._list_logs, self.counseling.count,
             student_id=self.selected.id, case_id=self.selected_case.id)
 
     def render_logs(self, entries) -> None:
