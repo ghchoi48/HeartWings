@@ -11,7 +11,8 @@ from maeumnarae.core.database import Database, DatabaseError, SCHEMA, GOOGLE_CAL
 from maeumnarae.core.upload_limits import MAX_BACKUP_BYTES
 from maeumnarae.services.data_management import partial_backup as partial, backup_container as container
 from maeumnarae.services.data_management.partial_backup_files import create_partial_file, read_rows
-from maeumnarae.services.data_management.backup_names import available_path, backup_metadata_path, backup_filename
+from maeumnarae.services.data_management.backup_names import available_path, backup_filename
+from maeumnarae.services.data_management.backup_catalog import backup_path, database_id
 from maeumnarae.services.data_management.backup_io import BackupOperation, BackupWorkspace, require_space
 
 # Phase 05 must validate restore before a product build can expose this feature.
@@ -101,8 +102,7 @@ def _full(database, path, dek, metadata, operation):
 
 
 def verified_automatic(database, name):
-    # A display sidecar cannot authorize deletion of a container.
-    from maeumnarae.services.data_management.backup_catalog import backup_path
+    # Display metadata alone cannot authorize deletion.
     if name.endswith('.db'):
         if database.uses_keyslots:
             return False
@@ -184,7 +184,8 @@ def create(database, destination, password, *, managed_reason=None, kind='full',
                 else:
                     create_partial_file(database, kind, payload, operation, backup_dek=dek, metadata=metadata)
                 operation.step('백업 파일을 확인하고 있습니다.')
-                container.write(packaged, payload, slots, ctx, dek, operation)
+                container.write(packaged, payload, slots, ctx, dek, operation,
+                                catalog_source_id=database_id(database))
                 for index, (credential, recovery) in enumerate([(password, False)] + ([(recovery_key, True)] if recovery_key else [])):
                     verified_ctx, probe = container.inspect(packaged, workspace / f'check{index}.db', credential, operation, recovery=recovery)
                     try:
@@ -203,21 +204,6 @@ def create(database, destination, password, *, managed_reason=None, kind='full',
                 # The complete encrypted container has been fsynced and independently opened.
                 operation.step('백업 파일을 최종 저장하는 동안에는 취소할 수 없습니다. 잠시 기다려 주세요.', cancelable=False)
                 live._move(packaged, destination)
-            if (destination.parent == database.path.absolute().parent / 'backups'
-                    and not os.path.lexists(backup_metadata_path(destination))):
-                from maeumnarae.services.data_management.backup_catalog import build_backup_metadata, database_id, write_json
-                try:
-                    stat = destination.stat()
-                    reason = managed_reason or 'manual'
-                    write_json(backup_metadata_path(destination), build_backup_metadata(
-                        destination, created_at=ctx['created_at'], kind=kind, reason=reason,
-                        source_id=database_id(database), size=stat.st_size, mtime_ns=stat.st_mtime_ns,
-                        app_version=ctx['app_version'], schema_version=ctx['schema_version'],
-                    ))
-                except OSError:
-                    if managed_reason:
-                        raise
-                    pass  # The verified file remains available as an unclassified backup.
             return destination
     except Exception as error:
         operation.check()

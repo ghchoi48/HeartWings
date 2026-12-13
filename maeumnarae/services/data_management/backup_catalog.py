@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 from uuid import uuid4
 
+from maeumnarae.services.data_management.backup_container import catalog_hint
 from maeumnarae.services.data_management.backup_names import backup_metadata_path, filename_reason
 from maeumnarae.core.database import Database, DatabaseError
 from maeumnarae.core.upload_limits import MAX_BACKUP_BYTES, MAX_CONTAINER_BYTES
@@ -96,6 +97,26 @@ def backup_path(database: Database, name: str) -> Path:
     return path
 
 
+def _catalog_entry(path: Path, stat) -> dict:
+    if path.suffix == '.mnbak':
+        manifest = catalog_hint(path)
+        if not manifest:
+            return {}
+        if 'catalog_source_id' in manifest:
+            ctx = manifest['context']
+            # Listing does not unlock the backup or authenticate its manifest.
+            return dict(ctx, reason=ctx.get('reason', 'manual'), source_id=manifest['catalog_source_id'],
+                        verification='pending')
+    # Legacy .db and earlier containers used a separate catalog file.
+    info = _read_json(backup_metadata_path(path))
+    if (info.get('id') == path.stem and info.get('verification') == 'verified'
+            and isinstance(info.get('kind'), str) and info['kind'] in BACKUP_KINDS
+            and isinstance(info.get('reason'), str) and info.get('size') == stat.st_size
+            and info.get('mtime_ns') == stat.st_mtime_ns):
+        return info
+    return {}
+
+
 def list_backups(database: Database) -> list[dict]:
     """기존 파일은 생성 시각·검증 결과를 추정하지 않는다."""
     with database.session_guard():
@@ -110,11 +131,8 @@ def list_backups(database: Database) -> list[dict]:
                 if path.suffix not in ('.db', '.mnbak') or path.is_symlink() or not path.is_file() or path.resolve() == database.path.resolve():
                     continue
                 stat = path.stat()
-                info = _read_json(backup_metadata_path(path))
-                known = (info.get('id') == path.stem and info.get('verification') == 'verified'
-                         and info.get('kind') in BACKUP_KINDS and isinstance(info.get('reason'), str)
-                         and info.get('size') == stat.st_size
-                         and info.get('mtime_ns') == stat.st_mtime_ns)
+                info = _catalog_entry(path, stat)
+                known = bool(info)
                 reason = info.get('reason') if known else filename_reason(path.name) or next(
                     (key for key in reversed(REASONS) if path.name.startswith(key + '-')), None)
                 items.append({
@@ -127,7 +145,8 @@ def list_backups(database: Database) -> list[dict]:
                     'kind_code': info['kind'] if known else None,
                     'app_version': info.get('app_version', '확인 불가') if known else '확인 불가',
                     'schema_version': info.get('schema_version', '확인 불가') if known else '확인 불가',
-                    'verification': '생성 시 검증 완료' if known else '검증 정보 없음',
+                    'verification': {'verified': '생성 시 검증 완료', 'pending': '복원 시 무결성 검증'}.get(
+                        info.get('verification'), '검증 정보 없음'),
                     'supported': 0 < stat.st_size <= (MAX_CONTAINER_BYTES if path.suffix == '.mnbak' else MAX_BACKUP_BYTES),
                     '_mtime': stat.st_mtime_ns,
                 })

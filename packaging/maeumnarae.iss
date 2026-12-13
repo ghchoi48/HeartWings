@@ -70,10 +70,32 @@ const
   WebViewKey = 'Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
   BootstrapperURL = 'https://go.microsoft.com/fwlink/p/?LinkId=2124703';
 var
-  DeleteUserData: Boolean;
+  DeleteUserData, IsUpdate: Boolean;
 
-function DeleteUserFile(Filename: String): Boolean;
-  external 'DeleteFileW@kernel32.dll stdcall';
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  { Inno restores the previous installation directory for this AppId. }
+  if (CurPageID = wpReady) or (CurPageID = wpInstalling) then
+    IsUpdate := FileExists(AddBackslash(WizardDirValue) + 'maeumnarae.exe');
+  if not IsUpdate then exit;
+  case CurPageID of
+    wpReady: begin
+      WizardForm.PageNameLabel.Caption := '업데이트 준비 완료';
+      WizardForm.PageDescriptionLabel.Caption := '기존 {#AppName}를 {#AppVersion} 버전으로 업데이트합니다.';
+      WizardForm.ReadyLabel.Caption := '상담 데이터와 설정은 유지됩니다. 계속하려면 업데이트를 누르세요.';
+      WizardForm.NextButton.Caption := '업데이트(&U)';
+    end;
+    wpInstalling: begin
+      WizardForm.PageNameLabel.Caption := '{#AppName} 업데이트 중';
+      WizardForm.PageDescriptionLabel.Caption := '{#AppVersion} 버전으로 업데이트하고 있습니다. 잠시 기다려 주세요.';
+    end;
+    wpFinished: begin
+      WizardForm.FinishedHeadingLabel.Caption := '{#AppName} 업데이트 완료';
+      if not WizardForm.YesRadio.Visible then
+        WizardForm.FinishedLabel.Caption := '{#AppName} {#AppVersion} 버전으로 업데이트했습니다.';
+    end;
+  end;
+end;
 
 function HasRuntimeAt(RootKey: Integer): Boolean;
 var
@@ -114,25 +136,9 @@ begin
   end;
 end;
 
-function DataFile(Index: Integer): String;
+function UserDataDir: String;
 begin
-  case Index of
-    0: Result := 'maeumnarae.db';
-    1: Result := 'maeumnarae.db-wal';
-    2: Result := 'maeumnarae.db-shm';
-    3: Result := 'maeumnarae.db-journal';
-    4: Result := 'display-settings.json';
-  end;
-  Result := ExpandConstant('{localappdata}\maeumnarae\data\') + Result;
-end;
-
-function PreserveKeyPair: Boolean;
-var
-  DB: String;
-begin
-  DB := DataFile(0);
-  Result := FileExists(DB + '.keyslots.json') or FileExists(DB + '.keyslots.next') or
-    DirExists(DB + '.key-update') or DirExists(DB + '.before-keyslots');
+  Result := ExpandConstant('{localappdata}\maeumnarae');
 end;
 
 function InitializeUninstall: Boolean;
@@ -141,19 +147,10 @@ var
   Check: TNewCheckBox;
   Info: TNewStaticText;
   ContinueButton, CancelButton: TNewButton;
-  Paths: String;
-  I: Integer;
 begin
   Result := True;
   DeleteUserData := False;
   if UninstallSilent then exit;
-  if PreserveKeyPair then begin
-    MsgBox('프로그램만 제거합니다. 상담 데이터와 보안 설정 파일은 다시 설치할 때 사용할 수 있도록 함께 보존합니다.',
-      mbInformation, MB_OK);
-    exit;
-  end;
-  Paths := '';
-  for I := 0 to 4 do Paths := Paths + DataFile(I) + #13#10;
 #if Ver >= EncodeVer(6, 6, 0)
   Form := CreateCustomForm(ScaleX(620), ScaleY(290), False, False);
 #else
@@ -170,12 +167,14 @@ begin
     Info.SetBounds(ScaleX(16), ScaleY(16), ScaleX(588), ScaleY(180));
     Info.AutoSize := False;
     Info.WordWrap := True;
-    Info.Caption := '앱을 종료한 후 계속하세요. 프로그램 파일과 바로가기는 제거되며, 기본적으로 사용자 데이터는 보존됩니다.' + #13#10 +
-      '삭제 옵션을 선택하면 아래 사용자 데이터 파일도 함께 삭제합니다. 삭제 후 복구할 수 없습니다.' + #13#10#13#10 + Paths;
+    Info.Caption := '{#AppName}를 종료한 후 계속하세요. 기본적으로 프로그램과 바로가기만 제거하고 사용자 데이터는 보관합니다.' + #13#10#13#10 +
+      '전체 삭제를 선택하면 아래 폴더의 모든 파일(상담 DB, 보안 키, 내부 백업, 설정, 음성 모델, 개발용 DB 포함)과 앱 로그 및 임시 업데이트 파일을 영구 삭제합니다.' + #13#10 +
+      UserDataDir + #13#10#13#10 +
+      '다른 위치에 따로 저장한 DB와 백업은 유지됩니다.';
     Check := TNewCheckBox.Create(Form);
     Check.Parent := Form;
     Check.SetBounds(ScaleX(16), ScaleY(202), ScaleX(588), ScaleY(24));
-    Check.Caption := '사용자 DB 및 설정 파일도 삭제';
+    Check.Caption := '상담 DB와 내부 백업을 포함한 모든 {#AppName} 데이터 삭제';
     Check.Checked := False;
     ContinueButton := TNewButton.Create(Form);
     ContinueButton.Parent := Form;
@@ -191,9 +190,9 @@ begin
     CancelButton.Cancel := True;
     Result := Form.ShowModal = mrOK;
     if Result and Check.Checked then begin
-      Result := MsgBox('다음 데이터를 영구 삭제하시겠습니까?' + #13#10 + Paths + #13#10 +
-        '별도 백업과 외부 DB는 삭제하지 않습니다.', mbConfirmation,
-        MB_YESNO or MB_DEFBUTTON2) = IDYES;
+      Result := MsgBox('상담 DB와 보안 키, 내부 백업을 포함해 아래 폴더 전체와 앱 로그 및 임시 업데이트 파일을 삭제하시겠습니까?' + #13#10#13#10 +
+        UserDataDir + #13#10#13#10 + '삭제한 데이터는 복구할 수 없습니다.',
+        mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
       DeleteUserData := Result;
     end;
   finally
@@ -201,24 +200,66 @@ begin
   end;
 end;
 
+function FileAttributes(Path: String): Cardinal;
+  external 'GetFileAttributesW@kernel32.dll stdcall uninstallonly';
+
+function IsReparsePoint(Path: String): Boolean;
+begin
+  Result := DirExists(Path) and ((FileAttributes(Path) and $400) <> 0);
+end;
+
+function RemoveUserData: Boolean;
+var
+  DB: String;
+begin
+  Result := False;
+  if IsReparsePoint(UserDataDir) or IsReparsePoint(UserDataDir + '\data') then exit;
+  { Preserve keys and recovery files if the main DB is locked. }
+  DB := UserDataDir + '\data\maeumnarae.db';
+  if FileExists(DB) and not DeleteFile(DB) then exit;
+  Result := not DirExists(UserDataDir) or DelTree(UserDataDir, True, True, True);
+end;
+
+procedure RemoveTempFolder(Path: String; var Failures: String);
+begin
+  if DirExists(Path) and not DelTree(Path, True, True, True) then
+    Failures := Failures + Path + #13#10;
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
-  I: Integer;
-  Filename, Failures: String;
+  Logs, TempRoot, Failures: String;
 begin
   if (CurUninstallStep <> usPostUninstall) or not DeleteUserData or UninstallSilent then exit;
-  if PreserveKeyPair then exit;
   Failures := '';
-  for I := 0 to 4 do begin
-    Filename := DataFile(I);
-    if FileExists(Filename) then
-      if not DeleteUserFile(Filename) then begin
-        Failures := Failures + Filename + ': ' + SysErrorMessage(DLLGetLastError) + #13#10;
-        { If the database is locked, preserve its recovery files as well. }
-        if I = 0 then break;
-      end;
+  if not RemoveUserData then Failures := UserDataDir + #13#10;
+
+  { A custom installation directory may contain unrelated files. }
+  Logs := ExpandConstant('{app}\logs');
+  if DirExists(Logs) then begin
+    if IsReparsePoint(Logs) or
+       not DelTree(Logs + '\startup-*.log', False, True, False) or
+       not DelTree(Logs + '\maeumnarae.log*', False, True, False) then
+      Failures := Failures + Logs + #13#10;
+    RemoveDir(Logs);
+    RemoveDir(ExpandConstant('{app}'));
+  end;
+
+  { Match Python tempfile's environment variable order. }
+  TempRoot := GetEnv('TMPDIR');
+  if TempRoot = '' then TempRoot := GetEnv('TEMP');
+  if TempRoot = '' then TempRoot := GetEnv('TMP');
+  if TempRoot <> '' then begin
+    TempRoot := AddBackslash(TempRoot) + 'maeumnarae';
+    if IsReparsePoint(TempRoot) then
+      Failures := Failures + TempRoot + #13#10
+    else begin
+      RemoveTempFolder(TempRoot + '\updates', Failures);
+      RemoveTempFolder(TempRoot + '\logs', Failures);
+      RemoveDir(TempRoot);
+    end;
   end;
   if Failures <> '' then
-    MsgBox('일부 데이터 삭제에 실패했습니다. 앱을 종료하고 해당 파일을 확인하세요.' + #13#10 +
-      Failures + '사용자 데이터가 남아 있을 수 있습니다.', mbError, MB_OK);
+    MsgBox('일부 데이터를 삭제하지 못했습니다. 앱을 종료하고 다음 폴더를 확인하세요.' + #13#10 +
+      Failures, mbError, MB_OK);
 end;

@@ -11,6 +11,7 @@ from maeumnarae.core.database import Database, DatabaseError
 from maeumnarae.repositories.home.home_repo import HomeRepository
 from maeumnarae.services.data_management import independent_backup as service, backup_container as container
 from maeumnarae.services.data_management import partial_backup as partial
+from maeumnarae.services.data_management import backup_catalog as catalog
 from maeumnarae.services.data_management.partial_backup_files import read_rows, stream_data
 from maeumnarae.services.data_management.backup_io import BackupOperation, BackupCancelled, clean_abandoned_workspaces
 
@@ -47,6 +48,19 @@ class IndependentBackupTests(TestCase):
                                      credential or self.backup_password, BackupOperation(), recovery=recovery)
         self.addCleanup(db.lock)
         return ctx, db
+
+    def test_catalog_travels_with_partial_backup(self):
+        path = service.create(self.db, None, self.backup_password, kind='personal')
+        self.assertFalse(path.with_suffix('.mnbak.json').exists())
+        renamed = path.rename(path.with_name('renamed.mnbak'))
+        item, = catalog.list_backups(self.db)
+        self.assertEqual(item['name'], renamed.name)
+        self.assertEqual(item['kind_code'], 'personal')
+        self.assertEqual(item['reason_code'], 'manual')
+        self.assertEqual(item['source_id'], catalog.database_id(self.db))
+        self.assertEqual(item['created_at'], self.inspect(renamed)[0]['created_at'])
+        renamed.write_bytes(b'invalid')
+        self.assertFalse(catalog.list_backups(self.db)[0]['managed'])
 
     def test_full_independent_keys_data_and_sequences(self):
         paths = [self.create(), self.create()]

@@ -1,13 +1,42 @@
 """공개 GitHub Releases의 최신 정식 버전 조회."""
 
 import json
+import os
+import re
+import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
+from threading import Event
 from urllib.parse import quote
+from uuid import uuid4
 
 from packaging.version import InvalidVersion, Version
 
 from maeumnarae.core.program_info import GITHUB_URL, PROGRAM_VERSION
-from maeumnarae.services.system.http import ResponseLimitError, get_bytes
+from maeumnarae.services.system.downloads import download_verified, file_matches
+from maeumnarae.services.system.http import ResponseLimitError, download_client, get_bytes
+
+
+@dataclass(frozen=True)
+class Installer:
+    url: str
+    size: int
+    sha256: str
+
+    def download(self, cancelled: Event, on_progress: Callable[[int], None] | None = None) -> Path:
+        folder = Path(tempfile.gettempdir()) / 'maeumnarae' / 'updates'
+        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+        target = folder / f'setup-{uuid4().hex}.exe'
+        with download_client(timeout=30) as client:
+            return download_verified(client, self.url, target, self.size, self.sha256,
+                                     max_seconds=1800, cancelled=cancelled, on_progress=on_progress)
+
+    def launch(self, path: Path) -> bool:
+        if not file_matches(path, self.size, self.sha256):
+            raise ValueError('설치 파일 검증에 실패했습니다.')
+        os.startfile(str(path))
+        return True
 
 
 @dataclass(frozen=True)
@@ -15,26 +44,26 @@ class Release:
     version: str
     notes: str
     url: str
-    download_url: str | None = None
+    installer: Installer | None = None
 
 
-def _exe_download_url(assets: object) -> str | None:
-    """Windows x64 설치 파일을 우선하여 공식 릴리스의 exe 주소를 고른다."""
+def _windows_installer(assets: object, tag: str) -> Installer | None:
+    """해당 태그의 Windows 설치 파일과 GitHub가 제공한 검증 정보를 선택한다."""
     if not isinstance(assets, list):
         return None
-    executables = []
+    prefix = f'{GITHUB_URL}/releases/download/{quote(tag, safe="")}/'
     for asset in assets:
         if not isinstance(asset, dict):
             continue
         name = asset.get('name')
         url = asset.get('browser_download_url')
-        if (isinstance(name, str) and name.lower().endswith('.exe')
-                and isinstance(url, str) and url.startswith(f'{GITHUB_URL}/releases/download/')):
-            executables.append((name.lower(), url))
-    for suffix in ('windows-x64-setup.exe', '-setup.exe', '.exe'):
-        for name, url in executables:
-            if name.endswith(suffix):
-                return url
+        size = asset.get('size')
+        digest = asset.get('digest')
+        if (isinstance(name, str) and name.lower().endswith('windows-x64-setup.exe')
+                and url == prefix + quote(name, safe='')
+                and isinstance(size, int) and 0 < size <= 2**31
+                and isinstance(digest, str) and re.fullmatch(r'sha256:[0-9a-f]{64}', digest)):
+            return Installer(url, size, digest.removeprefix('sha256:'))
     return None
 
 
@@ -77,7 +106,7 @@ def fetch_update(current_version: str = PROGRAM_VERSION) -> Release | None:
         if not isinstance(notes, str) or not notes.strip():
             notes = '등록된 변경사항이 없습니다.'
         return Release(tag, notes, f'{GITHUB_URL}/releases/tag/{quote(tag, safe="")}',
-                       _exe_download_url(data.get('assets')))
+                       _windows_installer(data.get('assets'), tag))
     except (OSError, ValueError):
         # 오프라인, 시간 초과, API 제한, 릴리스 없음은 앱 시작을 방해하지 않는다.
         return None

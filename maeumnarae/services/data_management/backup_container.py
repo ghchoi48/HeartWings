@@ -21,11 +21,16 @@ INVALID = '백업 파일이 손상되었거나 지원하지 않는 형식입니�
 
 def _manifest(data):
     doc = km._object(data)
-    km._fields(doc, {'context', 'payload_size', 'payload_sha256', 'keyslots_sha256', 'mac'})
+    fields = {'context', 'payload_size', 'payload_sha256', 'keyslots_sha256', 'mac'}
+    hashes = ['payload_sha256', 'keyslots_sha256']
+    if 'catalog_source_id' in doc:
+        fields.add('catalog_source_id')
+        hashes.append('catalog_source_id')
+    km._fields(doc, fields)
     keys.check_context(doc['context'])
     if type(doc['payload_size']) is not int or not 0 < doc['payload_size'] <= MAX_BACKUP_BYTES:
         raise km.KeyFormatError()
-    for name in ('payload_sha256', 'keyslots_sha256'):
+    for name in hashes:
         value = doc[name]
         if type(value) is not str or len(value) != 64 or any(c not in '0123456789abcdef' for c in value):
             raise km.KeyFormatError()
@@ -33,13 +38,15 @@ def _manifest(data):
     return doc
 
 
-def write(path, payload, slots, ctx, dek, operation):
+def write(path, payload, slots, ctx, dek, operation, *, catalog_source_id=None):
     size = payload.stat().st_size
     if not 0 < size <= MAX_BACKUP_BYTES:
         raise DatabaseError('백업 데이터가 지원 크기 512MB를 초과합니다.')
     require_space(path.parent, size + 256 * 1024)
     manifest = dict(context=ctx, payload_size=size, payload_sha256=digest(payload, operation),
                     keyslots_sha256=hashlib.sha256(slots).hexdigest())
+    if catalog_source_id is not None:
+        manifest['catalog_source_id'] = catalog_source_id
     manifest['mac'] = keys.mac(manifest, dek, ctx, b'hw/backup/manifest/v1')
     with path.open('xb') as output:
         os.chmod(path, 0o600)
@@ -113,6 +120,18 @@ def _layout(stream):
     except BaseException:
         archive.close()
         raise
+
+
+def catalog_hint(path):
+    """Read bounded display metadata only. Authentication still requires inspect()."""
+    try:
+        with Path(path).open('rb') as stream, _layout(stream) as archive:
+            manifest = _manifest(archive.read('manifest.json'))
+            if archive.getinfo('payload.db').file_size != manifest['payload_size']:
+                return {}
+            return manifest
+    except (DatabaseError, BadZipFile, ValueError, OSError, EOFError, struct.error, NotImplementedError):
+        return {}
 
 
 def credential_hint(path):

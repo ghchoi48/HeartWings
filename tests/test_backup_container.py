@@ -10,6 +10,7 @@ import stat
 from maeumnarae.core import backup_keys as keys, key_manager as km
 from maeumnarae.core.database import Database, DatabaseError
 from maeumnarae.services.data_management import backup_container as container
+from maeumnarae.services.data_management import backup_catalog as catalog
 from maeumnarae.services.data_management.backup_io import BackupOperation
 
 
@@ -94,6 +95,26 @@ class ContainerTests(TestCase):
         with self.assertRaises(DatabaseError):
             container.inspect(self.path, self.root / 'no.db', 'wrong', BackupOperation())
         self.assertEqual(self.path.read_bytes(), original)
+
+    def test_legacy_catalog_and_authenticated_catalog_scope(self):
+        stat = self.path.stat()
+        info = catalog.build_backup_metadata(
+            self.path, created_at=self.ctx['created_at'], kind='full', reason='manual',
+            source_id='a' * 64, size=stat.st_size, mtime_ns=stat.st_mtime_ns,
+            app_version=self.ctx['app_version'], schema_version=self.ctx['schema_version'])
+        catalog.write_json(self.path.with_suffix('.mnbak.json'), info)
+        self.assertEqual(catalog._catalog_entry(self.path, stat), info)
+
+        forged = self.root / 'forged.mnbak'
+        with ZipFile(self.path) as source, ZipFile(forged, 'w') as target:
+            for name in source.namelist():
+                data = source.read(name)
+                if name == 'manifest.json':
+                    data = km._json(dict(json.loads(data), catalog_source_id='b' * 64))
+                target.writestr(name, data)
+        self.assertEqual(container.catalog_hint(forged)['catalog_source_id'], 'b' * 64)
+        with self.assertRaises(DatabaseError):
+            container.inspect(forged, self.root / 'no.db', self.password, BackupOperation())
 
     def test_manifest_and_payload_tamper(self):
         with ZipFile(self.path) as z:

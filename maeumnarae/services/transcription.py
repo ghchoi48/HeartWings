@@ -1,5 +1,4 @@
 """Local CPU transcription. Only model installation uses the network."""
-import hashlib
 import io
 import json
 from pathlib import Path
@@ -8,6 +7,8 @@ import sys
 from tempfile import NamedTemporaryFile
 
 from maeumnarae.core.database import default_database_path
+from maeumnarae.services.system.downloads import download_verified, file_matches
+from maeumnarae.services.system.http import download_client
 from maeumnarae.services.system.tls import ssl_context
 
 RATE = 16000
@@ -60,13 +61,6 @@ def model_directory():
     return default_database_path().parent.parent / 'models' / 'speech-v1'
 
 
-def valid_model(path, size, digest):
-    if not path.is_file() or path.stat().st_size != size:
-        return False
-    with path.open('rb') as source:
-        return hashlib.file_digest(source, 'sha256').hexdigest() == digest
-
-
 def delete_model(directory, model):
     """Remove only this model's files; preserve shared speaker models and preferences."""
     if model not in MODEL_CHOICES:
@@ -83,26 +77,24 @@ def installed_models(directory):
     for model, files in [('sensevoice', MODELS), ('whisper-turbo', WHISPER_MODELS)]:
         for name, (_, size, digest) in files.items():
             if name not in verified:
-                verified[name] = valid_model(directory / name, size, digest)
+                verified[name] = file_matches(directory / name, size, digest)
         result[model] = all(verified[name] for name in files)
     return result
 
 
 def install_models(directory, progress=None, model='sensevoice'):
-    import httpx
-
     if model not in MODEL_CHOICES:
         raise ValueError('지원하지 않는 음성 모델입니다.')
     files = WHISPER_MODELS if model == 'whisper-turbo' else MODELS
     total = sum(size for _, size, _ in files.values())
     completed = 0
     directory.mkdir(parents=True, exist_ok=True)
-    with httpx.Client(verify=ssl_context(), follow_redirects=True, timeout=60) as client:
+    with download_client(timeout=60, context=ssl_context()) as client:
         for name, (url, size, digest) in files.items():
             target = directory / name
             if progress:
                 progress('설치 파일 확인 중…', completed / total)
-            if valid_model(target, size, digest):
+            if file_matches(target, size, digest):
                 completed += size
                 if progress:
                     progress('설치 파일 확인 중…', completed / total)
@@ -111,25 +103,18 @@ def install_models(directory, progress=None, model='sensevoice'):
                      else '음성 인식 모델 다운로드 중…')
             if progress:
                 progress(stage, completed / total)
-            with NamedTemporaryFile(dir=directory, delete=False) as stream:
-                temporary = Path(stream.name)
-            try:
-                with client.stream('GET', url) as response, temporary.open('wb') as output:
-                    response.raise_for_status()
-                    for chunk in response.iter_bytes(1024 * 1024):
-                        output.write(chunk)
-                        if output.tell() > size:
-                            raise ValueError('모델 파일 크기가 일치하지 않습니다.')
-                        if progress:
-                            progress(stage, (completed + output.tell()) / total)
-                if progress:
-                    progress('다운로드 파일 확인 중…', (completed + size) / total)
-                if not valid_model(temporary, size, digest):
-                    raise ValueError('모델 무결성 검증에 실패했습니다.')
-                temporary.replace(target)
-                completed += size
-            finally:
-                temporary.unlink(missing_ok=True)
+            last_report = 0
+
+            def report(received):
+                nonlocal last_report
+                if received == size:
+                    progress('다운로드 파일 확인 중…', (completed + received) / total)
+                elif received - last_report >= 1024 * 1024:
+                    progress(stage, (completed + received) / total)
+                    last_report = received
+
+            download_verified(client, url, target, size, digest, on_progress=report if progress else None)
+            completed += size
 
 
 def decode(content):
@@ -178,7 +163,7 @@ def require_installed_model(directory, model):
         raise ValueError('지원하지 않는 음성 모델입니다.')
     files = WHISPER_MODELS if model == 'whisper-turbo' else MODELS
     try:
-        ready = all(valid_model(directory / name, size, digest)
+        ready = all(file_matches(directory / name, size, digest)
                     for name, (_, size, digest) in files.items())
     except OSError as error:
         raise ValueError(MODEL_INSTALL_NOTICE) from error

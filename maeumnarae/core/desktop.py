@@ -180,6 +180,7 @@ def _install_window_controls(window) -> None:
         # Cocoa reports frame changes as a resize.
         window.events.resized += lambda width, height: sync_maximize_icon()
     window.expose(minimize_window, toggle_maximize, close_after_confirmation)
+    window.close_after_confirmation = close_after_confirmation
     if sys.platform == 'win32' and window.resizable:
         from maeumnarae.core.windows_snap import install_windows_snap
         install_windows_snap(window)
@@ -438,6 +439,16 @@ def _set_app_icon(window, dark: bool) -> None:
     elif sys.platform.startswith('linux'):
         from gi.repository import GLib
         GLib.idle_add(window.native.set_icon_from_file, str(path.with_name(f'{path.stem}-desktop.png')))
+
+
+def shutdown_after_update() -> None:
+    """실행 버튼에서 종료를 확인했으므로 네이티브 종료 질문을 생략한다."""
+    from nicegui import app
+    from nicegui.native import native
+    if native.method_queue is not None:
+        native.method_queue.put(('close_after_confirmation', (), {}))
+    else:
+        app.shutdown()
 
 
 def update_native_icon(dark: bool) -> None:
