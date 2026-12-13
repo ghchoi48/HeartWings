@@ -47,7 +47,7 @@ async def print_dialog(database, request, anchor, blocked=lambda: False):
     generation = database.session_generation
     cancelled = Event()
     snapshot = cached = viewer = None
-    revision = None
+    cached_revision = None
     busy = False
     registered, selectors = {}, {}
 
@@ -75,7 +75,7 @@ async def print_dialog(database, request, anchor, blocked=lambda: False):
     def watch():
         if not valid():
             close()
-        elif cached is not None and revision != database.shared_write_revision:
+        elif cached is not None and cached_revision != database.shared_write_revision:
             discard()
             message.text = '자료가 변경되었습니다. 미리보기를 다시 확인해 주세요.'
 
@@ -110,19 +110,22 @@ async def print_dialog(database, request, anchor, blocked=lambda: False):
         message.text = counts_text(snapshot)
         controls()
 
-    async def create(*, show):
-        nonlocal busy, cached, viewer, revision
-        if busy or snapshot is None or not valid():
+    async def create(action, source=None):
+        nonlocal busy, cached, cached_revision, viewer
+        is_current = source.alive if source is not None else valid
+        if busy or snapshot is None or not is_current():
             return
         if blocked():
+            discard()
             message.text = '작성 중인 내용을 먼저 저장해 주세요.'
             return
         busy = True
         controls()
-        message.text = 'PDF를 생성하는 중입니다…'
+        if source is None:
+            message.text = 'PDF를 생성하는 중입니다…'
         try:
             current, available, revision = await run.io_bound(print_inputs, database, request)
-            if not valid():
+            if not is_current():
                 return
             if current != snapshot or available != registered:
                 update_inputs(current, available)
@@ -133,37 +136,45 @@ async def print_dialog(database, request, anchor, blocked=lambda: False):
             if cached is None:
                 from maeumnarae.services.reports.journal_pdf import build_pdf
                 templates = await run.io_bound(JournalTemplates(database).load, selected) if selected else {}
-                if not valid():
+                if not is_current():
                     return
                 content = await run.io_bound(build_pdf, current, options, templates, cancelled=cancelled)
+                name = (f'마음나래_{request.school_year}학년도_전체일지.pdf' if request.school_year is not None else
+                        f'마음나래_{request.start_date}_{request.end_date}_전체일지.pdf' if request.start_date is not None else
+                        f'마음나래_{"전체일지" if request.all_records else "일지"}_{datetime.now(KST):%Y%m%d_%H%M%S}.pdf')
             else:
-                content = cached
+                name, content = cached
             await run.io_bound(check_database, database)
-            if not valid():
+            if not is_current():
                 return
             if (revision != database.shared_write_revision or blocked() or options.mask_names != mask.value
                     or set(selected) != {k for k, control in selectors.items() if control.value == 'custom'}):
                 discard()
                 message.text = '자료가 변경되었습니다. 다시 확인해 주세요.'
                 return
-            name = (f'마음나래_{request.school_year}학년도_전체일지.pdf' if request.school_year is not None else
-                    f'마음나래_{request.start_date}_{request.end_date}_전체일지.pdf' if request.start_date is not None else
-                    f'마음나래_{"전체일지" if request.all_records else "일지"}_{datetime.now(KST):%Y%m%d_%H%M%S}.pdf')
-            if show:
+            if action == 'preview':
                 discard()
-                cached = content
+                cached = name, content
+                cached_revision = revision
                 with anchor.client.content:
-                    viewer = DocumentPreview(name, lambda: valid() and revision == database.shared_write_revision)
+                    viewer = DocumentPreview(
+                        name, lambda: valid() and revision == database.shared_write_revision,
+                        on_export=create,
+                    )
                 message.text = counts_text(current)
                 await viewer.load(content)
+            elif action == 'print':
+                source.print_frame.print_pdf(content)
             else:
                 ui.download.content(content, name, media_type='application/pdf')
-                message.text = 'PDF를 다운로드했습니다. 파일을 열어 인쇄하세요.'
+                message.text = 'PDF 다운로드를 요청했습니다.'
         except TemplateError as error:
             if valid():
+                discard()
                 message.text = str(error)
         except Exception:
             if valid():
+                discard()
                 message.text = 'PDF를 만들지 못했습니다. DB 잠금 상태와 선택한 기록, 서식의 표 크기를 확인해 주세요.'
         finally:
             busy = False
@@ -184,14 +195,14 @@ async def print_dialog(database, request, anchor, blocked=lambda: False):
                      '비밀 메모와 첨부파일은 제외됩니다.').classes('text-sm text-slate-500')
             with ui.row().classes('w-full justify-end'):
                 ui.button('닫기', on_click=close).props('flat')
-                preview = ui.button('미리보기', icon='preview', on_click=lambda: create(show=True)).props('outline')
-                generate = ui.button('PDF 생성 및 다운로드', icon='picture_as_pdf', on_click=lambda: create(show=False))
+                preview = ui.button('미리보기', icon='preview', on_click=lambda: create('preview')).props('outline')
+                generate = ui.button('PDF 생성 및 다운로드', icon='picture_as_pdf', on_click=lambda: create('download'))
             controls()
             timer = ui.timer(0.3, watch)
     dialog.on('hide', close)
     dialog.open()
     try:
-        current, available, revision = await run.io_bound(print_inputs, database, request)
+        current, available, _ = await run.io_bound(print_inputs, database, request)
         if valid():
             update_inputs(current, available)
     except Exception:

@@ -1,5 +1,6 @@
 """실제 예제 HWPX와 가상 일지로 검사하는 PDF 출력 회귀 테스트."""
 import asyncio
+from base64 import b64decode
 from dataclasses import replace
 from io import BytesIO
 from pathlib import Path
@@ -264,13 +265,39 @@ class TemplateWindowTests(IsolatedAsyncioTestCase):
             viewer, = [e.preview for e in self.client.elements.values() if hasattr(e, 'preview')]
             content = viewer.content
             self.assertIn('맞춤 기록지', pages(content)[0])
+            toolbar, = [e for e in viewer.dialog.descendants() if e.tag == 'q-toolbar']
+            toolbar_labels = {e.text for e in toolbar.descendants() if isinstance(e, ui.button)}
+            self.assertTrue({'PDF 다운로드', '인쇄'} <= toolbar_labels)
+            with patch.object(viewer.print_frame, 'run_method') as print_method:
+                await self.click('인쇄')
+                print_method.assert_called_once()
+                method, encoded = print_method.call_args.args
+                self.assertEqual(method, 'printPdf')
+                self.assertEqual(b64decode(encoded), content)
+                download.assert_not_called()
+            await self.click('PDF 다운로드')
+            download.assert_called_once_with(content, viewer.filename, media_type='application/pdf')
+            self.assertFalse(viewer.closed)
+            download.reset_mock()
             viewer.close()
             await self.click('PDF 생성 및 다운로드')
+            download.assert_called_once()
             self.assertIs(download.call_args.args[0], content)
             select.value = 'basic'
             await self.click('PDF 생성 및 다운로드')
             self.assertIn('개인상담 일지', pages(download.call_args.args[0])[0])
             self.assertTrue(self.repo.list()['individual'].is_default)
+            await self.click('닫기')
+
+    async def test_closing_preview_during_print_check_cancels_print(self):
+        with self.client, patch.object(JournalPrintRepository, 'snapshot', return_value=sample_snapshot('group')):
+            await print_dialog(self.db, REQUEST, ui.button('PDF'))
+            await self.click('미리보기')
+            viewer, = [e.preview for e in self.client.elements.values() if hasattr(e, 'preview')]
+            with (patch('maeumnarae.views.reports.journal_print_view.check_database', side_effect=lambda _: viewer.close()),
+                  patch.object(viewer.print_frame, 'run_method') as print_method):
+                await self.click('인쇄')
+                print_method.assert_not_called()
             await self.click('닫기')
 
     async def test_lock_or_scope_change_discards_late_output(self):
@@ -304,6 +331,8 @@ class TemplateWindowTests(IsolatedAsyncioTestCase):
             await self.click('미리보기')
             info = self.repo.list()['individual']
             self.repo.save('individual', info, 'two.hwpx', changed('개인상담 일지', '교체된 일지'), True)
+            await self.click('PDF 다운로드')
+            download.assert_called_once()
             await self.click('PDF 생성 및 다운로드')
             download.assert_called_once()
             await self.click('PDF 생성 및 다운로드')

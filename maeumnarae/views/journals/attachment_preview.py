@@ -1,5 +1,6 @@
 """첨부파일 및 일지 PDF를 위한 클라이언트별 메모리 전용 열람창."""
 import asyncio
+from base64 import b64encode
 from collections import OrderedDict
 from html import escape
 from pathlib import Path
@@ -10,6 +11,7 @@ from weakref import WeakKeyDictionary
 from nicegui import run, ui
 
 from maeumnarae.core.database import DatabaseError
+from maeumnarae.core.paths import RESOURCE_ROOT
 from maeumnarae.services.attachment_preview import pdf_page_sizes, render_document
 
 _previews = WeakKeyDictionary()
@@ -53,8 +55,13 @@ class PreviewDialog(ui.dialog):
         super()._handle_delete()
 
 
+class PdfPrintFrame(ui.element, component=RESOURCE_ROOT / 'reports' / 'pdf_print.js'):
+    def print_pdf(self, content):
+        self.run_method('printPdf', b64encode(content).decode('ascii'))
+
+
 class DocumentPreview:
-    def __init__(self, filename, valid, *, download=None):
+    def __init__(self, filename, valid, *, download=None, on_export=None):
         self.valid, self.download = valid, download
         self.client = ui.context.client
         self.content = b''
@@ -68,6 +75,7 @@ class DocumentPreview:
         self.hand_mode = True
         self.is_pdf = Path(filename).suffix.lower() == '.pdf'
         self.filename = filename
+        self.export_buttons = ()
         self.page, self.pages, self.zoom = 1, 1, 100
         self.fit, self.busy, self.closed = True, True, False
         if self.client not in _previews:
@@ -121,6 +129,17 @@ class DocumentPreview:
                             'flat round dense aria-label="텍스트 선택 도구" aria-pressed="false"').tooltip('커서 도구: PDF 텍스트 선택')
                     ui.space()
                     self.spinner = ui.spinner(size='sm').classes('shrink-0').props('aria-label="미리보기 로딩 중"')
+                    if on_export is not None:
+                        with ui.row().props('role="group" aria-label="PDF 출력"').classes(
+                                'items-center flex-nowrap gap-1 shrink-0'):
+                            self.export_buttons = (
+                                ui.button('PDF 다운로드', icon='download', on_click=lambda: on_export('download', self))
+                                .props('flat dense no-wrap'),
+                                ui.button('인쇄', icon='print', on_click=lambda: on_export('print', self))
+                                .props('flat dense no-wrap'),
+                            )
+                        self.print_frame = PdfPrintFrame().on('unavailable', lambda: ui.notify(
+                            '인쇄 창을 열 수 없습니다. PDF를 다운로드해 인쇄해 주세요.', type='warning'))
                 with ui.element('div').classes(
                         'w-full flex-1 min-h-0 overflow-auto bg-slate-100 rounded-b border border-t-0 border-slate-200').style(
                             'position:relative; container-type:size; cursor:grab; overscroll-behavior:contain; overflow-anchor:none').props(
@@ -215,6 +234,8 @@ class DocumentPreview:
         self.plus.set_enabled(not self.busy and bool(self.content) and self.zoom < 300)
         self.spinner.set_visibility(self.busy)
         self.cursor_button.set_enabled(self.is_pdf and not self.busy and bool(self.images))
+        for button in self.export_buttons:
+            button.set_enabled(not self.busy and bool(self.images))
 
     def set_mode(self, hand):
         if self.busy or not self.alive() or (not hand and not self.is_pdf):
