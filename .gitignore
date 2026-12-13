@@ -45,6 +45,7 @@
 !/tests/test_automatic_protection.py
 !/tests/test_dates.py
 !/tests/test_journal_list.py
+!/tests/test_journal_templates.py
 !/tests/test_updates.py
 !/tests/test_model_downloads.py
 !/tests/test_fullcalendar.py

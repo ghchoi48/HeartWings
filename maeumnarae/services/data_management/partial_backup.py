@@ -15,14 +15,17 @@ from maeumnarae.core.database import (Database, DatabaseError, SCHEMA, SCHEMA_VE
                                      GOOGLE_CALENDAR_SCHEMA, SCHOOL_CALENDAR_SCHEMA, LEGACY_IMPORT_SCHEMAS)
 from maeumnarae.core.upload_limits import LEGACY_PARTIAL_BYTES as MAX_BACKUP_BYTES
 from maeumnarae.repositories.home.home_repo import HomeRepository
+from maeumnarae.repositories.reports.journal_templates_repo import TEMPLATE_SCHEMA, validate_file
 from maeumnarae.services.data_management.backup_names import backup_filename
 
 KINDS = {'personal': '사용자 개인 데이터', 'counseling_school': '상담 데이터 및 학교 정보'}
 PartialBackupKind = Literal['personal', 'counseling_school']
-PERSONAL = {'home_preferences', 'home_todos', 'home_widget_state', 'google_calendar_subscriptions'}
+PERSONAL = {'home_preferences', 'home_todos', 'home_widget_state', 'google_calendar_subscriptions',
+            'journal_pdf_templates'}
 PERSONAL_SETTINGS = {'counselor_name', 'neis_api_key'}
 ONBOARDING = 'CREATE TABLE onboarding_state (id INTEGER PRIMARY KEY CHECK(id=1), step TEXT NOT NULL)'
 OPTIONAL_SCHEMAS = {'onboarding_state': ONBOARDING,
+                    'journal_pdf_templates': TEMPLATE_SCHEMA,
                     'school_calendar_cache': SCHOOL_CALENDAR_SCHEMA, **LEGACY_IMPORT_SCHEMAS}
 FORMAT = 'maeumnarae-partial-backup'
 
@@ -137,6 +140,8 @@ def _unique_object(pairs):
 
 
 def _validate(data, kind):
+    if isinstance(data, dict) and kind == 'personal':
+        data.setdefault('journal_pdf_templates', None)
     # 이관 테이블을 포함하지 않던 기존 부분 백업도 복원할 수 있다.
     if isinstance(data, dict) and kind == 'counseling_school':
         for table in LEGACY_IMPORT_SCHEMAS:
@@ -179,6 +184,11 @@ def _insert(connection, table, values):
     if any(value is not None and type(value) is not expected[TYPES[table][column]]
            for column, value in values.items()):
         raise DatabaseError('백업에 잘못된 형식의 자료가 있습니다. 다른 파일을 선택해 주세요.')
+    if table == 'journal_pdf_templates':
+        try:
+            validate_file(values['kind'], values['filename'], values['content'])
+        except ValueError as error:
+            raise DatabaseError('백업의 일지 PDF 서식을 확인할 수 없습니다.') from error
     columns = tuple(values)
     cursor = connection.execute(f'INSERT INTO "{table}" ({",".join(columns)}) '
                                 f'VALUES ({",".join("?" for _ in columns)})', tuple(values.values()))
@@ -197,8 +207,8 @@ def _apply(connection, data, kind):
     selected = _tables(kind)
     next_calendar = connection.execute('SELECT COALESCE(MAX(id),0)+1 FROM calendars').fetchone()[0]
     next_event = connection.execute('SELECT COALESCE(MAX(id),0)+1 FROM calendar_events').fetchone()[0]
-    if kind == 'counseling_school':
-        for table, statement in OPTIONAL_SCHEMAS.items():
+    for table, statement in OPTIONAL_SCHEMAS.items():
+        if table in selected:
             connection.execute(f'DROP TABLE IF EXISTS "{table}"')
             if data[table] is not None or table == 'school_calendar_cache':
                 connection.execute(statement)

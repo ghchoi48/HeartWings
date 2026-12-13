@@ -16,14 +16,15 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import (BaseDocTemplate, Paragraph, Spacer, PageBreak, LongTable,
                                TableStyle, Flowable, NextPageTemplate, KeepTogether)
 
-from maeumnarae.core.dates import KST
 from maeumnarae.core.paths import RESOURCE_ROOT
+from maeumnarae.services.reports.journal_fields import enrollment_text, individual_time
 from maeumnarae.services.reports.journal_print_models import KINDS, STATUSES
 from maeumnarae.views.journals.counseling_content import editor_html
 
 _font_lock = Lock()
 WIDTH = A4[0] - 30 * mm
 INDIVIDUAL_WIDTH = A4[0] - 60 * mm
+FORM_HEIGHT = A4[1] - 65 * mm
 
 
 def register_fonts():
@@ -115,9 +116,14 @@ def table(rows, widths=None, header=True):
     return result
 
 
-def rich_blocks(content, content_format='html', width=WIDTH):
+def rich_blocks(content, content_format='html', width=WIDTH, *, text_style=None, underline=False):
     root = Tree(editor_html(content, content_format)).root
     blocks = {'p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'pre', 'ul', 'ol', 'table', 'hr'}
+
+    def body_paragraph(text, **options):
+        if underline:
+            text = f'<u>{text}</u>'
+        return Paragraph(text, style(**{**(text_style or {}), **options}))
 
     def walk(node, available):
         output, pending = [], []
@@ -126,8 +132,9 @@ def rich_blocks(content, content_format='html', width=WIDTH):
             text = ''.join(inline(item) for item in pending)
             if text.strip():
                 css = node.attrs.get('style', '')
-                align = TA_CENTER if 'center' in css else TA_RIGHT if 'right' in css else TA_LEFT
-                output.append(Paragraph(text, style(alignment=align)))
+                align = next((a for name, a in (('center', TA_CENTER), ('right', TA_RIGHT), ('left', TA_LEFT))
+                              if name in css), (text_style or {}).get('alignment', TA_LEFT))
+                output.append(body_paragraph(text, alignment=align))
             pending.clear()
 
         for child in node.children:
@@ -138,7 +145,7 @@ def rich_blocks(content, content_format='html', width=WIDTH):
             if child.tag in ('ul', 'ol'):
                 for number, item in enumerate((n for n in child.children if isinstance(n, Node) and n.tag == 'li'), 1):
                     label = f'{number}. ' if child.tag == 'ol' else '• '
-                    output.append(Paragraph(escape(label) + inline(item), style(leftIndent=10)))
+                    output.append(body_paragraph(escape(label) + inline(item), leftIndent=10))
             elif child.tag == 'table':
                 def find_rows(n):
                     for c in n.children:
@@ -179,15 +186,6 @@ def masked_snapshot(snapshot):
         participants=tuple((key, str(key)) for key, _ in r.participants),
         attendance=tuple(dict(a, name=names[('student', a['student_id'])]) for a in r.attendance))
         for r in snapshot.records))
-
-
-def individual_time(record):
-    start = record.moment.astimezone(KST)
-    if record.minutes is None:
-        return start.strftime('%Y-%m-%d %H:%M')
-    end = start + timedelta(minutes=record.minutes)
-    return start.strftime('%Y-%m-%d %H:%M') + '~' + end.strftime(
-        '%H:%M' if start.date() == end.date() else '%Y-%m-%d %H:%M')
 
 
 def form_table(rows, widths, shaded=(), grid=True):
@@ -264,12 +262,7 @@ def journal_story(record):
         return form_table([[cell(v, i % 2 == 0) for i, v in enumerate(values)]],
                           [width * r for r in ratios], [(i, 0) for i in range(0, len(values), 2)])
 
-    enrollment = ' '.join(v for v in (
-        f'{record.grade}학년' if record.grade is not None else '',
-        f'{record.classroom}반' if record.classroom else '',
-        f'{record.student_number}번' if record.student_number else '') if v)
-    if record.enrollment_status and record.enrollment_status != '재학':
-        enrollment = record.enrollment_status
+    enrollment = enrollment_text(record)
     session = f'{record.session_number}회기' if record.session_number else ''
     info = [paragraph('개인상담 일지', fontName='JournalTitle', fontSize=16,
                       leading=24, alignment=TA_CENTER, spaceAfter=6),
@@ -365,7 +358,7 @@ class Heading(Flowable):
         self.canv._journal_header = self.header
 
 
-def build_pdf(snapshot, request):
+def build_pdf(snapshot, request, templates=None, *, cancelled=None):
     request.validate()
     if not snapshot.records:
         raise ValueError('출력할 일지가 없습니다.')
@@ -388,6 +381,8 @@ def build_pdf(snapshot, request):
         story += [paragraph(f'{KINDS[k]}: {n}건') for k, n in snapshot.counts.items() if n]
     previous_kind = previous_subject = None
     for index, record in enumerate(snapshot.records):
+        if cancelled is not None and cancelled.is_set():
+            raise ValueError('출력이 취소되었습니다.')
         if index or request.school_year is not None:
             story += [NextPageTemplate('Form'), PageBreak()]
         header = f'{KINDS[record.kind]} · {record.subject}'
@@ -397,9 +392,15 @@ def build_pdf(snapshot, request):
         if subject_key != previous_subject:
             story.append(Heading(record.subject, f'subject-{record.kind}-{record.subject_id}', 1, header))
         previous_kind, previous_subject = record.kind, subject_key
-        story.extend(journal_story(record))
+        if templates and record.kind in templates:
+            from maeumnarae.services.reports.journal_template_pdf import template_story
+            story.extend(template_story(record, templates[record.kind]))
+        else:
+            story.extend(journal_story(record))
 
     def page_end(canvas, doc):
+        if cancelled is not None and cancelled.is_set():
+            raise ValueError('출력이 취소되었습니다.')
         canvas.saveState()
         canvas.setFillColor(colors.HexColor('#52636a'))
         if doc.pageTemplate.id == 'Form':
@@ -424,7 +425,7 @@ def build_pdf(snapshot, request):
     templates = [PageTemplate(id='Journal', frames=[Frame(15*mm, 18*mm, WIDTH,
         A4[1]-38*mm, leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0)], onPageEnd=page_end),
         PageTemplate(id='Form', frames=[Frame(30*mm, 30*mm, INDIVIDUAL_WIDTH,
-        A4[1]-65*mm, leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0)], onPageEnd=page_end)]
+        FORM_HEIGHT, leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0)], onPageEnd=page_end)]
     document.addPageTemplates(sorted(templates, key=lambda template: template.id != first_template))
     document.build(story)
     return output.getvalue()

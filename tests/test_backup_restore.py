@@ -166,6 +166,40 @@ class RestoreTests(TestCase):
             with self.subTest(version=version):
                 self.restore('full', version)
 
+    def test_pdf_templates_follow_personal_backup_scope(self):
+        from maeumnarae.repositories.reports.journal_templates_repo import JournalTemplates
+        from maeumnarae.views.reports.journal_template_view import EXAMPLES
+        example = (EXAMPLES / 'test.hwpx').read_bytes()
+        JournalTemplates(self.source).save('test', None, 'source.hwpx', example, True)
+        for kind in ('personal', 'counseling_school', 'full'):
+            with self.subTest(kind=kind):
+                db, _ = self.target(kind)
+                JournalTemplates(db).save('test', None, 'target.hwpx', example, False)
+                plan = files.prepare_restore(db, self.make(kind), self.secret, expected_kind=kind)
+                files.apply_restore(db, plan, current_password=self.current)
+                reopened = live.open_live_database(self.current, db.path)
+                self.addCleanup(reopened.lock)
+                repo = JournalTemplates(reopened)
+                info = repo.list()['test']
+                self.assertEqual(info.filename, 'target.hwpx' if kind == 'counseling_school' else 'source.hwpx')
+                self.assertEqual(info.is_default, kind != 'counseling_school')
+                self.assertEqual(repo.read('test', info), example)
+
+    def test_personal_backup_without_pdf_template_manifest_entry(self):
+        for version in (2, 3):
+            with self.subTest(version=version):
+                path = self.make('personal', version)
+                old = Database(self.password, path)
+                with old.session(write=True) as con:
+                    payload = json.loads(con.execute('SELECT payload FROM partial_backup').fetchone()[0])
+                    del payload['journal_pdf_templates']
+                    con.execute('UPDATE partial_backup SET payload=?', (json.dumps(payload),))
+                old.lock()
+                target, _ = self.target(str(version))
+                plan = files.prepare_restore(target, path, self.password, expected_kind='personal')
+                self.addCleanup(plan.close)
+                self.assertEqual(plan.kind, 'personal')
+
     def test_first_install(self):
         path = self.make()
         target = Database('context', self.root / 'new' / 'first.db')

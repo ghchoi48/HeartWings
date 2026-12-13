@@ -96,8 +96,9 @@ def _text_layer(page, bitmap, cancelled):
 
 
 @contextmanager
-def _open_pdf(content: bytes):
-    if not content or len(content) > MAX_ATTACHMENT_BYTES or not content.startswith(b'%PDF-'):
+def _open_pdf(content: bytes, generated: bool):
+    # 앱에서 생성한 전체 일지는 업로드용 첨부파일 크기 제한을 적용하지 않는다.
+    if not content or (not generated and len(content) > MAX_ATTACHMENT_BYTES) or not content.startswith(b'%PDF-'):
         raise PreviewError('비어 있거나 올바르지 않은 PDF 파일입니다.')
     try:
         with _pdf_lock, pdfium.PdfDocument(content) as document:
@@ -108,9 +109,9 @@ def _open_pdf(content: bytes):
         raise PreviewError('PDF를 열 수 없습니다. 손상되었거나 비밀번호가 필요한 파일입니다.') from error
 
 
-def pdf_page_sizes(content: bytes, cancelled: Event) -> list[tuple[float, float]]:
+def pdf_page_sizes(content: bytes, cancelled: Event, *, generated=False) -> list[tuple[float, float]]:
     """스크롤 공간을 확보하기 위해 비트맵 없이 100% 배율의 페이지 크기만 읽는다."""
-    with _open_pdf(content) as document:
+    with _open_pdf(content, generated) as document:
         sizes = []
         for index in range(len(document)):
             if cancelled.is_set():
@@ -123,7 +124,7 @@ def pdf_page_sizes(content: bytes, cancelled: Event) -> list[tuple[float, float]
 
 def render_document(filename: str, content: bytes, zoom: int = 100,
                     cancelled: Event | None = None, *, start_page: int = 1,
-                    end_page: int | None = None) -> list[PreviewPage]:
+                    end_page: int | None = None, generated=False) -> list[PreviewPage]:
     """PDF는 1부터 세어 양 끝을 포함한 구간을 렌더링한다. 끝을 생략하면 마지막까지 그린다.
 
     이미지는 구간과 무관하게 한 장을 반환한다. PDF 렌더링을 취소하면 빈 목록을 반환한다.
@@ -132,7 +133,7 @@ def render_document(filename: str, content: bytes, zoom: int = 100,
         return [render_preview(filename, content, zoom=zoom)]
     if type(zoom) is not int or not 25 <= zoom <= 300:
         raise PreviewError('확대 비율이 올바르지 않습니다.')
-    with _open_pdf(content) as document:
+    with _open_pdf(content, generated) as document:
         count = len(document)
         if end_page is None:
             end_page = count
@@ -140,7 +141,9 @@ def render_document(filename: str, content: bytes, zoom: int = 100,
                 or not 1 <= start_page <= end_page <= count):
             raise PreviewError('PDF 페이지 범위가 올바르지 않습니다.')
         # 구간별로 나누어 그려도 전체 문서와 같은 페이지당 픽셀 상한을 적용한다.
-        limit = min(MAX_OUTPUT_PIXELS, MAX_DOCUMENT_PIXELS / count)
+        # 긴 일지의 작은 화면 구간도 글자를 읽을 수 있게 현재 렌더링할 페이지만 계산한다.
+        budget_pages = end_page - start_page + 1 if generated else count
+        limit = min(MAX_OUTPUT_PIXELS, MAX_DOCUMENT_PIXELS / budget_pages)
         results = []
         for index in range(start_page - 1, end_page):
             if cancelled is not None and cancelled.is_set():

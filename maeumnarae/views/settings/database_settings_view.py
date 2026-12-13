@@ -153,10 +153,10 @@ def build_database_settings(database: Database, on_roster_import=None, *,
                 with ui.element('div').classes('grid grid-cols-1 md:grid-cols-3 gap-6 w-full px-6 pb-6'):
                     with ui.column().classes('w-full min-w-0 gap-3'):
                         ui.label('인수인계 초기화').classes('font-semibold text-slate-700')
-                        ui.label('위젯 배치·데이터, NEIS 인증키, Google 캘린더 연결과 사용자 캘린더를 삭제하고 상담교사 이름을 변경합니다.').classes('text-sm text-slate-500')
+                        ui.label('일지 PDF 서식, 위젯 배치·데이터, NEIS 인증키, Google 캘린더 연결과 사용자 캘린더를 삭제하고 상담교사 이름을 변경합니다.').classes('text-sm text-slate-500')
                         with ui.dialog().props('persistent') as soft_dialog, ui.card().classes('w-full max-w-xl p-6 gap-4'):
                             ui.label('인수인계 초기화를 진행할까요?').classes('text-xl font-bold text-slate-800')
-                            ui.label('위젯 메모·할 일·배치 등 위젯 데이터, NEIS 인증키, Google 캘린더 연결 및 저장된 일정, 사용자 캘린더와 그 일정이 삭제됩니다.').classes('text-sm text-red-700')
+                            ui.label('일지 PDF 서식, 위젯 메모·할 일·배치 등 위젯 데이터, NEIS 인증키, Google 캘린더 연결 및 저장된 일정, 사용자 캘린더와 그 일정이 삭제됩니다.').classes('text-sm text-red-700')
                             ui.label('학생·교사 명부와 상담 기록, 기존 일지의 작성자 이름은 유지됩니다. Google 원본 캘린더는 삭제하지 않습니다.').classes('text-sm text-slate-600')
                             ui.label('필요한 개인 데이터는 먼저 백업해 주세요. 기존 비밀번호와 복구 키는 유지됩니다.').classes('text-sm text-slate-600')
                             new_counselor = ui.input('새 상담교사 이름').props('outlined maxlength=100 required').classes('w-full')

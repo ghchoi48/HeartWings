@@ -25,8 +25,8 @@ from maeumnarae.services.data_management.restore_source import open_source
 
 DESCRIPTIONS = {
     'full': '사용자 개인 데이터·명부·상담 기록·첨부파일·녹음·학교 정보를 모두 교체합니다. 테마·글꼴은 유지됩니다.',
-    'personal': '위젯·할 일·NEIS 인증키·Google 연결·사용자 캘린더·상담교사 이름을 교체합니다. 상담 데이터·학교 정보는 유지됩니다.',
-    'counseling_school': '명부·상담 기록·첨부파일·녹음·학교 정보를 교체합니다. 현재 상담교사 이름·NEIS 인증키·위젯·Google 연결·사용자 캘린더는 유지됩니다.',
+    'personal': '일지 PDF 서식·위젯·할 일·NEIS 인증키·Google 연결·사용자 캘린더·상담교사 이름을 교체합니다. 상담 데이터·학교 정보는 유지됩니다.',
+    'counseling_school': '명부·상담 기록·첨부파일·녹음·학교 정보를 교체합니다. 일지 PDF 서식·상담교사 이름·NEIS 인증키·위젯·Google 연결·사용자 캘린더는 유지됩니다.',
 }
 
 
@@ -58,7 +58,7 @@ def _summary(database, kind):
         counts = {}
         labels = {'students': '학생', 'counseling': '개인 상담', 'group_counseling_logs': '집단 상담',
                   'special_education_logs': '특별교육', 'consultations': '자문',
-                  'journal_attachments': '첨부파일', 'transcripts': '녹음 축어록',
+                  'journal_pdf_templates': '일지 PDF 서식', 'journal_attachments': '첨부파일', 'transcripts': '녹음 축어록',
                   'transcript_audio': '녹음 조각', 'home_todos': '할 일', 'calendar_events': '일정'}
         for table, label in labels.items():
             if table in selected and table in tables:

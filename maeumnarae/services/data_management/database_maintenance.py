@@ -53,6 +53,9 @@ def soft_reset_database(database: Database, counselor_name: str) -> None:
                 VALUES (1, '{"layout": [], "todos": [], "next_todo_id": 1}')
                 ON CONFLICT(id) DO UPDATE SET payload=excluded.payload''')
             connection.execute('DELETE FROM google_calendar_subscriptions')
+            if connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                                  "AND name='journal_pdf_templates'").fetchone():
+                connection.execute('DELETE FROM journal_pdf_templates')
             connection.execute("DELETE FROM calendar_events WHERE calendar_id IN (SELECT id FROM calendars WHERE source='custom')")
             connection.execute("DELETE FROM calendars WHERE source='custom'")
             connection.execute("UPDATE school_settings SET neis_api_key='', counselor_name=? WHERE id=1", (name,))

@@ -1,4 +1,4 @@
-"""클라이언트별 메모리 전용 첨부파일 열람창."""
+"""첨부파일 및 일지 PDF를 위한 클라이언트별 메모리 전용 열람창."""
 import asyncio
 from collections import OrderedDict
 from html import escape
@@ -53,9 +53,9 @@ class PreviewDialog(ui.dialog):
         super()._handle_delete()
 
 
-class AttachmentPreview:
-    def __init__(self, repository, entry, lock):
-        self.repository, self.entry, self.lock = repository, entry, lock
+class DocumentPreview:
+    def __init__(self, filename, valid, *, download=None):
+        self.valid, self.download = valid, download
         self.client = ui.context.client
         self.content = b''
         self.cancelled = Event()
@@ -66,8 +66,8 @@ class AttachmentPreview:
         self.cache = OrderedDict()
         self.cache_bytes = 0
         self.hand_mode = True
-        self.is_pdf = Path(entry.filename).suffix.lower() == '.pdf'
-        self.filename = entry.filename
+        self.is_pdf = Path(filename).suffix.lower() == '.pdf'
+        self.filename = filename
         self.page, self.pages, self.zoom = 1, 1, 100
         self.fit, self.busy, self.closed = True, True, False
         if self.client not in _previews:
@@ -81,7 +81,7 @@ class AttachmentPreview:
                 with ui.row().classes('w-full items-center flex-nowrap mb-3'):
                     self.title = ui.label(self.filename).classes('grow min-w-0 break-all font-bold')
                     ui.button('닫기', on_click=self.close).props('flat')
-                with ui.element('q-toolbar').props('role="toolbar" aria-label="첨부파일 열람 도구"').classes(
+                with ui.element('q-toolbar').props('role="toolbar" aria-label="문서 열람 도구"').classes(
                         'w-full gap-2 rounded-t border border-slate-200 overflow-x-auto shrink-0'):
                     with ui.row().props('role="group" aria-label="페이지 이동"').classes(
                             'items-center flex-nowrap gap-1 shrink-0') as self.page_tools:
@@ -202,7 +202,7 @@ class AttachmentPreview:
         self.dialog.open()
 
     def alive(self):
-        if not self.closed and (self.cancelled.is_set() or self.repository.database.is_locked):
+        if not self.closed and (self.cancelled.is_set() or not self.valid()):
             self.close()
         return not self.closed
 
@@ -228,7 +228,7 @@ class AttachmentPreview:
         if hand:
             ui.run_javascript('window.getSelection()?.removeAllRanges()')
 
-    async def load(self):
+    async def load(self, content=None):
         if not self.alive():
             return
         self.cancelled.set()
@@ -241,10 +241,7 @@ class AttachmentPreview:
         self.message.set_text('')
         self.controls()
         try:
-            async with self.lock:
-                if cancelled is not self.cancelled or not self.alive():
-                    return
-                download = await run.io_bound(self.repository.download, self.entry.id)
+            download = await self.download(cancelled) if self.download else (self.filename, content)
             if cancelled is not self.cancelled or not self.alive():
                 return
             if download is None:
@@ -256,7 +253,7 @@ class AttachmentPreview:
             for control in (self.page_tools, self.toolbar_separator):
                 control.set_visibility(self.is_pdf)
             if self.is_pdf:
-                sizes = await run.io_bound(pdf_page_sizes, self.content, cancelled)
+                sizes = await run.io_bound(pdf_page_sizes, self.content, cancelled, generated=self.download is None)
             else:
                 results = await run.io_bound(render_document, self.filename, self.content)
                 sizes = [(p.width, p.height) for p in results] if results else []
@@ -328,7 +325,7 @@ class AttachmentPreview:
             try:
                 for start, end in _ranges(missing):
                     results = await run.io_bound(render_document, self.filename, self.content, zoom, cancelled,
-                                                 start_page=start, end_page=end)
+                                                 start_page=start, end_page=end, generated=self.download is None)
                     if not current():
                         return
                     if not results:
@@ -363,7 +360,7 @@ class AttachmentPreview:
         else:
             with self.frames[number]:
                 image = ui.element('img').props(
-                    f'alt="첨부파일 미리보기 {number}페이지" draggable="false" data-page="{number}"').style(
+                    f'alt="문서 미리보기 {number}페이지" draggable="false" data-page="{number}"').style(
                     'display:block; width:100%; height:100%; user-select:none')
                 image._props['src'] = source
                 self.images[number] = image
@@ -495,3 +492,15 @@ class AttachmentPreview:
         if delete_dialog and not self.dialog.is_deleted:
             self.dialog.close()
             self.dialog.delete()
+
+
+class AttachmentPreview(DocumentPreview):
+    def __init__(self, repository, entry, lock):
+        self.repository, self.entry, self.lock = repository, entry, lock
+        super().__init__(entry.filename, lambda: not repository.database.is_locked, download=self._download)
+
+    async def _download(self, cancelled):
+        async with self.lock:
+            if cancelled is not self.cancelled or not self.alive():
+                return None
+            return await run.io_bound(self.repository.download, self.entry.id)

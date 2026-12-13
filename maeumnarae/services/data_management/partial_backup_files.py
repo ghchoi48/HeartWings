@@ -95,6 +95,9 @@ def read_rows(source, kind, operation, *, authenticated_metadata=None):
         raise DatabaseError('백업 종류 또는 버전이 맞지 않습니다.')
     metadata = dict(rows[0])
     manifest = json.loads(metadata['payload'], object_pairs_hook=legacy._unique_object)
+    if isinstance(manifest, dict) and kind == 'personal':
+        # 서식 기능 이전에 만든 개인 백업은 등록된 서식이 없는 상태로 복원한다.
+        manifest.setdefault('journal_pdf_templates', None)
     if (not isinstance(manifest, dict) or set(manifest) != legacy._tables(kind)
             or any(value is not True and not (value is None and table in legacy.OPTIONAL_SCHEMAS)
                    for table, value in manifest.items())):

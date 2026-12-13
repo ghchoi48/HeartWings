@@ -30,12 +30,12 @@ def settings_card(title: str, icon: str, description: str,
         with ui.card().classes(_CARD_SHELL):
             with ui.expansion(title, icon=icon, caption=description).classes('w-full').props(
                 f'header-class="{_CARD_HEADER}"'
-            ):
+            ) as expansion:
                 with ui.column().classes('w-full min-w-0 gap-5 px-6 pb-6'):
                     if badge:
                         ui.label(badge).classes('text-xs text-slate-500')
                     ui.separator()
-                    yield
+                    yield expansion
         return
     with ui.card().classes(
         'w-full min-w-0 rounded-2xl border border-slate-200 shadow-sm bg-white p-6 gap-5'

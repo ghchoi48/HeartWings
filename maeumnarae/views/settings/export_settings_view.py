@@ -9,6 +9,7 @@ from maeumnarae.core.database import Database, DatabaseError
 from maeumnarae.repositories.reports.journal_export_repo import JournalExportRepository
 from maeumnarae.views.reports.journal_export_view import JournalExportView
 from maeumnarae.views.reports.journal_print_view import build_all_print
+from maeumnarae.views.reports.journal_template_view import TemplateSettings
 
 
 def build_export_settings(database: Database) -> Callable[[Callable[[], bool]], Awaitable[None]]:
@@ -17,6 +18,7 @@ def build_export_settings(database: Database) -> Callable[[Callable[[], bool]], 
     journals.build(collapsible=True)
     ledger.build(collapsible=True)
     apply_print_years = build_all_print(database)
+    templates = TemplateSettings(database)
     repository = JournalExportRepository(database)
     lock = asyncio.Lock()
 
@@ -33,5 +35,6 @@ def build_export_settings(database: Database) -> Callable[[Callable[[], bool]], 
             journals.apply_school_years(years)
             ledger.apply_school_years(years)
             apply_print_years(years)
+            await templates.refresh()
 
     return refresh
