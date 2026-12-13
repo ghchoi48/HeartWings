@@ -405,8 +405,8 @@ def build_pdf(snapshot, request):
         if doc.pageTemplate.id == 'Form':
             organization = 'Wee센터' if snapshot.school_level == 'Wee센터' else 'Wee클래스'
             heading = f'{snapshot.school} {organization}'.strip()
-            # 긴 기관명도 생략하거나 축소하지 않고 9pt로 오른쪽 정렬한다.
-            header = paragraph(heading, fontSize=9, leading=11, alignment=TA_RIGHT, spaceAfter=0)
+            # 긴 기관명도 생략하거나 축소하지 않고 9pt로 본문 왼쪽에 맞춘다.
+            header = paragraph(heading, fontSize=9, leading=11, alignment=TA_LEFT, spaceAfter=0)
             _, height = header.wrap(INDIVIDUAL_WIDTH, A4[1])
             header.drawOn(canvas, 30*mm, A4[1]-12*mm-height)
         else:
