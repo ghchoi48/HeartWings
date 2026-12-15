@@ -1,0 +1,68 @@
+name: Build Windows installer
+
+on:
+    push:
+        tags:
+            - 'v[0-9]+.[0-9]+.[0-9]+'
+
+permissions:
+    contents: write
+
+jobs:
+    build:
+        if: github.event.deleted == false
+        runs-on: windows-2025
+        concurrency:
+            group: windows-build-${{ github.ref }}
+        env:
+            PYTHONUTF8: '1'
+
+        steps:
+            - uses: actions/checkout@v6
+              with:
+                  persist-credentials: false
+
+            - uses: actions/setup-python@v6
+              with:
+                  python-version: '3.14'
+                  architecture: x64
+
+            - name: Check tag against application version
+              run: |
+                  $version = python -c "from scripts.build_desktop import windows_metadata; print(windows_metadata()[1])"
+                  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+                  if ($env:GITHUB_REF_NAME -cne "v$version") {
+                      throw "Tag $env:GITHUB_REF_NAME does not match PROGRAM_VERSION ($version)."
+                  }
+
+            - name: Install build dependencies
+              run: python -m pip install -r requirements/build.txt setuptools
+
+            - name: Install Inno Setup
+              run: choco install innosetup --version=6.4.3 --yes --allow-downgrade --no-progress
+
+            - name: Build Windows installer and source archive
+              run: python scripts/build_desktop.py
+
+            - name: Upload Windows build
+              uses: actions/upload-artifact@v7
+              with:
+                  name: maeumnarae-${{ github.ref_name }}-windows-x64
+                  path: dist/release/
+                  if-no-files-found: error
+                  compression-level: 0
+
+            - name: Create or update draft release
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  $tag = $env:GITHUB_REF_NAME
+                  $assets = @(Get-ChildItem -LiteralPath dist/release -File | ForEach-Object FullName)
+                  $draft = gh release view $tag --json isDraft --jq '.isDraft'
+                  if ($LASTEXITCODE -ne 0) {
+                      gh release create $tag @assets --draft --verify-tag --title $tag --generate-notes
+                  } elseif ($draft -eq 'true') {
+                      gh release upload $tag @assets --clobber
+                  } else {
+                      throw "Release $tag is already published."
+                  }

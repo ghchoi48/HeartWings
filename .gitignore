@@ -24,11 +24,12 @@
 /docs/security/keyslots/*
 !/docs/security/keyslots/*.md
 
-# Publish only the dedicated Pages workflow from this directory.
+# Track the Pages deployment and Windows build workflows.
 /.github/*
 !/.github/workflows/
 /.github/workflows/*
 !/.github/workflows/pages.yml
+!/.github/workflows/windows-build.yml
 
 # Track the key-slot regression suite without including local data.
 !/tests/
