@@ -1,7 +1,9 @@
-"""Local CPU transcription. Only model installation uses the network."""
+"""Local transcription. Only model installation uses the network."""
+from functools import partial
 import io
 import json
 from pathlib import Path
+import platform
 import re
 import sys
 from tempfile import NamedTemporaryFile
@@ -35,26 +37,67 @@ WHISPER_MODELS = {
 }
 
 
-def selected_model():
+def _gpu_backends():
+    if sys.platform == 'win32':
+        return {'vulkan': 'Vulkan', 'd3d12': 'Direct3D 12'}
+    if sys.platform == 'linux':
+        return {'vulkan': 'Vulkan'}
+    if sys.platform == 'darwin':
+        # The WebGPU wheel requires Apple Silicon and macOS 14 (Darwin 23).
+        if platform.machine() == 'arm64' and int(platform.release().split('.')[0]) >= 23:
+            return {'metal': 'Metal', 'coreml': 'Core ML'}
+        return {'coreml': 'Core ML'}
+    return {}
+
+
+GPU_BACKENDS = _gpu_backends()
+ACCELERATION_CHOICES = {
+    'auto': '자동(권장)',
+    **{key: f'GPU ({name})' for key, name in GPU_BACKENDS.items()},
+    'cpu': 'CPU',
+}
+GPU_UNAVAILABLE = '선택한 GPU 가속을 사용할 수 없습니다. 설정 > AI에서 자동(권장) 또는 CPU를 선택해 주세요.'
+
+
+def _preference(filename, choices, default):
     try:
-        value = (model_directory() / 'selected-model.txt').read_text(encoding='utf-8').strip()
+        value = (model_directory() / filename).read_text(encoding='utf-8').strip()
     except (OSError, UnicodeError):
-        return 'sensevoice'
-    return value if value in MODEL_CHOICES else 'sensevoice'
+        return default
+    return value if value in choices else default
+
+
+def _save_preference(filename, value):
+    directory = model_directory()
+    directory.mkdir(parents=True, exist_ok=True)
+    stream = NamedTemporaryFile(dir=directory, mode='w', encoding='utf-8', delete=False)
+    temporary = Path(stream.name)
+    try:
+        with stream:
+            stream.write(value)
+        temporary.replace(directory / filename)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def selected_model():
+    return _preference('selected-model.txt', MODEL_CHOICES, 'sensevoice')
 
 
 def select_model(model):
     if model not in MODEL_CHOICES:
         raise ValueError('지원하지 않는 음성 모델입니다.')
-    directory = model_directory()
-    directory.mkdir(parents=True, exist_ok=True)
-    with NamedTemporaryFile(dir=directory, mode='w', encoding='utf-8', delete=False) as stream:
-        temporary = Path(stream.name)
-        stream.write(model)
-    try:
-        temporary.replace(directory / 'selected-model.txt')
-    finally:
-        temporary.unlink(missing_ok=True)
+    _save_preference('selected-model.txt', model)
+
+
+def selected_acceleration():
+    return _preference('acceleration.txt', ACCELERATION_CHOICES, 'auto')
+
+
+def select_acceleration(value):
+    if value not in ACCELERATION_CHOICES:
+        raise ValueError('지원하지 않는 음성 인식 가속 설정입니다.')
+    _save_preference('acceleration.txt', value)
 
 
 def model_directory():
@@ -171,7 +214,79 @@ def require_installed_model(directory, model):
         raise ValueError(MODEL_INSTALL_NOTICE)
 
 
-def transcribe(content, speakers, directory, progress, model='sensevoice'):
+def _recognizer(engine, directory, model, provider):
+    if provider in ('vulkan', 'd3d12', 'metal'):
+        from maeumnarae.services.transcription_webgpu import create_recognizer
+        return create_recognizer(directory, model, provider)
+    if model == 'whisper-turbo':
+        recognizer = engine.OfflineRecognizer.from_whisper(
+            encoder=str(directory / 'turbo-encoder.int8.onnx'),
+            decoder=str(directory / 'turbo-decoder.int8.onnx'),
+            tokens=str(directory / 'turbo-tokens.txt'),
+            language='ko', task='transcribe', num_threads=2, provider=provider)
+    else:
+        recognizer = engine.OfflineRecognizer.from_sense_voice(
+            model=str(directory / 'sensevoice.onnx'), tokens=str(directory / 'tokens.txt'),
+            language='ko', use_itn=True, num_threads=2, provider=provider)
+
+    def recognize(samples):
+        stream = recognizer.create_stream()
+        stream.accept_waveform(RATE, samples)
+        recognizer.decode_stream(stream)
+        return stream.result.text
+
+    return recognize
+
+
+class _SpeechRecognizer:
+    """Switch to CPU once, preserving completed turns on a GPU failure."""
+
+    def __init__(self, engine, directory, model, acceleration, announce):
+        self.automatic = acceleration == 'auto'
+        self.announce = announce
+        self.load = partial(_recognizer, engine, directory, model)
+        for provider in (GPU_BACKENDS if self.automatic else (acceleration,)):
+            if provider == 'cpu':
+                break
+            self.announce(provider)
+            try:
+                self.recognize = self.load(provider)
+            except Exception as error:
+                if not self.automatic:
+                    raise ValueError(GPU_UNAVAILABLE) from error
+                continue
+            self.provider = provider
+            return
+        self._use_cpu()
+
+    def _use_cpu(self):
+        self.provider = 'cpu'
+        self.announce('cpu')
+        self.recognize = self.load('cpu')
+
+    @property
+    def label(self):
+        if self.provider == 'cpu' and self.automatic:
+            return 'GPU 사용 불가 · CPU로 전환'
+        return ACCELERATION_CHOICES[self.provider]
+
+    def __call__(self, samples):
+        if self.provider == 'cpu':
+            return self.recognize(samples)
+        try:
+            return self.recognize(samples)
+        except Exception as error:
+            if not self.automatic:
+                raise ValueError(GPU_UNAVAILABLE) from error
+        # Release the failed session and its traceback before loading the CPU model.
+        del self.recognize
+        self._use_cpu()
+        return self.recognize(samples)
+
+
+def transcribe(content, speakers, directory, progress, model='sensevoice', acceleration='auto', *, on_provider=None):
+    if acceleration not in ACCELERATION_CHOICES:
+        raise ValueError('지원하지 않는 음성 인식 가속 설정입니다.')
 
     if not 1 <= speakers <= 12:
         raise ValueError('화자 수는 1~12명입니다.')
@@ -191,31 +306,27 @@ def transcribe(content, speakers, directory, progress, model='sensevoice'):
         progress('화자 분리', done / max(1, total))
         return 0
     turns = diarizer.process(samples, callback=diarization_progress).sort_by_start_time()
-    if model == 'whisper-turbo':
-        recognizer = engine.OfflineRecognizer.from_whisper(
-            encoder=str(directory / 'turbo-encoder.int8.onnx'),
-            decoder=str(directory / 'turbo-decoder.int8.onnx'),
-            tokens=str(directory / 'turbo-tokens.txt'),
-            language='ko', task='transcribe', num_threads=2)
-    else:
-        recognizer = engine.OfflineRecognizer.from_sense_voice(
-            model=str(directory / 'sensevoice.onnx'), tokens=str(directory / 'tokens.txt'),
-            language='ko', use_itn=True, num_threads=2)
+    if not turns:
+        raise ValueError('말소리를 찾을 수 없습니다.')
+
+    def announce(provider):
+        if on_provider:
+            on_provider(provider)
+        progress(f'{ACCELERATION_CHOICES[provider]} 음성 인식 준비 중…')
+
+    recognizer = _SpeechRecognizer(engine, directory, model, acceleration, announce)
     segments = []
     labels = {}
     previous_end = 0
     for index, turn in enumerate(turns):
-        progress(f'텍스트 변환 {index + 1}/{len(turns)}', index / len(turns))
+        progress(f'텍스트 변환 {index + 1}/{len(turns)} · {recognizer.label}', index / len(turns))
         speaker = labels.setdefault(turn.speaker, str(len(labels) + 1))
         for a, b in windows(samples, max(0, round(turn.start * RATE)), min(len(samples), round(turn.end * RATE))):
-            stream = recognizer.create_stream()
-            stream.accept_waveform(RATE, samples[a:b])
-            recognizer.decode_stream(stream)
-            text = re.sub(r'<\|[^|]*\|>', '', stream.result.text).strip()
+            text = re.sub(r'<\|[^|]*\|>', '', recognizer(samples[a:b])).strip()
             overlap = a < previous_end or (index + 1 < len(turns) and turns[index + 1].start * RATE < b)
             segments.append(dict(start=a / RATE, end=b / RATE, speaker=speaker, text=text, overlap=bool(overlap)))
         previous_end = max(previous_end, round(turn.end * RATE))
-        progress(f'텍스트 변환 {index + 1}/{len(turns)}', (index + 1) / len(turns))
+        progress(f'텍스트 변환 {index + 1}/{len(turns)} · {recognizer.label}', (index + 1) / len(turns))
     if not segments:
         raise ValueError('말소리를 찾을 수 없습니다.')
     return segments
@@ -237,9 +348,12 @@ def worker():
         content = sys.stdin.buffer.read(MAX_AUDIO_BYTES + 1)
         if len(content) > MAX_AUDIO_BYTES:
             raise ValueError('128MB 이하 녹음을 선택해 주세요.')
-        rows = transcribe(content, int(sys.argv[-1]), model_directory(),
+        # Pin the model for the duration of a job, including process retries.
+        model, acceleration = sys.argv[3:5] if len(sys.argv) == 5 else (selected_model(), selected_acceleration())
+        rows = transcribe(content, int(sys.argv[2]), model_directory(),
                           lambda value, fraction=None: send(progress=value, fraction=fraction),
-                          model=selected_model())
+                          model=model, acceleration=acceleration,
+                          on_provider=lambda provider: send(provider=provider))
         send(segments=rows)
     except ImportError:
         send(error='음성 변환 구성 요소가 없습니다. 앱을 다시 설치해 주세요.')

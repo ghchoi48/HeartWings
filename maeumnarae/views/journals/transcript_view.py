@@ -21,7 +21,8 @@ from maeumnarae.core.secure_upload import SecureUpload
 from maeumnarae.repositories.journals.transcript_repo import Transcript, TranscriptRepository, plain_text, timestamp
 from maeumnarae.repositories.shared.deletion_repo import DeletionRepository
 from maeumnarae.services.transcription import (
-    MAX_AUDIO_BYTES, MODEL_INSTALL_NOTICE, model_directory, require_installed_model, selected_model,
+    GPU_BACKENDS, GPU_UNAVAILABLE, MAX_AUDIO_BYTES, MODEL_INSTALL_NOTICE, model_directory,
+    require_installed_model, selected_acceleration, selected_model,
 )
 from maeumnarae.views.journals import transcript_autosave
 from maeumnarae.views.journals.transcript_link_dialog import choose_journal_link
@@ -53,6 +54,26 @@ CLICK_TEXT_OFFSET = '''event => {
     }
     send(range.toString().length);
 }'''
+
+
+def _stream_worker(process, content, events):
+    provider = None
+    with process:
+        with process.stdin:
+            process.stdin.write(content)
+        for line in process.stdout:
+            try:
+                event = json.loads(line)
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                # Native GPU diagnostics can share stdout with the worker.
+                if provider in GPU_BACKENDS:
+                    continue
+                raise
+            if 'provider' in event:
+                provider = event['provider']
+            else:
+                events.put(event)
+    return provider
 
 
 class TranscriptView:
@@ -492,9 +513,10 @@ class TranscriptView:
             self.status.text = '축어록 제목을 입력해 주세요.'
             return
         ticket = self.ticket
+        model, acceleration = selected_model(), selected_acceleration()
         self.busy = True
         try:
-            await asyncio.to_thread(require_installed_model, model_directory(), selected_model())
+            await asyncio.to_thread(require_installed_model, model_directory(), model)
         except ValueError as error:
             if ticket == self.ticket:
                 self.status.text = ''
@@ -530,33 +552,8 @@ class TranscriptView:
                 ui.button('숨기기', on_click=self.progress_dialog.close).bind_visibility_from(self, 'generating')
                 ui.button('작업 취소', on_click=self.dismiss).props('flat')
         self.progress_dialog.open()
-        args = [sys.executable]
-        if not getattr(sys, 'frozen', False):
-            args.append(str(Path(__file__).resolve().parents[3] / 'main.py'))
-        events = SimpleQueue()
         try:
-            process = subprocess.Popen([*args, '--transcribe', str(speakers)],
-                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                       creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-            self.process = process
-            def execute(content):
-                with process:
-                    with process.stdin:
-                        process.stdin.write(content)
-                    for line in process.stdout:
-                        events.put(json.loads(line))
-            task = asyncio.create_task(asyncio.to_thread(execute, self.source))
-            while not task.done():
-                await asyncio.sleep(0.2)
-                if ticket == self.ticket and not self.repo.database.is_locked:
-                    await self.consume(events)
-                elif self.process is process:
-                    self.close()
-            await task
-            if self.ticket == ticket:
-                await self.consume(events)
-                if process.returncode or not self.draft and not self.worker_error:
-                    self.status.text = '변환 작업이 중단되었습니다. 녹음과 모델을 확인해 주세요.'
+            await self._run_transcription(ticket, speakers, model, acceleration)
         except (OSError, ValueError):
             if self.ticket == ticket:
                 self.status.text = '변환 작업을 완료하지 못했습니다.'
@@ -574,6 +571,38 @@ class TranscriptView:
                     if not self.progress_dialog.value:
                         ui.notify(self.status.text, type='negative')
                         self.progress_dialog.open()
+
+    async def _run_transcription(self, ticket, speakers, model, acceleration):
+        args = [sys.executable]
+        if not getattr(sys, 'frozen', False):
+            args.append(str(Path(__file__).resolve().parents[3] / 'main.py'))
+        # A native driver can terminate the worker without raising a Python
+        # exception. Retry only a GPU crash, never cancellation or an input error.
+        for mode in (('auto', 'cpu') if acceleration == 'auto' else (acceleration,)):
+            events = SimpleQueue()
+            process = subprocess.Popen([*args, '--transcribe', str(speakers), model, mode],
+                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                       creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            self.process = process
+            task = asyncio.create_task(asyncio.to_thread(_stream_worker, process, self.source, events))
+            while not task.done():
+                await asyncio.sleep(0.2)
+                if ticket == self.ticket and not self.repo.database.is_locked:
+                    await self.consume(events)
+                elif self.process is process:
+                    self.close()
+            provider = await task
+            if ticket != self.ticket or self.repo.database.is_locked:
+                return
+            await self.consume(events)
+            if ticket != self.ticket or self.draft or self.worker_error or self.repo.database.is_locked:
+                return
+            if provider in GPU_BACKENDS and mode == 'auto':
+                self.status.text = 'GPU 작업이 중단되어 CPU로 다시 시작합니다.'
+                continue
+            self.status.text = (GPU_UNAVAILABLE if provider in GPU_BACKENDS else
+                                '변환 작업이 중단되었습니다. 녹음과 모델을 확인해 주세요.')
+            return
 
     def retry(self):
         if self.busy:

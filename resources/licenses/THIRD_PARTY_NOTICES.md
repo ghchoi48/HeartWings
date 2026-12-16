@@ -10,6 +10,14 @@
 
 FullCalendar Standard 7.1.5와 Breezy 테마 및 한국어 로캘을 로컬로 배포합니다. Preact, @full-ui/headless-calendar 및 Temporal 관련 패키지의 고지를 함께 수록합니다. [라이선스 원문](libraries/fullcalendar-7.1.5.txt)
 
+## 음성 인식과 GPU 가속
+
+음성 인식 및 화자 분리에 [sherpa-onnx와 sherpa-onnx-core](python/sherpa-onnx/LICENSE.txt)를 사용합니다. [ONNX Runtime](libraries/onnxruntime.txt)과 [WebGPU 실행 모듈](libraries/onnxruntime-ep-webgpu.txt)의 MIT 라이선스 및 각 배포본의 제3자 고지를 함께 수록합니다. WebGPU 고지에 Dawn과 Tint의 저작권 표시가 포함됩니다.
+
+음성 특징을 추출하는 [kaldi-native-fbank](libraries/kaldi-native-fbank.txt)의 Apache-2.0 원문과 KISS FFT, pybind11 고지를 함께 수록합니다. ONNX Runtime의 설치 의존성인 [FlatBuffers](libraries/flatbuffers.txt)와 [Protocol Buffers](libraries/protobuf.txt)의 원문도 확인할 수 있습니다.
+
+그래픽 드라이버에는 각 제조사의 이용 조건이 적용됩니다. 음성 모델 파일은 사용자가 선택해 별도로 내려받습니다. 각 모델의 이용 조건과 배포처는 설정 → AI → 음성 모델 → 모델 정보 및 이용 조건에서 확인할 수 있습니다.
+
 ## 이 자료의 범위
 
 이 문서는 저장소의 고지 자료입니다. 실제 설치본 전체에 대한 라이선스 점검 완료를

@@ -5,7 +5,8 @@ import asyncio
 from nicegui import ui
 
 from maeumnarae.services.transcription import (
-    MODEL_CHOICES, delete_model, installed_models, install_models, model_directory, select_model, selected_model,
+    ACCELERATION_CHOICES, GPU_BACKENDS, MODEL_CHOICES, delete_model, installed_models, install_models,
+    model_directory, select_acceleration, select_model, selected_acceleration, selected_model,
 )
 from maeumnarae.views.shared.settings_card import settings_card
 
@@ -28,6 +29,34 @@ _MODEL_RECOMMENDATIONS = {
         '설치할 드라이브의 빈 공간: 3GB 이상 권장',
     ),
 }
+
+
+def _acceleration_control() -> None:
+    current = selected_acceleration()
+
+    def change(event):
+        nonlocal current
+        if event.value == current:
+            return
+        try:
+            select_acceleration(event.value)
+        except (OSError, ValueError):
+            event.sender.value = current
+            ui.notify('가속 설정을 저장하지 못했습니다. 폴더 권한을 확인해 주세요.', type='negative')
+            return
+        current = event.value
+        ui.notify('다음 녹음 변환부터 적용됩니다.', type='positive')
+
+    with ui.column().classes('w-full gap-2'):
+        ui.label('음성 인식 가속').classes('font-semibold text-slate-700')
+        ui.radio(ACCELERATION_CHOICES, value=current, on_change=change).props(
+            'inline aria-label="음성 인식 가속"').classes('w-full')
+        backends = ' → '.join(GPU_BACKENDS.values())
+        if backends:
+            ui.label(f'자동(권장)은 GPU 가속({backends})을 먼저 시도하고, 사용할 수 없으면 CPU로 전환합니다.'
+                    ).classes('text-sm text-slate-600')
+            ui.label('GPU를 직접 선택하면 가속에 실패했을 때 알려 드립니다. 변환이 느리면 CPU를 선택해 보세요.'
+                    ).classes('text-sm text-slate-500')
 
 
 def build_ai_settings() -> None:
@@ -127,6 +156,8 @@ def build_ai_settings() -> None:
 
     with settings_card('음성 모델', 'graphic_eq',
                        '녹음을 텍스트로 변환하고 화자를 구분합니다.', '내 컴퓨터에서 처리', collapsible=True):
+        _acceleration_control()
+
         @ui.refreshable
         def models():
             with ui.row().classes('w-full items-center justify-between gap-3 rounded-xl bg-slate-50 p-4'):
@@ -183,7 +214,11 @@ def build_ai_settings() -> None:
             ):
                 with ui.column().classes('gap-3 p-2 text-sm text-slate-600'):
                     ui.label('두 모델은 공용 화자 분리 모델 약 34MB를 함께 사용합니다. 공용 파일은 한 번만 설치합니다.')
-                    ui.label('음성 변환은 CPU에서 실행합니다. 녹음 길이와 컴퓨터 성능에 따라 시간이 걸릴 수 있습니다.')
+                    ui.label('가속 설정은 두 모델에 공통으로 적용됩니다. 화자 분리와 일부 음성 인식 연산은 CPU에서 처리합니다.')
+                    if 'vulkan' in GPU_BACKENDS:
+                        ui.label('Vulkan 가속에는 호환 그래픽 드라이버가 필요합니다. 그래픽 드라이버에는 제조사의 이용 조건이 적용됩니다.')
+                        ui.link('ONNX Runtime WebGPU 실행 모듈 안내',
+                                'https://onnxruntime.ai/docs/execution-providers/WebGPU-ExecutionProvider.html', new_tab=True)
                     ui.label('설치 파일에 문제가 있다면 현재 선택한 모델의 파일을 검사하고 필요한 파일만 다시 받습니다.')
                     async def repair():
                         await use_model(active, repair=True)

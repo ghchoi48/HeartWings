@@ -1,5 +1,6 @@
 # 각 대상 OS/CPU의 가상환경에서 빌드한다. 사용자 DB/로그는 절대 포함하지 않는다.
 import os
+import platform
 import sys
 import runpy
 from pathlib import Path
@@ -25,6 +26,13 @@ datas += collect_data_files('pypdfium2') + collect_data_files('pypdfium2_raw')
 datas += copy_metadata('pypdfium2')
 binaries = collect_dynamic_libs('sqlcipher3') + collect_dynamic_libs('pypdfium2_raw')
 binaries += collect_dynamic_libs('sherpa_onnx')
+if sys.platform != 'darwin' or (platform.machine() == 'arm64' and int(platform.release().split('.')[0]) >= 23):
+    from onnxruntime_ep_webgpu import get_library_path
+    # Keep the provider next to its Python helper. Do not redistribute the
+    # preview Agility SDK, SDK layers, or shader compiler from the Windows wheel.
+    binaries.append((get_library_path(), 'onnxruntime_ep_webgpu'))
+    for package in ('onnxruntime', 'onnxruntime-ep-webgpu', 'kaldi-native-fbank'):
+        datas += copy_metadata(package)
 for package in ('sherpa-onnx', 'sherpa-onnx-core', 'av', 'numpy'):
     datas += copy_metadata(package)
 hidden = ['sqlcipher3.dbapi2', 'sqlcipher3._sqlite3', 'webview', 'webview.dom',

@@ -10145,7 +10145,64 @@
       "license": "Apache-2.0",
       "source": "https://github.com/k2-fsa/sherpa-onnx",
       "text_file": "python/sherpa-onnx/LICENSE.txt",
-      "license_sha256": "2d31f4b664b7324e5da226ce85522d5593aafc2aa469909a44651c02d0abf81a"
+      "license_sha256": "2d31f4b664b7324e5da226ce85522d5593aafc2aa469909a44651c02d0abf81a",
+      "note": "Python 바인딩과 sherpa-onnx-core에 적용됩니다. 함께 사용하는 ONNX Runtime과 다운로드하는 음성 모델에는 별도 조건이 적용됩니다.",
+      "license_source": "https://github.com/k2-fsa/sherpa-onnx/blob/v2.0.3/LICENSE"
+    },
+    {
+      "name": "onnxruntime",
+      "version": "1.28.0 / 1.28.2",
+      "license": "MIT 및 포함 구성요소별 고지",
+      "source": "https://github.com/microsoft/onnxruntime",
+      "license_source": "https://pypi.org/project/onnxruntime/1.28.0/",
+      "license_origin": "onnxruntime/LICENSE + onnxruntime/ThirdPartyNotices.txt",
+      "text_file": "libraries/onnxruntime.txt",
+      "license_sha256": "15d813c465ee5c81d23df90f741b390f567b38689617b685731434a546af059b",
+      "note": "WebGPU용 Python 모듈 1.28.0과 sherpa-onnx-core에 포함된 1.28.2의 고지입니다. 두 버전의 라이선스와 제3자 고지 원문은 같습니다."
+    },
+    {
+      "name": "onnxruntime-ep-webgpu",
+      "version": "0.6.0",
+      "license": "MIT 및 포함 구성요소별 고지",
+      "source": "https://github.com/microsoft/onnxruntime",
+      "license_source": "https://pypi.org/project/onnxruntime-ep-webgpu/0.6.0/",
+      "license_origin": "onnxruntime_ep_webgpu-0.6.0.dist-info/licenses/{LICENSE,ThirdPartyNotices.txt}",
+      "text_file": "libraries/onnxruntime-ep-webgpu.txt",
+      "license_sha256": "b32674ecb82f6f3b085798775e7fc24969b1e6859dad0c21d207a715ab7dbc71",
+      "note": "GPU 음성 인식에 사용하는 WebGPU 플러그인과 Dawn 등의 고지입니다. 시스템 그래픽 드라이버에는 각 공급사의 조건이 적용됩니다."
+    },
+    {
+      "name": "kaldi-native-fbank",
+      "version": "1.24.0",
+      "license": "Apache-2.0, BSD-3-Clause (KISS FFT, pybind11)",
+      "source": "https://github.com/csukuangfj/kaldi-native-fbank",
+      "license_source": "https://pypi.org/project/kaldi-native-fbank/1.24.0/",
+      "license_origin": "kaldi_native_fbank-1.24.0.dist-info/licenses/LICENSE, KISS FFT febd4ca COPYING + LICENSES/BSD-3-Clause, pybind11 v3.0.0 LICENSE",
+      "text_file": "libraries/kaldi-native-fbank.txt",
+      "license_sha256": "db3b689946e9f7c1d17d3269530cb5671f8e6604d29843f4d341c674eb7ce6e7",
+      "note": "음성 특징을 추출합니다. KISS FFT와 pybind11의 별도 저작권 표시 및 이용 조건을 함께 수록합니다."
+    },
+    {
+      "name": "flatbuffers",
+      "version": "26.12.11",
+      "license": "Apache-2.0",
+      "source": "https://github.com/google/flatbuffers",
+      "license_source": "https://pypi.org/project/flatbuffers/26.12.11/",
+      "license_origin": "flatbuffers-26.12.11.dist-info/licenses/LICENSE",
+      "text_file": "libraries/flatbuffers.txt",
+      "license_sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "note": "ONNX Runtime의 Python 설치 의존성입니다. 빌드 환경 기준 고지입니다."
+    },
+    {
+      "name": "protobuf",
+      "version": "7.37.0",
+      "license": "BSD-3-Clause",
+      "source": "https://github.com/protocolbuffers/protobuf",
+      "license_source": "https://pypi.org/project/protobuf/7.37.0/",
+      "license_origin": "protobuf-7.37.0.dist-info/LICENSE",
+      "text_file": "libraries/protobuf.txt",
+      "license_sha256": "6e5e117324afd944dcf67f36cf329843bc1a92229a8cd9bb573d7a83130fea7d",
+      "note": "ONNX Runtime의 Python 설치 의존성입니다. 빌드 환경 기준 고지입니다."
     },
     {
       "name": "av",

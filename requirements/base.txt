@@ -19,5 +19,10 @@ reportlab>=4.4,<5
 Pillow>=10,<13
 pypdfium2==5.15.1
 sherpa-onnx==2.0.3
+# Native WebGPU for speech recognition. Older Macs and Intel Macs use Core ML.
+# Keep the plugin binaries and notices in sync with packaging/maeumnarae.spec.
+onnxruntime==1.28.0 ; sys_platform != 'darwin' or (platform_machine == 'arm64' and platform_release >= '23')
+onnxruntime-ep-webgpu==0.6.0 ; sys_platform != 'darwin' or (platform_machine == 'arm64' and platform_release >= '23')
+kaldi-native-fbank==1.24.0 ; sys_platform != 'darwin' or (platform_machine == 'arm64' and platform_release >= '23')
 numpy>=2,<3
 av==19.0.2
