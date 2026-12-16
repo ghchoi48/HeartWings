@@ -90,7 +90,7 @@ class TranscriptRepository:
                     f'SELECT id,student_id,title FROM {table} ORDER BY id DESC')]
             return subjects, sessions, cases, current
 
-    def overview(self):
+    def overview(self, key=None):
         joins = ' '.join(f'LEFT JOIN {s.table} ON {s.table}.id=t.{s.link} '
                          f'LEFT JOIN {s.subjects} AS s_{s.link} ON s_{s.link}.id={s.table}.{s.subject_id}'
                          for s in JOURNALS.values())
@@ -101,7 +101,8 @@ class TranscriptRepository:
             return [dict(row) for row in connection.execute(
                 f'''SELECT t.id,t.title,t.filename,t.counseling_id,coalesce({created}) AS created_at,
                            coalesce({starts}) AS starts_at,coalesce({names}) AS name
-                    FROM transcripts t {joins} ORDER BY t.id DESC''')]
+                    FROM transcripts t {joins} {'WHERE t.id=?' if key is not None else ''}
+                    ORDER BY t.id DESC''', (key,) if key is not None else ())]
 
     def link(self, draft, kind, subject, journal, created_at=None, *, title='', case=None, law=None):
         """일지 생성과 연결 변경을 같은 트랜잭션으로 커밋한다."""

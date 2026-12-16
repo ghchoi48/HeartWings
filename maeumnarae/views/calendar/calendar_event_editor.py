@@ -20,6 +20,8 @@ async def open_event_editor(repository, calendars, selected, on_change, entry=No
     sources = {item.id: item.source for item in calendars}
     options = {item.id: item.name for item in calendars
                if item.source == 'custom' or (entry is None and item.source == 'counseling')}
+    if entry is not None:
+        options[entry.calendar_id] = entry.calendar_name
     if not options:
         ui.notify('먼저 일정 등록용 캘린더를 추가해 주세요.', type='info')
         return

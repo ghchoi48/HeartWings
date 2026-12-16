@@ -159,6 +159,9 @@ class TranscriptView:
         row = next((row for row in self.table.rows if row['id'] == event.args), None)
         if row is None:
             return
+        await self.open_row(row)
+
+    async def open_row(self, row):
         if self.draft and self.draft.id == row['id']:
             return
         await self.open(row['counseling_id'], row['created_at'], key=row['id'], inline=True)

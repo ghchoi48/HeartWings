@@ -24,6 +24,7 @@
 
 | 하려는 일 | 사용 방법 |
 | --- | --- |
+| 통합 검색 | 상단 **통합 검색** 버튼이나 **Ctrl+K**로 이름과 본문을 검색하고 결과를 선택해 기록을 엽니다. **설정 → 통합 검색**에서 검색 대상을 선택하고 인덱스를 재구축할 수 있습니다. |
 | [기존 기록 이관](https://ghchoi48.github.io/HeartWings/wiki/import.html) | 울산형 상담기록관리 XLSB 파일을 검사하고 학생 정보와 상담 기록을 가져옵니다. |
 | [상담 예약](https://ghchoi48.github.io/HeartWings/wiki/calendar.html) | 캘린더에서 상담을 예약하고, 상담 후 예약에 연결된 일지를 열어 작성합니다. |
 | [집단 상담](https://ghchoi48.github.io/HeartWings/wiki/journals.html#group) | 회기별로 상담 내용을 기록하고 참여 학생마다 출석과 참여 태도를 입력합니다. |

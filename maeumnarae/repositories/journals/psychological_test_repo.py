@@ -9,6 +9,11 @@ class PsychologicalTestRepository:
     def __init__(self, database: Database):
         self.database = database
 
+    def get(self, entry_id: int) -> PsychologicalTest | None:
+        with self.database.session() as connection:
+            row = connection.execute('SELECT * FROM psychological_tests WHERE id=?', (entry_id,)).fetchone()
+            return PsychologicalTest.model_validate(dict(row)) if row else None
+
     def count(self, student_id: int) -> int:
         with self.database.session() as connection:
             return connection.execute('SELECT COUNT(*) FROM psychological_tests WHERE student_id=?',

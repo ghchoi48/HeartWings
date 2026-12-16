@@ -50,6 +50,7 @@
 !/tests/test_updates.py
 !/tests/test_model_downloads.py
 !/tests/test_fullcalendar.py
+!/tests/test_global_search.py
 !/tests/test_home_dashboard.py
 !/tests/test_roster_workspace.py
 

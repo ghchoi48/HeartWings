@@ -29,7 +29,8 @@ def build_settings(display: DisplaySettings | None = None,
                    on_school_change: Callable[[str, str], None] | None = None,
                    on_roster_import=None,
                    auto_lock: AutoLock | None = None,
-                   is_active: Callable[[], bool] = lambda: True) -> Callable[[], Awaitable[None]]:
+                   is_active: Callable[[], bool] = lambda: True,
+                   search=None) -> Callable[[], Awaitable[None]]:
     """일반 탭을 먼저 만들고, 재진입 시 선택된 탭을 표시할 콜백을 반환한다."""
     refresh_exports = None
     refresh_history = None
@@ -132,6 +133,8 @@ def build_settings(display: DisplaySettings | None = None,
         with ui.tabs().props('align=left outside-arrows mobile-arrows').classes('w-full') as tabs:
             ui.tab('general', label='일반', icon='tune')
             ui.tab('display', label='화면', icon='palette')
+            if search is not None:
+                ui.tab('search', label='통합 검색', icon='search')
             ui.tab('ai', label='AI', icon='smart_toy')
             ui.tab('system', label='시스템', icon='settings')
             ui.tab('db', label='데이터·백업', icon='storage')
@@ -143,6 +146,8 @@ def build_settings(display: DisplaySettings | None = None,
                                    '상담 업무에 사용할 학교 정보를 관리하세요.', '저장 후 적용'):
                     if school is not None:
                         build_school_settings(school, on_school_change)
+            if search is not None:
+                pending_tabs['search'] = (ui.tab_panel('search').classes('p-0'), search.build_settings)
             for name, build in (('display', build_display), ('ai', build_ai_settings),
                                 ('system', build_system), ('db', build_database),
                                 ('export', build_export), ('about', build_about_card)):

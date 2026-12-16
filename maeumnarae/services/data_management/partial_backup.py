@@ -14,6 +14,7 @@ from typing import Literal
 from maeumnarae.core.database import (Database, DatabaseError, SCHEMA, SCHEMA_VERSION,
                                      GOOGLE_CALENDAR_SCHEMA, SCHOOL_CALENDAR_SCHEMA, LEGACY_IMPORT_SCHEMAS)
 from maeumnarae.core.upload_limits import LEGACY_PARTIAL_BYTES as MAX_BACKUP_BYTES
+from maeumnarae.core.search_index import INDEX_TABLES
 from maeumnarae.repositories.home.home_repo import HomeRepository
 from maeumnarae.repositories.reports.journal_templates_repo import TEMPLATE_SCHEMA, validate_file
 from maeumnarae.services.data_management.backup_names import backup_filename
@@ -84,6 +85,7 @@ def _check_schema(connection):
         "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
     tables.discard('app_db_version')
     tables.discard('hw_key_binding')
+    tables.difference_update(INDEX_TABLES)
     if tables - set(COLUMNS) or set(COLUMNS) - tables - set(OPTIONAL_SCHEMAS):
         raise DatabaseError('지원하지 않는 DB 구조입니다.')
     for table in tables:

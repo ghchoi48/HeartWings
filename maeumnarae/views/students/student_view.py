@@ -69,7 +69,7 @@ class StudentView:
                 bind_current_row(self.student_list.table, self)
                 self.detail = ui.column().classes('w-full min-w-0 gap-4')
                 self.show_empty_detail()
-        ui.timer(0.01, self.load_students, once=True)
+        ui.timer(0.01, self.student_list.reload, once=True)
 
     def show_empty_detail(self) -> None:
         """선택이 없거나 조회 중일 때 이전 학생의 민감 정보를 화면에서 제거한다."""

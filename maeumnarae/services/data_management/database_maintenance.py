@@ -13,6 +13,7 @@ from maeumnarae.services.data_management.backup_catalog import (
 from maeumnarae.core.upload_limits import MAX_BACKUP_BYTES
 from maeumnarae.services.data_management.backup_io import require_space, clean_abandoned_workspaces, BackupWorkspace
 from maeumnarae.core.program_info import PROGRAM_VERSION
+from maeumnarae.core.search_index import drop_index, index_exists
 from maeumnarae.core.database import Database, DatabaseError, SCHEMA_VERSION, LEGACY_IMPORT_SCHEMAS
 
 
@@ -170,6 +171,9 @@ def _snapshot(database: Database, destination: Path, *, allow_legacy: bool = Fal
         snapshot = database.backup_database(destination)
         target = snapshot._connect()
         source.backup(target, pages=256, progress=(lambda *_: operation.check()) if operation else None)
+        if index_exists(target):
+            drop_index(target)
+            target.execute('VACUUM')
         target.close()
         target = None
         if operation:

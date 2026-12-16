@@ -3,7 +3,7 @@
 from nicegui import background_tasks, run, ui
 from collections.abc import Awaitable, Callable
 
-from maeumnarae.core.dates import today_kst
+from maeumnarae.core.dates import KST, today_kst
 from maeumnarae.core.database import DatabaseError
 from maeumnarae.repositories.journals.counseling_repo import CounselingRepository
 from maeumnarae.repositories.students.student_repo import StudentRepository
@@ -28,6 +28,7 @@ from maeumnarae.views.journals.psychological_test_view import PsychologicalTestV
 from maeumnarae.views.settings.settings_view import build_settings
 from maeumnarae.views.settings.display_settings import DisplaySettings
 from maeumnarae.views.shell.auto_lock import AutoLock
+from maeumnarae.views.shell.global_search import GlobalSearch
 from maeumnarae.views.shell.automatic_backup import AutomaticBackupMonitor
 from maeumnarae.views.reports.journal_print_view import invalidate_prints
 from maeumnarae.core.settings_store import SettingsStore
@@ -47,7 +48,9 @@ class AppLayout:
         self.reporting = reporting
         self.on_lock = on_lock
         self.display = display
-        self.auto_lock = AutoLock(display.store if display else SettingsStore(None), self.lock_database)
+        store = display.store if display else SettingsStore(None)
+        self.auto_lock = AutoLock(store, self.lock_database)
+        self.search = GlobalSearch(students.database, store, self.open_search_result)
         self.counselor_name = counselor_name
         self.on_header_change = on_header_change
         self.school = SchoolSettingsRepository(students.database)
@@ -97,6 +100,7 @@ class AppLayout:
                     ui.label(title).classes('sidebar-label')
                 if page in ('students', 'consultation'):
                     ui.separator()
+        self.search.install(header)
         self.auto_lock.install_header(header)
         with content:
             self.panels['home'] = ui.column().classes('w-full')
@@ -146,6 +150,7 @@ class AppLayout:
         self.automatic_backup.stop()
         try:
             self.active_page = 'locked'
+            self.search.lock()
             self.panels['settings'].clear()
             await self.clear_transcripts()
             self.calendar_window.stop()
@@ -296,7 +301,8 @@ class AppLayout:
                 with self.panels['settings']:
                     self.refresh_settings = build_settings(
                         self.display, self.school, self.students.database, self.school_saved,
-                        self.refresh_roster, auto_lock=self.auto_lock, is_active=lambda: self.active_page == 'settings')
+                        self.refresh_roster, auto_lock=self.auto_lock, is_active=lambda: self.active_page == 'settings',
+                        search=self.search)
             else:
                 background_tasks.create(self.refresh_settings(), context=self.panels['settings'])
         for name, button in self.buttons.items():
@@ -315,6 +321,69 @@ class AppLayout:
         self.navigate('counseling')
         self.counseling_tabs.set_value('logs')
         await self.counseling_view.select_student(student_id)
+
+    async def open_search_result(self, hit) -> None:
+        if self.active_page == 'locked' or self.students.database.is_locked:
+            return
+        source, key = hit.source, hit.record_id
+        journals = {'counseling': '개인상담', 'group_counseling_logs': '집단상담', 'consultations': '자문',
+                    'special_education_logs': '특별교육', 'education_events': '교육/행사'}
+        if source in journals:
+            await self.open_journal(journals[source], key, hit.owner_id)
+        elif source == 'students':
+            self.navigate('students')
+            await self.student_view.load_profile(key)
+        elif source == 'teachers':
+            self.navigate('consultation')
+            await self.consultation_view.select_teacher(key)
+        elif source == 'counseling_groups':
+            self.navigate('groups')
+            await self.group_view.select_group(key)
+        elif source in ('counseling_cases', 'special_educations'):
+            if source == 'counseling_cases':
+                await self.open_student_counseling(hit.owner_id)
+                view = self.counseling_view
+            else:
+                self.navigate('special_education')
+                view = self.special_education_view
+                await view.select_student(hit.owner_id)
+            case = view.case_options.get(key)
+            if case is not None:
+                await view.select_case(case)
+            elif view.selected and view.selected.id == hit.owner_id:
+                ui.notify('사례가 변경되었습니다. 다시 검색해 주세요.', type='warning')
+        elif source == 'psychological_tests':
+            self.navigate('counseling')
+            view = self.psychological_test_view
+            entry = await run.io_bound(view.repository.get, key)
+            if self.active_page != 'counseling' or self.students.database.is_locked:
+                return
+            if entry is None:
+                ui.notify('심리검사 일지를 찾을 수 없습니다.', type='warning')
+                return
+            await self.counseling_view.select_student(entry.student_id)
+            if view.selected and view.selected.id == entry.student_id:
+                self.counseling_tabs.set_value('tests')
+                await view.open_editor(entry)
+        elif source == 'calendar_events':
+            self.navigate('calendar')
+            entry = await run.io_bound(self.calendar_repository.custom_event, hit.owner_id, key)
+            if self.active_page != 'calendar' or self.students.database.is_locked:
+                return
+            if entry is None:
+                ui.notify('일정을 찾을 수 없습니다. 다시 검색해 주세요.', type='warning')
+                return
+            self.calendar_view.go_to_month(entry.starts_at.astimezone(KST).date())
+            await self.calendar_view.open_event_editor(entry)
+        elif source == 'transcripts':
+            self.navigate('transcripts')
+            rows = await run.io_bound(self.transcripts.repo.overview, key)
+            if self.active_page != 'transcripts' or self.students.database.is_locked:
+                return
+            if rows:
+                await self.transcripts.open_row(rows[0])
+            else:
+                ui.notify('축어록을 찾을 수 없습니다.', type='warning')
 
     async def refresh_group_timeline(self) -> None:
         """참여자 변경과 일지 저장을 열려 있는 학생 타임라인에 반영한다."""

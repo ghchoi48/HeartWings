@@ -12,6 +12,7 @@ from weakref import WeakValueDictionary
 from maeumnarae.core.dates import current_school_year
 from maeumnarae.core import key_manager
 from maeumnarae.core.models import SchoolSettings
+from maeumnarae.core.search_index import register_search_functions
 
 SCHEMA_VERSION = 9
 TRANSCRIPT_SCHEMA = (
@@ -657,6 +658,8 @@ class Database:
             if self._read_only:
                 connection.execute('PRAGMA trusted_schema=OFF')
                 connection.execute('PRAGMA query_only=ON')
+            else:
+                register_search_functions(connection)
             connection.execute('SELECT count(*) FROM sqlite_master').fetchone()
             if self._binding is not None:
                 rows = connection.execute(
