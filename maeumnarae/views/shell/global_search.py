@@ -90,7 +90,7 @@ class SearchResults:
             self.status.text = '검색 대상을 하나 이상 선택해 주세요.'
             return
         if not self.scopes:
-            self.status.text = '설정의 통합 검색 탭에서 검색 대상을 선택해 주세요.'
+            self.status.text = '설정 → 일반 → 검색 대상에서 검색할 자료를 선택해 주세요.'
             return
         self.status.text = '검색 중…'
         try:
@@ -177,7 +177,7 @@ class SearchPage(SearchResults):
             self.choices = {key: ui.checkbox(SCOPES[key], value=True, on_change=self.lookup).props('dense')
                             for key in self.scopes}
         if not self.scopes:
-            ui.label('설정의 통합 검색 탭에서 검색 대상을 선택해 주세요.')
+            ui.label('설정 → 일반 → 검색 대상에서 검색할 자료를 선택해 주세요.')
         ui.separator()
         self.field = ui.select(SEARCH_FIELDS, label='검색 위치', value='all',
                                on_change=self.lookup).props('outlined dense').classes('w-full')
@@ -317,7 +317,8 @@ class GlobalSearch(SearchResults):
 
     def build_settings(self):
         self.read_scopes()
-        with settings_card('검색 대상', 'manage_search', '통합 검색 결과에 포함할 자료를 선택하세요.'):
+        with settings_card('검색 대상', 'manage_search',
+                           '통합 검색 결과에 포함할 자료를 선택하세요.', collapsible=True):
             with ui.element('div').classes('grid grid-cols-2 md:grid-cols-3 gap-2'):
                 choices = {key: ui.checkbox(label, value=key in self.scopes) for key, label in SCOPES.items()}
 
@@ -333,7 +334,8 @@ class GlobalSearch(SearchResults):
 
             ui.button('검색 대상 저장', icon='check', on_click=save)
 
-        with settings_card('검색 인덱스', 'storage', '현재 저장된 자료를 다시 읽어 검색 인덱스를 만듭니다.'):
+        with settings_card('검색 인덱스', 'storage',
+                           '현재 저장된 자료를 다시 읽어 검색 인덱스를 만듭니다.', collapsible=True):
             async def rebuild():
                 if not button.enabled or self.repository.database.is_locked:
                     return

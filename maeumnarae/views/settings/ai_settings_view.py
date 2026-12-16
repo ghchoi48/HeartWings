@@ -126,7 +126,7 @@ def build_ai_settings() -> None:
                 models.refresh()
 
     with settings_card('음성 모델', 'graphic_eq',
-                       '녹음을 텍스트로 변환하고 화자를 구분합니다.', '내 컴퓨터에서 처리'):
+                       '녹음을 텍스트로 변환하고 화자를 구분합니다.', '내 컴퓨터에서 처리', collapsible=True):
         @ui.refreshable
         def models():
             with ui.row().classes('w-full items-center justify-between gap-3 rounded-xl bg-slate-50 p-4'):

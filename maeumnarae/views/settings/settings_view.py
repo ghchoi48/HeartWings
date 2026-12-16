@@ -66,7 +66,7 @@ def build_settings(display: DisplaySettings | None = None,
 
     def build_display():
         with settings_card('화면 설정', 'palette',
-                           '보기 편한 화면으로 맞춤 설정하세요.', '즉시 적용'):
+                           '보기 편한 화면으로 맞춤 설정하세요.', '즉시 적용', collapsible=True):
             (display or DisplaySettings()).build_controls()
 
     def build_system():
@@ -90,21 +90,23 @@ def build_settings(display: DisplaySettings | None = None,
             finally:
                 data_folder_button.enable()
 
-        with settings_card('설치 및 데이터 폴더', 'folder_open',
-                           '마음나래 설치 폴더와 현재 DB가 저장된 데이터 폴더를 엽니다.'):
-            with ui.row().classes('items-center gap-3'):
-                folder_button = ui.button('설치 폴더 열기', icon='folder_open',
-                                          on_click=open_installation_folder).props('outline')
-                data_folder_button = ui.button('데이터 폴더 열기', icon='folder_open',
-                                               on_click=open_data_folder).props('outline')
-        if auto_lock is not None:
-            with settings_card('자동 잠금', 'timer',
-                               '일정 시간 조작이 없으면 DB를 잠급니다.', '즉시 적용'):
-                auto_lock.build_controls()
-        with settings_card('보안 설정', 'lock_outline',
-                           '상담 기록을 여는 방법을 관리하세요.'):
-            if database is not None:
-                build_password_settings(database)
+        with ui.column().classes('w-full gap-6'):
+            with settings_card('설치 및 데이터 폴더', 'folder_open',
+                               '마음나래 설치 폴더와 현재 DB가 저장된 데이터 폴더를 엽니다.',
+                               collapsible=True):
+                with ui.row().classes('items-center gap-3'):
+                    folder_button = ui.button('설치 폴더 열기', icon='folder_open',
+                                              on_click=open_installation_folder).props('outline')
+                    data_folder_button = ui.button('데이터 폴더 열기', icon='folder_open',
+                                                   on_click=open_data_folder).props('outline')
+            if auto_lock is not None:
+                with settings_card('자동 잠금', 'timer',
+                                   '일정 시간 조작이 없으면 DB를 잠급니다.', '즉시 적용', collapsible=True):
+                    auto_lock.build_controls()
+            with settings_card('보안 설정', 'lock_outline',
+                               '상담 기록을 여는 방법을 관리하세요.', collapsible=True):
+                if database is not None:
+                    build_password_settings(database)
 
     def database_visit():
         if not tabs.is_deleted and tabs.value == 'db' and is_active():
@@ -133,24 +135,24 @@ def build_settings(display: DisplaySettings | None = None,
         with ui.tabs().props('align=left outside-arrows mobile-arrows').classes('w-full') as tabs:
             ui.tab('general', label='일반', icon='tune')
             ui.tab('display', label='화면', icon='palette')
-            if search is not None:
-                ui.tab('search', label='통합 검색', icon='search')
             ui.tab('ai', label='AI', icon='smart_toy')
             ui.tab('system', label='시스템', icon='settings')
             ui.tab('db', label='데이터·백업', icon='storage')
             ui.tab('export', label='내보내기', icon='file_download')
             ui.tab('about', label='프로그램 정보', icon='info_outline')
         with ui.tab_panels(tabs, value='general').props('keep-alive').classes('w-full bg-transparent'):
-            with ui.tab_panel('general').classes('p-0'):
-                with settings_card('학교 정보 설정', 'school',
-                                   '상담 업무에 사용할 학교 정보를 관리하세요.', '저장 후 적용'):
-                    if school is not None:
-                        build_school_settings(school, on_school_change)
-            if search is not None:
-                pending_tabs['search'] = (ui.tab_panel('search').classes('p-0'), search.build_settings)
+            with ui.tab_panel('general').classes('p-3'):
+                with ui.column().classes('w-full gap-6'):
+                    with settings_card('학교 정보 설정', 'school',
+                                       '상담 업무에 사용할 학교 정보를 관리하세요.', '저장 후 적용',
+                                       collapsible=True):
+                        if school is not None:
+                            build_school_settings(school, on_school_change)
+                    if search is not None:
+                        search.build_settings()
             for name, build in (('display', build_display), ('ai', build_ai_settings),
                                 ('system', build_system), ('db', build_database),
                                 ('export', build_export), ('about', build_about_card)):
-                pending_tabs[name] = (ui.tab_panel(name).classes('p-0'), build)
+                pending_tabs[name] = (ui.tab_panel(name).classes('p-3'), build)
         tabs.on_value_change(tab_changed)
     return refresh
