@@ -5,7 +5,8 @@ import asyncio
 from nicegui import ui
 
 from maeumnarae.services.transcription import (
-    ACCELERATION_CHOICES, GPU_BACKENDS, MODEL_CHOICES, delete_model, installed_models, install_models,
+    ACCELERATION_CHOICES, COHERE, COHERE_NANO, COHERE_REVISIONS, COHERE_UNAVAILABLE, GPU_BACKENDS,
+    MODEL_CHOICES, delete_model, installed_models, install_models,
     model_directory, select_acceleration, select_model, selected_acceleration, selected_model,
 )
 from maeumnarae.views.shared.settings_card import settings_card
@@ -14,6 +15,8 @@ from maeumnarae.views.shared.settings_card import settings_card
 _MODEL_DETAILS = {
     'sensevoice': ('속도 우선', '약 240MB', '변환 속도를 우선할 때 선택하세요. 설치 용량도 작아 컴퓨터의 부담이 적습니다.'),
     'whisper-turbo': ('품질 우선', '약 1.04GB', '시간이 더 걸리더라도 받아쓰기 품질을 우선할 때 선택하세요.'),
+    COHERE: ('한국어 축어록', '약 2.15GB', '말을 머뭇거리거나 반복한 부분까지 기록합니다. 받아쓰기 품질을 우선할 때 선택하세요.'),
+    COHERE_NANO: ('가벼운 한국어 축어록', '약 512MB', '머뭇거림과 반복을 살리면서 설치 용량과 처리 부담을 줄인 모델입니다.'),
 }
 
 # Conservative app guidance, not vendor requirements or measured performance guarantees.
@@ -27,6 +30,16 @@ _MODEL_RECOMMENDATIONS = {
         '컴퓨터: 여러 프로그램을 함께 켜도 여유 있는 최근 중급 이상 노트북·데스크톱',
         '메모리(RAM): 16GB 이상 권장',
         '설치할 드라이브의 빈 공간: 3GB 이상 권장',
+    ),
+    COHERE: (
+        '컴퓨터: 여러 프로그램을 함께 켜도 여유 있는 최근 중급 이상 노트북·데스크톱',
+        '메모리(RAM): 16GB 이상 권장',
+        '설치할 드라이브의 빈 공간: 5GB 이상 권장',
+    ),
+    COHERE_NANO: (
+        '컴퓨터: 문서 작업과 인터넷을 편하게 쓸 수 있는 일반 노트북·데스크톱',
+        '메모리(RAM): 8GB 이상 권장',
+        '설치할 드라이브의 빈 공간: 2GB 이상 권장',
     ),
 }
 
@@ -168,7 +181,8 @@ def build_ai_settings() -> None:
                          '사용 준비 완료' if ready.get(active) else '설치 필요')
                 ui.badge(state).props('outline')
             with ui.element('div').classes('grid w-full grid-cols-1 md:grid-cols-2 gap-4'):
-                for model, (subtitle, size, description) in _MODEL_DETAILS.items():
+                for model in MODEL_CHOICES:
+                    subtitle, size, description = _MODEL_DETAILS[model]
                     selected = active == model
                     with ui.column().classes(
                         'min-w-0 rounded-xl border p-5 gap-3 ' +
@@ -191,6 +205,9 @@ def build_ai_settings() -> None:
                             ui.label('권장 컴퓨터 환경 · 참고 기준').classes('font-medium text-slate-700')
                             for recommendation in _MODEL_RECOMMENDATIONS[model]:
                                 ui.label(recommendation)
+                        if model in COHERE_REVISIONS and COHERE_UNAVAILABLE:
+                            ui.label(COHERE_UNAVAILABLE).classes('text-sm text-slate-600')
+                            continue
                         label = ('작업 중…' if busy == model else '다시 시도' if failed == model else
                                  '사용 중' if selected and ready.get(model) else
                                  '이 모델 사용' if ready.get(model) else '설치하고 사용')
@@ -204,7 +221,7 @@ def build_ai_settings() -> None:
                         if busy == model:
                             button.props('loading')
             ui.label('메모리(RAM)는 프로그램을 실행하는 작업 공간으로, 파일을 저장하는 공간과 다릅니다. '
-                     '두 모델 모두 별도의 고성능 그래픽카드는 필요하지 않습니다.').classes('text-sm text-slate-500')
+                     '모든 모델은 별도의 고성능 그래픽카드 없이도 사용할 수 있습니다.').classes('text-sm text-slate-500')
             ui.label('사용자의 컴퓨터 성능, 음성 모델의 성능에 따라 녹음 파일의 텍스트 변환 기능의 품질이 달라질 수 있습니다.'
                     ).classes('text-sm text-slate-500')
             ui.label('위 사양은 여유 있는 사용을 위한 추정 권장 기준입니다. 긴 녹음이나 여러 프로그램을 함께 사용할 때는 '
@@ -213,8 +230,9 @@ def build_ai_settings() -> None:
                 'w-full rounded-xl border border-slate-200'
             ):
                 with ui.column().classes('gap-3 p-2 text-sm text-slate-600'):
-                    ui.label('두 모델은 공용 화자 분리 모델 약 34MB를 함께 사용합니다. 공용 파일은 한 번만 설치합니다.')
-                    ui.label('가속 설정은 두 모델에 공통으로 적용됩니다. 화자 분리와 일부 음성 인식 연산은 CPU에서 처리합니다.')
+                    ui.label('화자 분리 모델 약 34MB는 처음 한 번만 설치하며 모든 음성 모델이 함께 사용합니다.')
+                    ui.label('가속 설정은 모든 모델에 적용됩니다. 화자 분리와 일부 음성 인식 연산은 CPU에서 처리합니다.')
+                    ui.label('Cohere 모델은 커뮤니티에서 ONNX 형식으로 변환한 파일을 사용합니다. 녹음은 이 컴퓨터에서만 처리합니다.')
                     if 'vulkan' in GPU_BACKENDS:
                         ui.label('Vulkan 가속에는 호환 그래픽 드라이버가 필요합니다. 그래픽 드라이버에는 제조사의 이용 조건이 적용됩니다.')
                         ui.link('ONNX Runtime WebGPU 실행 모듈 안내',
@@ -223,7 +241,8 @@ def build_ai_settings() -> None:
                     async def repair():
                         await use_model(active, repair=True)
                     repair_button = ui.button('설치 파일 검사·복구', icon='build', on_click=repair).props('flat')
-                    repair_button.set_enabled(not checking and busy is None)
+                    repair_button.set_enabled(not checking and busy is None and
+                                              not (active in COHERE_REVISIONS and COHERE_UNAVAILABLE))
                     with ui.column().classes('gap-2'):
                         for title, url in [
                             ('SenseVoice 이용 조건', 'https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE'),
@@ -233,6 +252,11 @@ def build_ai_settings() -> None:
                             ('CAM++ 모델 안내', 'https://modelscope.cn/models/iic/speech_campplus_sv_zh-cn_16k-common'),
                         ]:
                             ui.link(title, url, new_tab=True)
+                        for model, revision in COHERE_REVISIONS.items():
+                            title = MODEL_CHOICES[model]
+                            ui.link(f'{title} 원본 및 이용 조건', f'https://huggingface.co/CohereLabs/{model}', new_tab=True)
+                            ui.link(f'{title} ONNX 모델 배포처',
+                                    f'https://huggingface.co/sakurasui/{model}-sherpa-onnx-int8/tree/{revision}', new_tab=True)
 
         models()
         with ui.column().classes('w-full gap-2') as progress_area:

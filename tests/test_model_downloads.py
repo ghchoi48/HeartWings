@@ -21,7 +21,8 @@ class ModelDownloadTests(TestCase):
             cached.name: ('https://example.org/tokens', 3, hashlib.sha256(b'abc').hexdigest()),
             self.target.name: ('https://example.org/model', len(self.body), hashlib.sha256(self.body).hexdigest()),
         }
-        self.enterContext(patch.object(transcription, 'MODELS', files))
+        self.enterContext(patch.dict(transcription.MODEL_FILES, {'sensevoice': files}))
+        self.enterContext(patch.object(transcription, 'SPEAKER_FILES', {}))
         self.requests = []
 
         def respond(request):
@@ -47,3 +48,80 @@ class ModelDownloadTests(TestCase):
                 transcription.install_models(self.folder)
             self.assertEqual(self.target.read_bytes(), b'old')
             self.assertFalse(list(self.folder.glob('*.part')))
+
+
+class CohereDownloadTests(TestCase):
+    def setUp(self):
+        self.folder = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch.object(transcription, 'model_directory', return_value=self.folder))
+        self.enterContext(patch.object(transcription, 'COHERE_UNAVAILABLE', ''))
+
+    def test_revisions_and_local_paths_are_independent(self):
+        self.assertEqual(transcription.MODEL_FILES.keys(), transcription.MODEL_CHOICES.keys())
+        names = set(transcription.SPEAKER_FILES)
+        for model, files in transcription.MODEL_FILES.items():
+            self.assertTrue(names.isdisjoint(files))
+            names.update(files)
+            if model not in transcription.COHERE_REVISIONS:
+                continue
+            revision = transcription.COHERE_REVISIONS[model]
+            self.assertRegex(revision, '^[0-9a-f]{40}$')
+            self.assertTrue({f'{model}/{side}.onnx{suffix}' for side in ('encoder', 'decoder')
+                             for suffix in ('', '.data')}.issubset(files))
+            for name, (url, size, digest) in files.items():
+                self.assertEqual(Path(name).parent, Path(model))
+                self.assertTrue(url.endswith(f'/resolve/{revision}/{Path(name).name}'))
+                self.assertGreater(size, 0)
+                self.assertRegex(digest, '^[0-9a-f]{64}$')
+
+    def test_install_switch_repair_and_delete_keep_other_models_and_speakers(self):
+        requests = []
+
+        def respond(request):
+            requests.append(request.url.path)
+            return httpx.Response(200, content=request.url.path.encode())
+
+        def tiny_files(files):
+            result = {}
+            for name, (url, _, _) in files.items():
+                body = httpx.URL(url).path.encode()
+                result[name] = (url, len(body), hashlib.sha256(body).hexdigest())
+            return result
+
+        client = httpx.Client
+        self.enterContext(patch.object(httpx, 'Client', side_effect=lambda **kw: client(
+            transport=httpx.MockTransport(respond), **kw)))
+        self.enterContext(patch.object(transcription, 'SPEAKER_FILES', tiny_files(transcription.SPEAKER_FILES)))
+        files = {model: tiny_files(bundle) for model, bundle in transcription.MODEL_FILES.items()}
+        self.enterContext(patch.object(transcription, 'MODEL_FILES', files))
+        for model in transcription.MODEL_CHOICES:
+            transcription.install_models(self.folder, model=model)
+            transcription.select_model(model)
+            self.assertEqual(transcription.selected_model(), model)
+            transcription.require_installed_model(self.folder, model)
+        self.assertEqual(len(requests), len(transcription.SPEAKER_FILES) + sum(map(len, files.values())))
+        self.assertTrue(all(transcription.installed_models(self.folder).values()))
+        requests.clear()
+        full, nano = transcription.COHERE, transcription.COHERE_NANO
+        weight = self.folder / full / 'encoder.onnx.data'
+        weight.write_bytes(b'x' * weight.stat().st_size)
+        self.assertFalse(transcription.installed_models(self.folder)[full])
+        with self.assertRaisesRegex(ValueError, '설정 > AI'):
+            transcription.require_installed_model(self.folder, full)
+        self.assertEqual(requests, [])
+        transcription.install_models(self.folder, model=full)
+        self.assertEqual(requests, [httpx.URL(files[full][f'{full}/encoder.onnx.data'][0]).path])
+        transcription.require_installed_model(self.folder, full)
+        transcription.delete_model(self.folder, full)
+        self.assertFalse((self.folder / full).exists())
+        self.assertEqual(transcription.selected_model(), nano)
+        self.assertEqual(transcription.installed_models(self.folder),
+                         {model: model != full for model in transcription.MODEL_CHOICES})
+
+    def test_unknown_model_and_unsupported_platform_fail_before_downloading(self):
+        with patch.object(transcription, 'COHERE_UNAVAILABLE', 'macOS 14 이상'), \
+                patch.object(transcription, 'download_client') as download:
+            for model in ('unknown', transcription.COHERE, transcription.COHERE_NANO):
+                with self.subTest(model=model), self.assertRaises(ValueError):
+                    transcription.install_models(self.folder, model=model)
+            download.assert_not_called()

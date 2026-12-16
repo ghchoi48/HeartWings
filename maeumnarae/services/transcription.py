@@ -19,21 +19,62 @@ MAX_AUDIO_BYTES = 128 * 1024 * 1024
 ASR = 'https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365baeacb507f821a0c8120fcee3d484dba7a07/'
 SEG = 'https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0/resolve/9403a6902bb58e3d5ae8c7e77c3422de279db2e0/'
 EMBED = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx'
-MODELS = {
-    'sensevoice.onnx': (ASR + 'model.int8.onnx', 239233841, 'c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51'),
-    'tokens.txt': (ASR + 'tokens.txt', 315894, 'f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc'),
+SPEAKER_FILES = {
     'segmentation.onnx': (SEG + 'model.onnx', 5992913, '220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079'),
     'campplus.onnx': (EMBED, 28281139, 'e6af4d4c444f3dab01d991bb9b7d5af98eb979e329f6c8880a19d5553561ed25'),
 }
-MODEL_CHOICES = {'sensevoice': 'SenseVoice', 'whisper-turbo': 'Whisper Large-v3 Turbo'}
+COHERE = 'cohere-transcribe-2.0'
+COHERE_NANO = 'cohere-transcribe-2.0-nano'
+MODEL_CHOICES = {
+    'sensevoice': 'SenseVoice',
+    'whisper-turbo': 'Whisper Large-v3 Turbo',
+    COHERE: 'Cohere Transcribe 2.0',
+    COHERE_NANO: 'Cohere Transcribe 2.0 Nano',
+}
 MODEL_INSTALL_NOTICE = '음성 모델이 설치되지 않았거나 설치 파일을 확인할 수 없습니다. 설정 > AI 탭에서 선택한 모델을 다운로드·설치한 뒤 축어록을 생성해 주세요.'
 WHISPER = 'https://huggingface.co/csukuangfj/sherpa-onnx-whisper-turbo/resolve/2ca6ff69fc878651b770880507669577ac41c2ff/'
-WHISPER_MODELS = {
-    'turbo-encoder.int8.onnx': (WHISPER + 'turbo-encoder.int8.onnx', 674716297, 'b02dcdf54f348741e93fe732b67d933c8dcb6735655f710640143081db38878b'),
-    'turbo-decoder.int8.onnx': (WHISPER + 'turbo-decoder.int8.onnx', 361080764, '20accd02388482eb3a46bd615631adfdc85e1eb2c7db9ea3f02a40ffe6b81547'),
-    'turbo-tokens.txt': (WHISPER + 'turbo-tokens.txt', 816730, 'b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126'),
-    'segmentation.onnx': MODELS['segmentation.onnx'],
-    'campplus.onnx': MODELS['campplus.onnx'],
+COHERE_REVISIONS = {
+    COHERE: '547f4f99834883cb3ce964a83d538ea476f5ccfb',
+    COHERE_NANO: '615e19a1b560ff4da70f1afb44bf6baf183f95f2',
+}
+
+
+def _cohere_files(model, files):
+    # The graphs refer to their .onnx.data sidecars by relative filename.
+    # Keep each export together, including its own license and attribution.
+    base = f'https://huggingface.co/sakurasui/{model}-sherpa-onnx-int8/resolve/{COHERE_REVISIONS[model]}/'
+    files = {
+        **files,
+        'tokens.txt': (207432, '21ab6cd6f8e45f78021764f2e904e66434ff3a82508463a7f0a218eada320899'),
+        'LICENSE': (11358, 'cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30'),
+    }
+    return {f'{model}/{name}': (base + name, size, digest) for name, (size, digest) in files.items()}
+
+
+MODEL_FILES = {
+    'sensevoice': {
+        'sensevoice.onnx': (ASR + 'model.int8.onnx', 239233841, 'c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51'),
+        'tokens.txt': (ASR + 'tokens.txt', 315894, 'f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc'),
+    },
+    'whisper-turbo': {
+        'turbo-encoder.int8.onnx': (WHISPER + 'turbo-encoder.int8.onnx', 674716297, 'b02dcdf54f348741e93fe732b67d933c8dcb6735655f710640143081db38878b'),
+        'turbo-decoder.int8.onnx': (WHISPER + 'turbo-decoder.int8.onnx', 361080764, '20accd02388482eb3a46bd615631adfdc85e1eb2c7db9ea3f02a40ffe6b81547'),
+        'turbo-tokens.txt': (WHISPER + 'turbo-tokens.txt', 816730, 'b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126'),
+    },
+    COHERE: _cohere_files(COHERE, {
+        'encoder.onnx': (9810832, '667d38fb12725f9bc5f1e3899659752b127ce74843d575306b2ec861554917c7'),
+        'encoder.onnx.data': (1997842432, '62fbea08306f13c47fb50c0537d3fecf21e1cd69391b54a07b582a7a182adfb5'),
+        'decoder.onnx': (646914, 'f7eebbf5803b4bf586777206ab0ffa5825c2f459f7ca012e9b0ed05e305ca7ea'),
+        'decoder.onnx.data': (139661312, 'b58ed114afcb2df6dd40374e6c4ef2bfb89572db10d5ae858a782e947466a5b8'),
+        'NOTICE': (1360, '9131d9a05edcde4f327218ada2b8a1e3bd815b1d0eee8e3692a0bf0340698aeb'),
+    }),
+    COHERE_NANO: _cohere_files(COHERE_NANO, {
+        'encoder.onnx': (2434985, 'c4ef6ee9a3f15c99b3ee709de848e1336fc1cc4d64480ab2edae7abecf9bf76c'),
+        'encoder.onnx.data': (371791872, '3598ea22525ec29c7a4f59b13833fd98c68efb9df9cb84702de1c848307ddece'),
+        'decoder.onnx': (383733, 'ff96a2ed6d20e01e09c5689e8521fab192511cf2c7fdff5bab7d51a001c9e9a4'),
+        'decoder.onnx.data': (137154560, '31124db9a39256d88a4ca846cc627ad881b1b3a6a17cc663e660a4abbd5f552e'),
+        'NOTICE.md': (1218, '7d8dfc9ec5e9b0a8bd064fb7a6a091c947ee23254aca5bb3bc9a6417d927ec28'),
+    }),
 }
 
 
@@ -51,6 +92,9 @@ def _gpu_backends():
 
 
 GPU_BACKENDS = _gpu_backends()
+ARM64 = platform.machine().lower() in ('arm64', 'aarch64')
+COHERE_UNAVAILABLE = ('Apple Silicon에서 Cohere 모델을 사용하려면 macOS 14 이상이 필요합니다.'
+                      if sys.platform == 'darwin' and ARM64 and 'metal' not in GPU_BACKENDS else '')
 ACCELERATION_CHOICES = {
     'auto': '자동(권장)',
     **{key: f'GPU ({name})' for key, name in GPU_BACKENDS.items()},
@@ -104,34 +148,40 @@ def model_directory():
     return default_database_path().parent.parent / 'models' / 'speech-v1'
 
 
+def _bundle(model):
+    if model not in MODEL_FILES:
+        raise ValueError('지원하지 않는 음성 모델입니다.')
+    if model in COHERE_REVISIONS and COHERE_UNAVAILABLE:
+        raise ValueError(COHERE_UNAVAILABLE)
+    return {**MODEL_FILES[model], **SPEAKER_FILES}
+
+
 def delete_model(directory, model):
     """Remove only this model's files; preserve shared speaker models and preferences."""
     if model not in MODEL_CHOICES:
         raise ValueError('지원하지 않는 음성 모델입니다.')
-    files, other = (WHISPER_MODELS, MODELS) if model == 'whisper-turbo' else (MODELS, WHISPER_MODELS)
-    for name in files.keys() - other.keys():
+    for name in MODEL_FILES[model]:
         (directory / name).unlink(missing_ok=True)
+    if model in COHERE_REVISIONS:
+        folder = directory / model
+        if folder.is_dir() and not any(folder.iterdir()):
+            folder.rmdir()
 
 
 def installed_models(directory):
-    """Verify both model bundles, hashing shared files only once."""
-    verified = {}
-    result = {}
-    for model, files in [('sensevoice', MODELS), ('whisper-turbo', WHISPER_MODELS)]:
-        for name, (_, size, digest) in files.items():
-            if name not in verified:
-                verified[name] = file_matches(directory / name, size, digest)
-        result[model] = all(verified[name] for name in files)
-    return result
+    """Verify each model, hashing the shared speaker files only once."""
+    def verified(files):
+        return all(file_matches(directory / name, size, digest)
+                   for name, (_, size, digest) in files.items())
+
+    speakers_ready = verified(SPEAKER_FILES)
+    return {model: speakers_ready and verified(files) for model, files in MODEL_FILES.items()}
 
 
 def install_models(directory, progress=None, model='sensevoice'):
-    if model not in MODEL_CHOICES:
-        raise ValueError('지원하지 않는 음성 모델입니다.')
-    files = WHISPER_MODELS if model == 'whisper-turbo' else MODELS
+    files = _bundle(model)
     total = sum(size for _, size, _ in files.values())
     completed = 0
-    directory.mkdir(parents=True, exist_ok=True)
     with download_client(timeout=60, context=ssl_context()) as client:
         for name, (url, size, digest) in files.items():
             target = directory / name
@@ -142,7 +192,8 @@ def install_models(directory, progress=None, model='sensevoice'):
                 if progress:
                     progress('설치 파일 확인 중…', completed / total)
                 continue
-            stage = ('화자 분리 모델 다운로드 중…' if name in {'segmentation.onnx', 'campplus.onnx'}
+            target.parent.mkdir(parents=True, exist_ok=True)
+            stage = ('화자 분리 모델 다운로드 중…' if name in SPEAKER_FILES
                      else '음성 인식 모델 다운로드 중…')
             if progress:
                 progress(stage, completed / total)
@@ -202,9 +253,7 @@ def windows(samples, start, end):
 
 def require_installed_model(directory, model):
     """Validate the selected bundle without downloading or modifying files."""
-    if model not in MODEL_CHOICES:
-        raise ValueError('지원하지 않는 음성 모델입니다.')
-    files = WHISPER_MODELS if model == 'whisper-turbo' else MODELS
+    files = _bundle(model)
     try:
         ready = all(file_matches(directory / name, size, digest)
                     for name, (_, size, digest) in files.items())
@@ -215,19 +264,29 @@ def require_installed_model(directory, model):
 
 
 def _recognizer(engine, directory, model, provider):
-    if provider in ('vulkan', 'd3d12', 'metal'):
+    # ARM64 needs direct control of ONNX Runtime's decoder prepacking.
+    if provider in ('vulkan', 'd3d12', 'metal') or (model in COHERE_REVISIONS and ARM64):
         from maeumnarae.services.transcription_webgpu import create_recognizer
         return create_recognizer(directory, model, provider)
-    if model == 'whisper-turbo':
+    if model in COHERE_REVISIONS:
+        folder = directory / model
+        # These exports map the sherpa no-ITN flag to verbatim transcription.
+        recognizer = engine.OfflineRecognizer.from_cohere_transcribe(
+            encoder=str(folder / 'encoder.onnx'), decoder=str(folder / 'decoder.onnx'),
+            tokens=str(folder / 'tokens.txt'), language='ko', use_itn=False,
+            num_threads=2, provider=provider)
+    elif model == 'whisper-turbo':
         recognizer = engine.OfflineRecognizer.from_whisper(
             encoder=str(directory / 'turbo-encoder.int8.onnx'),
             decoder=str(directory / 'turbo-decoder.int8.onnx'),
             tokens=str(directory / 'turbo-tokens.txt'),
             language='ko', task='transcribe', num_threads=2, provider=provider)
-    else:
+    elif model == 'sensevoice':
         recognizer = engine.OfflineRecognizer.from_sense_voice(
             model=str(directory / 'sensevoice.onnx'), tokens=str(directory / 'tokens.txt'),
             language='ko', use_itn=True, num_threads=2, provider=provider)
+    else:
+        raise ValueError('지원하지 않는 음성 모델입니다.')
 
     def recognize(samples):
         stream = recognizer.create_stream()

@@ -56,11 +56,13 @@ source .venv/bin/activate
 
 ### 음성 인식 가속
 
-**설정 → AI → 음성 모델 → 음성 인식 가속**의 기본값은 **자동(권장)**입니다. Windows에서는 Vulkan과 Direct3D 12 순서로, Linux에서는 Vulkan으로 GPU 초기화를 시도합니다. Apple Silicon이 탑재된 macOS 14 이상에서는 Metal을 먼저 시도하고, macOS에서 Metal을 쓸 수 없으면 Core ML을 시도합니다. GPU를 초기화할 수 없거나 인식 도중 GPU 연산이 실패하면 CPU로 전환합니다. 화자 분리는 CPU로 처리합니다. WebGPU로 Whisper를 실행할 때도 토큰 디코딩에는 CPU를 사용합니다.
+**설정 → AI → 음성 모델 → 음성 인식 가속**의 기본값은 **자동(권장)**입니다. Windows에서는 Vulkan과 Direct3D 12 순서로, Linux에서는 Vulkan으로 GPU 초기화를 시도합니다. Apple Silicon이 탑재된 macOS 14 이상에서는 Metal을 먼저 시도하고, macOS에서 Metal을 쓸 수 없으면 Core ML을 시도합니다. GPU를 초기화할 수 없거나 인식 도중 GPU 연산이 실패하면 CPU로 전환합니다. 화자 분리는 CPU로 처리합니다. WebGPU로 Whisper와 Cohere를 실행할 때도 토큰 디코딩에는 CPU를 사용합니다.
 
 - Vulkan은 호환 그래픽 드라이버와 Vulkan 로더가 필요합니다. Linux에서는 `libvulkan.so.1`을 확인하세요. [ONNX Runtime WebGPU 플러그인 설치 조건](https://pypi.org/project/onnxruntime-ep-webgpu/0.6.0/)을 참고하세요.
 - [패키징 설정](packaging/maeumnarae.spec)은 WebGPU 플러그인에서 실행 모듈만 가져옵니다. Windows용 wheel에 별도로 들어 있는 미리 보기 Agility SDK와 셰이더 컴파일러, 그래픽 드라이버는 배포 대상에서 제외합니다. 의존성을 변경하면 [서드파티 고지](resources/licenses/THIRD_PARTY_NOTICES.md)도 대조하세요.
-- 배포 전에는 짧은 테스트 녹음으로 두 모델의 **자동(권장)** 및 **CPU** 결과와 진행 화면의 가속 방식을 확인하세요. Vulkan 지원 기기에서 **GPU (Vulkan)**을 직접 선택해 변환을 확인하고 GPU를 사용할 수 없는 환경에서는 자동 전환을 확인하세요.
+- [Cohere Transcribe 2.0](https://huggingface.co/sakurasui/cohere-transcribe-2.0-sherpa-onnx-int8)과 [Cohere Transcribe 2.0 Nano](https://huggingface.co/sakurasui/cohere-transcribe-2.0-nano-sherpa-onnx-int8)는 커뮤니티에서 배포한 ONNX 변환본을 사용합니다. [설치 목록](maeumnarae/services/transcription.py)에 고정한 버전에서는 sherpa-onnx의 `use_itn=False`가 `verbatim` 모드에 해당합니다. 모델을 갱신할 때는 디코더 입력 형식과 모드 매핑도 확인하세요.
+- ARM64에서는 ONNX Runtime 1.28의 `MatMulNBits` 초기화 문제를 피하기 위해 Cohere 디코더에서만 가중치 사전 처리를 끕니다. 이 설정에는 Python용 ONNX Runtime이 필요하므로 Apple Silicon에서 Cohere를 사용하려면 macOS 14 이상이 필요합니다.
+- 배포 전에는 짧은 테스트 녹음으로 각 모델의 **자동(권장)** 및 **CPU** 결과와 진행 화면의 가속 방식을 확인하세요. Vulkan 지원 기기에서 **GPU (Vulkan)**을 직접 선택해 변환을 확인하고 GPU를 사용할 수 없는 환경에서는 자동 전환을 확인하세요.
 
 ## 개발용 실행
 

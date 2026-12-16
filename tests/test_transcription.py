@@ -82,7 +82,7 @@ class TranscriptionTests(TestCase):
         return stt.transcribe(b'audio', 2, Path('.'), self.progress, model, acceleration,
                               on_provider=self.providers.append)
 
-    def test_automatic_prefers_gpu_for_both_models(self):
+    def test_automatic_prefers_gpu_for_all_models(self):
         for model in stt.MODEL_CHOICES:
             with self.subTest(model=model), patch.object(stt, '_recognizer', return_value=lambda _: '테스트') as load:
                 self.providers.clear()
@@ -132,6 +132,20 @@ class TranscriptionTests(TestCase):
             self.assertEqual(factory.call_args.kwargs['provider'], 'cpu')
             self.assertEqual(factory.call_args.kwargs['language'], 'ko')
         self.assertEqual(self.providers, ['cpu', 'cpu'])
+
+    def test_sherpa_cohere_uses_selected_bundle_and_korean_verbatim_prompt(self):
+        factory = self.engine.OfflineRecognizer.from_cohere_transcribe
+        factory.return_value.create_stream.return_value.result.text = '<|ko|>어, 어, 네.'
+        with patch.object(stt, 'ARM64', False):
+            for model in (stt.COHERE, stt.COHERE_NANO):
+                rows = self.transcribe(model, 'cpu')
+                self.assertEqual([r['text'] for r in rows], ['어, 어, 네.'] * 3)
+                self.assertEqual([r['speaker'] for r in rows], ['1', '2', '1'])
+                factory.assert_called_with(encoder=str(Path(model) / 'encoder.onnx'),
+                                           decoder=str(Path(model) / 'decoder.onnx'),
+                                           tokens=str(Path(model) / 'tokens.txt'), language='ko',
+                                           use_itn=False, num_threads=2, provider='cpu')
+        self.engine.OfflineRecognizer.from_sense_voice.assert_not_called()
 
     def test_bad_input_never_starts_gpu_or_retries(self):
         stt.decode.side_effect = ValueError('녹음 형식')
@@ -202,6 +216,57 @@ class WebGpuTests(TestCase):
     def test_invalid_gpu_results_raise_instead_of_decoding_garbage(self):
         with self.assertRaises(RuntimeError):
             self.gpu._best_tokens(np.array([[0.1, np.nan, 0.5]]))
+
+    def test_cohere_korean_prompt_features_cache_and_byte_fallback(self):
+        for model, layers in [(stt.COHERE, 8), (stt.COHERE_NANO, 4)]:
+            folder = self.directory / model
+            folder.mkdir()
+            pieces = ['<|endoftext|>', '<|startofcontext|>', '<|startoftranscript|>', '<|emo:undefined|>',
+                      '<|ko|>', '<|pnc|>', '<|noitn|>', '<|notimestamp|>', '<|nodiarize|>',
+                      '▁어', '<0xEC>', '<0x95>', '<0x88>']
+            (folder / 'tokens.txt').write_text(''.join(f'{s} {i}\n' for i, s in enumerate(pieces)), encoding='utf-8')
+            self.session.run.return_value = ['cross_k', 'cross_v']
+            decoder = Mock()
+            shape = [layers, 1, 8, 32, 4]
+            decoder.get_inputs.return_value = [None, SimpleNamespace(shape=shape)]
+            self.ort.InferenceSession.side_effect = [self.session, decoder]
+            steps = []
+
+            def decode(_, inputs):
+                steps.append((inputs['tokens'].tolist(), inputs['offset'].item()))
+                if len(steps) == 1:
+                    self.assertEqual(list(inputs['self_k'].shape), shape)
+                else:
+                    self.assertEqual(inputs['self_k'], 'key')
+                    self.assertEqual(inputs['self_v'], 'value')
+                self.assertEqual(inputs['cross_k'], 'cross_k')
+                index = [9, 10, 11, 12, 0][len(steps) - 1]
+                return np.eye(len(pieces))[index][None, None], 'key', 'value'
+
+            decoder.run.side_effect = decode
+            with self.subTest(model=model), patch.object(self.gpu, 'ARM64', True):
+                recognize = self.gpu.create_recognizer(self.directory, model, 'vulkan')
+                self.assertEqual(self.ort.InferenceSession.call_args_list[-2].args[0], str(folder / 'encoder.onnx'))
+                self.assertEqual(self.ort.InferenceSession.call_args.args[0], str(folder / 'decoder.onnx'))
+                self.ort.SessionOptions.return_value.add_session_config_entry.assert_any_call(
+                    'session.disable_prepacking', '1')
+                self.assertEqual(recognize(np.zeros(stt.RATE, dtype=np.float32)), '')
+                decoder.run.assert_not_called()
+                samples = np.random.default_rng(0).normal(size=stt.RATE).astype(np.float32)
+                self.assertEqual(recognize(samples), ' 어안')
+                mel = self.session.run.call_args.args[1]['mel']
+                self.assertEqual(mel.shape, (1, 128, 100))
+                np.testing.assert_allclose(mel.mean(axis=-1), 0, atol=1e-5)
+                self.assertEqual(steps[0], ([[1, 2, 3, 4, 4, 5, 6, 7, 8]], 0))
+                self.assertEqual(steps[1:], [([[i]], i) for i in range(9, 13)])
+
+    def test_arm64_cohere_cpu_does_not_start_webgpu_or_sherpa_asr(self):
+        engine = Mock()
+        with patch.object(stt, 'ARM64', True), patch.object(self.gpu, '_cohere') as factory:
+            stt._recognizer(engine, self.directory, stt.COHERE_NANO, 'cpu')
+            factory.assert_called_once_with(self.directory / stt.COHERE_NANO, 'cpu')
+            engine.OfflineRecognizer.from_cohere_transcribe.assert_not_called()
+            self.ort.get_ep_devices.assert_not_called()
 
 
 class WorkerRetryTests(IsolatedAsyncioTestCase):
