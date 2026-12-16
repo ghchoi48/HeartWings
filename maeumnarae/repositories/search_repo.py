@@ -8,6 +8,7 @@ from maeumnarae.repositories.shared._support import check_page
 
 PAGE_SIZE = 20
 MAX_QUERY = 200
+SEARCH_FIELDS = {'all': '전체', 'title': '이름·제목', 'detail': '관련 정보 (학생명, 날짜 등)', 'body': '본문'}
 
 
 @dataclass(frozen=True)
@@ -41,28 +42,33 @@ class SearchRepository:
             build_index(connection)
             return connection.execute('SELECT count(*) FROM search_documents').fetchone()[0]
 
-    def search(self, query: str, scopes=None, *, limit=PAGE_SIZE, offset=0) -> list[SearchHit]:
+    def search(self, query: str, scopes=None, *, limit=PAGE_SIZE, offset=0,
+               field='all', phrase=False, exclude='') -> list[SearchHit]:
         query = search_text(query)
-        if len(query) > MAX_QUERY or '\x00' in query:
+        exclude = search_text(exclude)
+        if field not in SEARCH_FIELDS:
+            raise ValueError('검색 위치를 확인해 주세요.')
+        if any(len(text) > MAX_QUERY or '\x00' in text for text in (query, exclude)):
             raise ValueError(f'검색어를 {MAX_QUERY}자 이내의 텍스트로 입력해 주세요.')
         check_page(limit, offset)
         selected = SCOPES if scopes is None else set(scopes)
         sources = [name for name, source in SOURCES.items() if source.scope in selected]
-        terms = list(dict.fromkeys(query.split()))
+        terms = [query] if phrase and query else list(dict.fromkeys(query.split()))
+        excluded = list(dict.fromkeys(exclude.split()))
         if not terms or not sources:
             return []
         with self.database.session() as connection:
             if index_exists(connection):
-                return self._find(connection, sources, terms, limit, offset)
+                return self._find(connection, sources, terms, limit, offset, field, excluded)
         # First use of an existing (or restored) DB. Concurrent clients may have
         # built it between the read transaction and acquiring the writer lock.
         with self.database.session(write=True) as connection:
             if not index_exists(connection):
                 build_index(connection)
-            return self._find(connection, sources, terms, limit, offset)
+            return self._find(connection, sources, terms, limit, offset, field, excluded)
 
     @staticmethod
-    def _find(connection, sources, terms, limit, offset):
+    def _find(connection, sources, terms, limit, offset, field, excluded):
         params = dict(limit=limit, offset=offset)
         for i, source in enumerate(sources):
             params[f's{i}'] = source
@@ -77,17 +83,26 @@ class SearchRepository:
         if long_terms:
             # Double quotes make each term literal, including FTS operators and quotes.
             params['match'] = ' AND '.join('"' + term.replace('"', '""') + '"' for term in long_terms)
+            if field != 'all':
+                params['match'] = f"{field} : ({params['match']})"
             tables += ' JOIN search_fts ON search_fts.rowid=d.id'
             conditions.append('search_fts MATCH :match')
             order.append('bm25(search_fts, 8.0, 3.0, 1.0)')
         short_scores = []
-        for i, term in enumerate(t for t in terms if len(t) < 3):
-            key = f't{i}'
-            # Escape the escape character itself as well as both LIKE wildcards.
+        columns = ('title', 'detail', 'body') if field == 'all' else (field,)
+
+        def contains(key, term):
             params[key] = '%' + term.replace('!', '!!').replace('%', '!%').replace('_', '!_') + '%'
             like = f"LIKE :{key} ESCAPE '!'"
-            conditions.append(f'(d.title {like} OR d.detail {like} OR d.body {like})')
-            short_scores.append(f'(CASE WHEN d.title {like} THEN 8 WHEN d.detail {like} THEN 3 ELSE 0 END)')
+            return '(' + ' OR '.join(f'd.{column} {like}' for column in columns) + ')'
+
+        for i, term in enumerate(t for t in terms if len(t) < 3):
+            conditions.append(contains(f't{i}', term))
+            if field == 'all':
+                like = f"LIKE :t{i} ESCAPE '!'"
+                short_scores.append(f'(CASE WHEN d.title {like} THEN 8 WHEN d.detail {like} THEN 3 ELSE 0 END)')
+        for i, term in enumerate(excluded):
+            conditions.append('NOT ' + contains(f'e{i}', term))
         if short_scores:
             order.append(' + '.join(short_scores) + ' DESC')
         order.extend(('d.title COLLATE NOCASE', 'd.source', 'd.record_id'))

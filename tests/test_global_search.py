@@ -47,6 +47,19 @@ class GlobalSearchTests(TestCase):
         self.assertEqual(self.search.search('김가람', []), [])
         self.assertEqual(self.search.search('   '), [])
 
+    def test_advanced_filters(self):
+        for query in ('교우관계', '관계'):
+            self.assertEqual(self.search.search(query, field='title')[0].record_id, self.log.id)
+            self.assertEqual(self.search.search(query, field='body'), [])
+        self.assertEqual(len(self.search.search('김가람', field='detail')), 2)
+        self.assertEqual(len(self.search.search('친구와 대화', field='body', phrase=True)), 1)
+        self.assertEqual(len(self.search.search('친구와 연습', field='body')), 1)
+        self.assertEqual(self.search.search('친구와 연습', phrase=True), [])
+        self.assertEqual(self.search.search('김가람', ['individual'], exclude='학교 연습'), [])
+        self.assertEqual(len(self.search.search('김가람', exclude='% _')), 3)
+        with self.assertRaises(ValueError):
+            self.search.search('김가람', field='unknown')
+
     def test_literal_queries_and_title_weight(self):
         self.logs.create(self.value.model_copy(update=dict(title='다른 회기', content_markdown='교우관계 10%_ "OR"')))
         for term in ('교우관계', '관계'):

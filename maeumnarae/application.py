@@ -255,6 +255,13 @@ def register_page(path: Path, *, native_window: bool = False, keyslots: bool = T
                 backdrop-filter: blur(4px);
             }
 
+            .search-page { container-type: inline-size; }
+            .search-layout { grid-template-columns: minmax(0, 1fr); }
+            .search-results .q-item { padding-block: 1rem; overflow-wrap: anywhere; }
+            @container (min-width: 44rem) {
+                .search-layout { grid-template-columns: clamp(16rem, 26%, 19rem) minmax(0, 1fr); }
+            }
+
             .global-search-dialog .q-dialog__backdrop {
                 background: transparent;
                 -webkit-backdrop-filter: none;

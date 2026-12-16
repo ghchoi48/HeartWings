@@ -844,6 +844,36 @@ class SettingsNavigationTest(IsolatedAsyncioTestCase):
         with self.client.content:
             self.layout.build(ui.column(), ui.column(), ui.column())
 
+    async def test_search_page_from_quick_search(self):
+        search = self.layout.search
+        search.store.read.return_value = {'global_search_scopes': ['students', 'individual']}
+        with self.client.content:
+            search.open()
+            self.assertTrue(search.dialog.value)
+            self.assertNotIn('search', self.layout.buttons)
+            search.show_page('가람')
+            self.assertFalse(search.dialog.value)
+            self.assertEqual(self.layout.active_page, 'search')
+            page = self.layout.search_page
+            self.assertEqual(page.query.value, '가람')
+            regions = [element for element in self.layout.panels['search'].descendants()
+                       if element.props.get('role') == 'region']
+            filters, results = regions
+            self.assertIn(page.field, filters.descendants())
+            self.assertIn(page.results, results.descendants())
+            self.assertIs(filters.parent_slot, results.parent_slot)
+            self.assertEqual(page.selected_scopes(), ['students', 'individual'])
+            with patch.object(page, 'read_page', return_value=([], 0)) as read:
+                await page.lookup()
+                read.assert_called_once_with('가람', ['students', 'individual'], 0,
+                                             dict(field='all', phrase=False, exclude=''))
+            search.open()
+            search.show_page('')
+            self.assertEqual(page.query.value, '')
+            self.layout.navigate('home')
+            self.assertFalse(page.active)
+            self.assertFalse(list(self.layout.panels['search'].descendants()))
+
     def open_settings(self):
         self.timer.reset_mock()
         self.layout.navigate('settings')

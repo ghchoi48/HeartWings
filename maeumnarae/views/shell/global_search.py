@@ -4,19 +4,214 @@ from nicegui import run, ui
 
 from maeumnarae.core.database import DatabaseError
 from maeumnarae.core.search_index import SCOPES, SOURCES
-from maeumnarae.repositories.search_repo import MAX_QUERY, PAGE_SIZE, SearchRepository
+from maeumnarae.repositories.search_repo import MAX_QUERY, PAGE_SIZE, SEARCH_FIELDS, SearchRepository
 from maeumnarae.views.shared.search_fields import search_input
 from maeumnarae.views.shared.settings_card import settings_card
 
 
-class GlobalSearch:
-    def __init__(self, database, store, open_record):
-        self.repository = SearchRepository(database)
-        self.store = store
+class SearchResults:
+    def __init__(self, repository, open_record):
+        self.repository = repository
         self.open_record = open_record
-        self.dialog = None
+        self.active = False
         self.ticket = 0
         self.scopes = list(SCOPES)
+
+    def build_results(self):
+        with ui.column().classes('w-full min-h-0 gap-2 px-2 pb-2') as self.output:
+            self.status = ui.label().props('role=status aria-live=polite').classes('text-sm text-slate-600 px-3')
+            self.results = ui.list().classes('w-full min-h-0 overflow-y-auto')
+            with ui.row().classes('w-full items-center justify-end gap-2') as self.pager:
+                self.previous = ui.button('이전', on_click=lambda: self.lookup(self.offset - PAGE_SIZE)).props('flat dense')
+                self.next = ui.button('다음', on_click=lambda: self.lookup(self.offset + PAGE_SIZE)).props('flat dense')
+            self.pager.set_visibility(False)
+        self.output.set_visibility(False)
+        self.watcher = ui.timer(1, self.refresh_if_changed, active=False)
+
+    def activate(self):
+        self.active = True
+        self.revision = self.repository.database.shared_write_revision
+        self.watcher.activate()
+
+    def deactivate(self):
+        self.active = False
+        self.ticket += 1
+        self.watcher.deactivate()
+        self.results.clear()
+        self.output.set_visibility(False)
+
+    def selected_scopes(self):
+        return self.scopes
+
+    def filters(self):
+        return {}
+
+    def before_open(self):
+        pass
+
+    def lock(self):
+        self.deactivate()
+        self.query.value = ''
+
+    async def refresh_if_changed(self):
+        database = self.repository.database
+        if not self.active:
+            return
+        if database.is_locked:
+            self.lock()
+        elif self.revision != database.shared_write_revision:
+            self.revision = database.shared_write_revision
+            await self.lookup()
+
+    def current(self, ticket):
+        return (ticket == self.ticket and self.active and not self.query.is_deleted
+                and not self.repository.database.is_locked)
+
+    def read_page(self, query, scopes, offset, filters):
+        database = self.repository.database
+        with database.session_guard():
+            hits = self.repository.search(query, scopes, offset=offset, limit=PAGE_SIZE + 1, **filters)
+            return hits, database.shared_write_revision
+
+    async def lookup(self, offset=0):
+        if not self.current(self.ticket):
+            return
+        self.ticket += 1
+        ticket = self.ticket
+        query = (self.query.value or '').strip()
+        self.results.clear()
+        self.pager.set_visibility(False)
+        self.output.set_visibility(bool(query))
+        if not query:
+            self.status.text = ''
+            return
+        scopes = self.selected_scopes()
+        if not scopes and self.scopes:
+            self.status.text = '검색 대상을 하나 이상 선택해 주세요.'
+            return
+        if not self.scopes:
+            self.status.text = '설정의 통합 검색 탭에서 검색 대상을 선택해 주세요.'
+            return
+        self.status.text = '검색 중…'
+        try:
+            found = await run.io_bound(self.read_page, query, scopes, offset, self.filters())
+        except (DatabaseError, ValueError) as error:
+            if self.current(ticket):
+                self.status.text = str(error)
+            return
+        if found is None or not self.current(ticket):
+            return
+        hits, self.revision = found
+        self.offset = offset
+        more = len(hits) > PAGE_SIZE
+        page = hits[:PAGE_SIZE]
+        if page:
+            self.status.text = (f'검색 결과 {offset + 1}–{offset + len(page)}번째' if more or offset
+                                else f'검색 결과 {len(page)}개')
+        else:
+            self.status.text = '검색 결과가 없습니다. 이름이나 단어를 짧게 바꿔 보세요.'
+        with self.results:
+            for hit in page:
+                with ui.item(on_click=lambda hit=hit: self.choose(hit, ticket)).props(
+                    'data-search-result role=button'
+                ).classes('rounded-lg px-3 py-2'), ui.item_section().classes('min-w-0'):
+                    ui.item_label(hit.title).classes('font-bold break-words')
+                    detail = ' · '.join(filter(None, (SOURCES[hit.source].label, hit.detail)))
+                    ui.item_label(detail).classes('text-sm text-slate-600')
+                    if hit.excerpt:
+                        ui.item_label(hit.excerpt).classes('text-sm text-slate-600 break-words')
+        self.previous.set_enabled(offset > 0)
+        self.next.set_enabled(more)
+        self.pager.set_visibility(more or offset > 0)
+
+    async def choose(self, hit, ticket):
+        if self.current(ticket):
+            # Closing clears the clicked row. Open its destination in the persistent page slot.
+            with self.query.client.content:
+                self.before_open()
+                try:
+                    await self.open_record(hit)
+                except DatabaseError as error:
+                    if not self.repository.database.is_locked:
+                        ui.notify(str(error), type='warning')
+
+
+class SearchPage(SearchResults):
+    def build(self, scopes, query):
+        self.scopes = scopes
+        with ui.column().classes('search-page w-full max-w-7xl mx-auto p-4 md:p-8 gap-5'):
+            ui.label('통합 검색').classes('text-3xl font-bold text-slate-800')
+            with ui.card().tight().props('flat bordered').classes('w-full overflow-hidden bg-white'):
+                with ui.row().classes('w-full justify-center bg-slate-100 px-4 py-8'):
+                    self.query = search_input(value=query, placeholder='이름, 제목 또는 본문 검색',
+                                              on_change=self.lookup).props(
+                        f'outlined clearable autocomplete=off aria-label="통합 검색어" maxlength={MAX_QUERY}'
+                    ).classes('w-full max-w-2xl bg-white rounded')
+                    with self.query.add_slot('append'):
+                        ui.button(icon='search', color=None, on_click=self.lookup).props(
+                            'flat round dense aria-label="검색"')
+                with ui.element('div').classes('search-layout w-full grid items-start p-5 md:p-8 gap-8'):
+                    with ui.column().classes('w-full min-w-0 gap-4').props('role=region aria-label="상세 조건"'):
+                        self.build_filters()
+                    with ui.column().classes('search-results w-full min-w-0 gap-3').props(
+                            'role=region aria-label="검색 결과"'):
+                        ui.label('검색 결과').classes('text-lg font-bold')
+                        ui.separator()
+                        ui.label('위 검색창에 이름, 제목 또는 본문을 입력해 주세요.').classes(
+                            'text-slate-500 py-6').bind_visibility_from(self.query, 'value',
+                                                                     backward=lambda value: not (value or '').strip())
+                        self.build_results()
+                        self.output.classes(remove='px-2')
+                        self.results.props('separator')
+        self.activate()
+        self.query.run_method('focus')
+        ui.timer(0, self.lookup, once=True)
+
+    def build_filters(self):
+        with ui.row().classes('w-full items-center justify-between gap-1'):
+            ui.label('상세 조건').classes('text-lg font-bold')
+            ui.button('조건 초기화', icon='restart_alt', on_click=self.reset).props('flat dense')
+        ui.separator()
+        ui.label('검색 대상').classes('font-bold')
+        with ui.element('div').classes('w-full grid grid-cols-2 gap-3'):
+            self.choices = {key: ui.checkbox(SCOPES[key], value=True, on_change=self.lookup).props('dense')
+                            for key in self.scopes}
+        if not self.scopes:
+            ui.label('설정의 통합 검색 탭에서 검색 대상을 선택해 주세요.')
+        ui.separator()
+        self.field = ui.select(SEARCH_FIELDS, label='검색 위치', value='all',
+                               on_change=self.lookup).props('outlined dense').classes('w-full')
+        self.mode = ui.select({'words': '모든 단어 포함', 'phrase': '입력한 문구 그대로'},
+                              label='일치 방식', value='words', on_change=self.lookup).props(
+            'outlined dense').classes('w-full')
+        self.exclude = search_input('제외할 단어', placeholder='공백으로 구분', on_change=self.lookup).props(
+            f'outlined dense clearable autocomplete=off maxlength={MAX_QUERY}').classes('w-full')
+
+    def selected_scopes(self):
+        return [key for key, choice in self.choices.items() if choice.value]
+
+    def filters(self):
+        return dict(field=self.field.value, phrase=self.mode.value == 'phrase',
+                    exclude=self.exclude.value or '')
+
+    def reset(self):
+        self.field.value = 'all'
+        self.mode.value = 'words'
+        self.exclude.value = ''
+        for choice in self.choices.values():
+            choice.value = True
+
+    def lock(self):
+        super().lock()
+        self.exclude.value = ''
+
+
+class GlobalSearch(SearchResults):
+    def __init__(self, database, store, open_record, open_page):
+        super().__init__(SearchRepository(database), open_record)
+        self.store = store
+        self.open_page = open_page
+        self.dialog = None
 
     def install(self, header):
         with header:
@@ -58,28 +253,22 @@ class GlobalSearch:
         if not self.dialog.value:
             self.read_scopes()
             self.dialog.open()
-            self.revision = self.repository.database.shared_write_revision
-            self.watcher.activate()
+            self.activate()
         self.query.run_method('focus')
 
     def build_dialog(self):
         self.dialog = ui.dialog().classes('global-search-dialog').props(
             'aria-label="통합 검색" position=top transition-show=none transition-hide=fade transition-duration=120')
-        with self.dialog, ui.card().classes('global-search-panel flex flex-col flex-nowrap') as panel:
+        with self.dialog, ui.card().classes('global-search-panel flex flex-col flex-nowrap shadow-xl') as panel:
             self.query = search_input(placeholder='이름, 제목 또는 본문 검색', on_change=self.lookup).props(
                 f'autofocus borderless clearable autocomplete=off aria-label="검색어" maxlength={MAX_QUERY}'
             ).classes('w-full px-4 shrink-0')
             with self.query.add_slot('prepend'):
                 ui.icon('search')
-            with ui.column().classes('w-full min-h-0 gap-2 px-2 pb-2') as self.output:
-                self.status = ui.label().props('role=status aria-live=polite').classes('text-sm text-slate-600 px-3')
-                self.results = ui.list().classes('w-full min-h-0 overflow-y-auto')
-                with ui.row().classes('w-full items-center justify-end gap-2') as self.pager:
-                    self.previous = ui.button('이전', on_click=lambda: self.lookup(self.offset - PAGE_SIZE)).props('flat dense')
-                    self.next = ui.button('다음', on_click=lambda: self.lookup(self.offset + PAGE_SIZE)).props('flat dense')
-                self.pager.set_visibility(False)
-            self.output.set_visibility(False)
-            self.watcher = ui.timer(1, self.refresh_if_changed, active=False)
+            with self.query.add_slot('append'):
+                ui.button('상세 검색', icon='tune', on_click=lambda: self.show_page(self.query.value or '')).props(
+                    'flat dense aria-keyshortcuts=Enter').classes('text-sm').tooltip('통합 검색 페이지 열기 (Enter)')
+            self.build_results()
         panel.on('vnodeMounted', js_handler='''({el: panel}) => {
             const header = document.querySelector('.q-header');
             const inner = panel.closest('.q-dialog__inner');
@@ -89,10 +278,15 @@ class GlobalSearch:
             panel.headerObserver.observe(header);
         }''')
         panel.on('vnodeBeforeUnmount', js_handler='({el: panel}) => panel.headerObserver?.disconnect()')
-        panel.on('keydown', js_handler='''event => {
+        panel.on('keydown', lambda event: self.show_page(event.args), js_handler='''event => {
             if (event.isComposing || event.ctrlKey || event.altKey || event.metaKey) return;
             const panel = event.currentTarget;
             const input = panel.querySelector('input');
+            if (event.key === 'Enter' && document.activeElement === input) {
+                event.preventDefault();
+                if (!event.repeat) emit(input.value);
+                return;
+            }
             const rows = [...panel.querySelectorAll('[data-search-result]')];
             const index = rows.indexOf(document.activeElement);
             if (!rows.length || (index < 0 && document.activeElement !== input)) return;
@@ -100,102 +294,26 @@ class GlobalSearch:
                 event.preventDefault();
                 const next = event.key === 'ArrowDown' ? Math.min(index + 1, rows.length - 1) : index - 1;
                 (rows[next] || input).focus();
-            } else if (event.key === 'Enter' && document.activeElement === input) {
-                event.preventDefault();
-                rows[0].click();
             }
         }''')
         self.dialog.on_value_change(lambda e: self.clear() if not e.value else None)
 
+    def show_page(self, query):
+        if self.current(self.ticket):
+            self.dialog.close()
+            self.open_page(query, self.scopes)
+
+    def before_open(self):
+        self.dialog.close()
+
     def clear(self):
-        self.ticket += 1
-        self.watcher.deactivate()
-        self.results.clear()
+        self.deactivate()
         self.query.value = ''
-        self.output.set_visibility(False)
-        self.status.text = ''
-        self.pager.set_visibility(False)
 
     def lock(self):
         self.button.disable()
         if self.dialog is not None:
             self.dialog.close()
-
-    async def refresh_if_changed(self):
-        database = self.repository.database
-        if database.is_locked:
-            self.lock()
-        elif self.revision != database.shared_write_revision:
-            self.revision = database.shared_write_revision
-            await self.lookup()
-
-    def current(self, ticket):
-        return (ticket == self.ticket and self.dialog.value and not self.dialog.is_deleted
-                and self.button.enabled and not self.repository.database.is_locked)
-
-    def read_page(self, query, scopes, offset):
-        database = self.repository.database
-        with database.session_guard():
-            hits = self.repository.search(query, scopes, offset=offset, limit=PAGE_SIZE + 1)
-            return hits, database.shared_write_revision
-
-    async def lookup(self, offset=0):
-        if not self.current(self.ticket):
-            return
-        self.ticket += 1
-        ticket = self.ticket
-        query = (self.query.value or '').strip()
-        self.results.clear()
-        self.pager.set_visibility(False)
-        self.output.set_visibility(bool(query))
-        if not query:
-            self.status.text = ''
-            return
-        if not self.scopes:
-            self.status.text = '설정의 통합 검색 탭에서 검색 대상을 선택해 주세요.'
-            return
-        self.status.text = '검색 중…'
-        try:
-            found = await run.io_bound(self.read_page, query, self.scopes, offset)
-        except (DatabaseError, ValueError) as error:
-            if self.current(ticket):
-                self.status.text = str(error)
-            return
-        if found is None or not self.current(ticket):
-            return
-        hits, self.revision = found
-        self.offset = offset
-        more = len(hits) > PAGE_SIZE
-        page = hits[:PAGE_SIZE]
-        if page:
-            self.status.text = (f'검색 결과 {offset + 1}–{offset + len(page)}번째' if more or offset
-                                else f'검색 결과 {len(page)}개')
-        else:
-            self.status.text = '검색 결과가 없습니다. 이름이나 단어를 짧게 바꿔 보세요.'
-        with self.results:
-            for hit in page:
-                with ui.item(on_click=lambda hit=hit: self.choose(hit, ticket)).props(
-                    'data-search-result role=button'
-                ).classes('rounded-lg px-3 py-2'), ui.item_section().classes('min-w-0'):
-                    ui.item_label(hit.title).classes('font-bold break-words')
-                    detail = ' · '.join(filter(None, (SOURCES[hit.source].label, hit.detail)))
-                    ui.item_label(detail).classes('text-sm text-slate-600')
-                    if hit.excerpt:
-                        ui.item_label(hit.excerpt).classes('text-sm text-slate-600 break-words')
-        self.previous.set_enabled(offset > 0)
-        self.next.set_enabled(more)
-        self.pager.set_visibility(more or offset > 0)
-
-    async def choose(self, hit, ticket):
-        if self.current(ticket):
-            # Closing clears the clicked row. Open its destination in the persistent page slot.
-            with self.button.client.content:
-                self.dialog.close()
-                try:
-                    await self.open_record(hit)
-                except DatabaseError as error:
-                    if not self.repository.database.is_locked:
-                        ui.notify(str(error), type='warning')
 
     def build_settings(self):
         self.read_scopes()

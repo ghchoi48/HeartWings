@@ -28,7 +28,7 @@ from maeumnarae.views.journals.psychological_test_view import PsychologicalTestV
 from maeumnarae.views.settings.settings_view import build_settings
 from maeumnarae.views.settings.display_settings import DisplaySettings
 from maeumnarae.views.shell.auto_lock import AutoLock
-from maeumnarae.views.shell.global_search import GlobalSearch
+from maeumnarae.views.shell.global_search import GlobalSearch, SearchPage
 from maeumnarae.views.shell.automatic_backup import AutomaticBackupMonitor
 from maeumnarae.views.reports.journal_print_view import invalidate_prints
 from maeumnarae.core.settings_store import SettingsStore
@@ -50,7 +50,8 @@ class AppLayout:
         self.display = display
         store = display.store if display else SettingsStore(None)
         self.auto_lock = AutoLock(store, self.lock_database)
-        self.search = GlobalSearch(students.database, store, self.open_search_result)
+        self.search = GlobalSearch(students.database, store, self.open_search_result, self.open_search_page)
+        self.search_page = SearchPage(self.search.repository, self.open_search_result)
         self.counselor_name = counselor_name
         self.on_header_change = on_header_change
         self.school = SchoolSettingsRepository(students.database)
@@ -114,6 +115,7 @@ class AppLayout:
                                           is_active=lambda: self.active_page == 'home',
                                           on_open_schedule=self.open_schedule, on_open_linked=self.open_linked_schedule)
                 self.home_view.build(self.counselor_name)
+            self.panels['search'] = ui.column().classes('w-full')
             self.panels['students'] = ui.column().classes('w-full')
             self.panels['counseling'] = ui.column().classes('w-full')
             self.panels['groups'] = ui.column().classes('w-full')
@@ -126,7 +128,7 @@ class AppLayout:
             self.transcripts.panel = self.panels['transcripts']
             self.panels['statistics'] = ui.column().classes('w-full')
             for name, panel in self.panels.items():
-                if name not in ('home', 'settings', 'statistics', 'calendar'):
+                if name not in ('home', 'settings', 'statistics', 'calendar', 'search'):
                     panel.classes('scrollable-card-page')
         self.navigate('home')
         with content:
@@ -151,6 +153,9 @@ class AppLayout:
         try:
             self.active_page = 'locked'
             self.search.lock()
+            if self.search_page.active:
+                self.search_page.lock()
+            self.panels['search'].clear()
             self.panels['settings'].clear()
             await self.clear_transcripts()
             self.calendar_window.stop()
@@ -218,6 +223,13 @@ class AppLayout:
             ui.notify(str(error), type='negative')
         finally:
             self.refreshing_students = False
+
+    def open_search_page(self, query, scopes):
+        if self.active_page == 'locked' or self.students.database.is_locked:
+            return
+        self.navigate('search')
+        with self.panels['search']:
+            self.search_page.build(scopes, query)
 
     def navigate(self, page: str) -> None:
         """최초 진입 시 생성한 화면을 유지하며 전환한다."""
@@ -291,6 +303,9 @@ class AppLayout:
             with self.panels['statistics']:
                 self.statistics_view = StatisticsView(self.reporting, self.display)
                 self.statistics_view.build()
+        if self.active_page == 'search':
+            self.search_page.deactivate()
+            self.panels['search'].clear()
         previous_page = self.active_page
         self.active_page = page
         self.home_view.update_widgets()
