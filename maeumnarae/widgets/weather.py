@@ -51,7 +51,7 @@ body.body--dark .weather-md3, body.body--dark .home-widget[data-kind="weather"] 
     --weather-muted: #b8c5d6;
 }
 .home-widget[data-kind="weather"].q-card {
-    border-radius: 28px; box-shadow: none; border: 1px solid transparent;
+    border-radius: 28px; border: 1px solid transparent;
 }
 .weather-md3 { width: 100%; gap: 12px; container-type: inline-size; }
 .weather-location { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 500; }

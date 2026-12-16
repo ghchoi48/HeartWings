@@ -135,11 +135,15 @@ class StudentEnrollment(StudentEnrollmentInput, AuthoredRecord):
     updated_at: datetime
 
 
+StudentRiskGroup = Literal['위험군', '고위험군', '관심군(일반)', '관심군(우선)']
+
+
 class StudentInput(EnrollmentState):
     """학생 기본 정보와 한 학년도의 학적. 번호는 선택 사항이다."""
 
     name: str = Field(min_length=1, max_length=100)
     school_year: int = Field(default_factory=current_school_year, ge=1900, le=9999)
+    risk_group: StudentRiskGroup | None = None
     nickname: str | None = Field(default='', max_length=100)
     gender: Literal['남', '여', '기타'] | None = None
     student_number: str | None = Field(default=None, min_length=1, max_length=50)

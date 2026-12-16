@@ -240,18 +240,28 @@ def _binding(info):
     return (info.db_id, info.generation, info.revision, info.recovery_slot_id, info.digest)
 
 
-def _bound_database(path, dek, info):
+def _bound_database(path, dek, info, *, live_slots=None):
     db = Database._from_dek(dek, path)
     db._binding = _binding(info)
-    db._connect().close()
+    if live_slots is None:
+        # 백업 및 키 교체 중인 후보 파일은 검증만 하고 변경하지 않는다.
+        db._connect().close()
+        return db
+    db._slot_file = live_slots
+    with closing(db._connect(allow_upgrade=True)) as con:
+        _integrity(con)
+        version = con.execute('PRAGMA user_version').fetchone()[0]
+    if version < SCHEMA_VERSION:
+        db.initialize()
+        db._connect().close()
     return db
 
 
-def _open_pair(path, data, password, *, recovery=False):
+def _open_pair(path, data, password, *, recovery=False, live_slots=None):
     info = km.inspect_key_file(data)
     unlock = km.unlock_recovery if recovery else km.unlock_password
     dek = unlock(data, password, db_id=info.db_id, generation=info.generation)
-    return _bound_database(path, dek, info)
+    return _bound_database(path, dek, info, live_slots=live_slots)
 
 
 def issue_recovery_material(password):
@@ -506,9 +516,8 @@ def _open_live_database(password, path, *, create=False, school=None, onboarding
                 from maeumnarae.core.slot_management import resume_slot_update
                 db = resume_slot_update(path, password, recovery=recovery)
             elif slots_path(path).exists():
-                db = _open_pair(path, km.read_key_file(slots_path(path)), password, recovery=recovery)
-                with db.session() as connection:
-                    _integrity(connection)
+                slots = slots_path(path)
+                db = _open_pair(path, km.read_key_file(slots), password, recovery=recovery, live_slots=slots)
             else:
                 if not create or recovery or _archive(path).exists():
                     raise DatabaseError(_INVALID)

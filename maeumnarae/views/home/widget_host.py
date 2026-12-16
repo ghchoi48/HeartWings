@@ -58,7 +58,7 @@ class WidgetCard:
         with ui.element('div').classes('grid-stack-item').props(f'data-instance={context.instance_id}') as self.element:
             self.element.props(f'data-min-w={definition.min_size[0]} data-min-h={definition.min_size[1]} '
                                f'data-max-w={definition.max_size[0]} data-max-h={definition.max_size[1]}')
-            with ui.card().classes('grid-stack-item-content home-widget rounded-2xl shadow-sm p-3 gap-2').props(
+            with ui.card().classes('grid-stack-item-content home-widget rounded-2xl p-3 gap-2').props(
                     f'data-kind={definition.kind}'):
                 with ui.row().classes('home-widget-header w-full items-center flex-nowrap gap-1'):
                     with ui.element('span').classes('home-edit-control home-drag-handle').props(

@@ -133,7 +133,7 @@ class CounselingView:
         with ui.column().classes('w-full gap-5 p-4 md:p-8'):
             self.student_heading = ui.label('학생 관리에서 상담 대상 학생을 선택해 주세요.').classes('text-xl font-bold')
             with ui.element('div').classes('w-full grid grid-cols-1 lg:grid-cols-[3fr_7fr] items-start gap-6'):
-                with ui.card().classes('w-full min-w-0 rounded-2xl shadow-sm p-5'):
+                with ui.card().classes('w-full min-w-0 rounded-2xl p-5'):
                     with ui.row().classes('w-full items-center justify-between'):
                         ui.label('상담 사례 목록').classes('text-lg font-bold')
                         with ui.row().classes('items-center gap-2'):
@@ -149,7 +149,7 @@ class CounselingView:
                         self.add = ui.button('새 상담 일지', icon='edit_note', on_click=lambda: self.open_editor())
                         self.add.disable()
                     self.logs.build()
-                with ui.card().classes('w-full min-w-0 rounded-2xl shadow-sm p-5'):
+                with ui.card().classes('w-full min-w-0 rounded-2xl p-5'):
                     with ui.row().classes('w-full items-center'):
                         self.intake_interview = ui.button('접수 면접', icon='assignment_ind',
                                                         on_click=lambda: self.open_case_editor(self.selected_case, 'intake_html')).props('outline')

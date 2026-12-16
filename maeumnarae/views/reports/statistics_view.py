@@ -38,7 +38,7 @@ class StatisticsView:
         today = today_kst()
         with ui.column().classes('w-full max-w-7xl mx-auto gap-5 p-4 md:p-8'):
             ui.label('상담 통계').classes('text-3xl font-bold text-slate-800')
-            with ui.card().classes('w-full rounded-2xl shadow-sm p-5'):
+            with ui.card().classes('w-full rounded-2xl p-5'):
                 with ui.row().classes('w-full items-end'):
                     self.start = ui.date_input('통계 시작일', value=str(today.replace(day=1))).props('outlined')
                     self.end = ui.date_input('통계 종료일', value=str(today)).props('outlined')
@@ -123,7 +123,7 @@ class StatisticsView:
                     ('상담 학생 (중복 제외)', f'{report.students}명', 'groups'),
                     ('완료 상담 시간', f'{report.minutes:,}분', 'schedule'),
                 ]:
-                    with ui.card().classes('min-w-0 p-5 rounded-2xl shadow-sm xl:col-span-3 gap-3'):
+                    with ui.card().classes('min-w-0 p-5 rounded-2xl xl:col-span-3 gap-3'):
                         with ui.row().classes('w-full items-center justify-between'):
                             ui.label(label).classes('text-sm text-slate-500')
                             ui.icon(icon).classes('text-primary text-xl')
@@ -133,10 +133,10 @@ class StatisticsView:
                     ('월별 상담 건수', report.months, 'xl:col-span-8'),
                     ('학년별 상담 건수', report.grades, 'xl:col-span-4'),
                 ]:
-                    with ui.card().classes(f'min-w-0 w-full p-5 rounded-2xl shadow-sm gap-3 {span}'):
+                    with ui.card().classes(f'min-w-0 w-full p-5 rounded-2xl gap-3 {span}'):
                         ui.label(title).classes('text-lg font-bold')
                         self.render_buckets(buckets, horizontal=title == '유형별 상담 건수')
-                with ui.card().classes('min-w-0 w-full p-5 rounded-2xl shadow-sm gap-3 md:col-span-2 xl:col-span-12'):
+                with ui.card().classes('min-w-0 w-full p-5 rounded-2xl gap-3 md:col-span-2 xl:col-span-12'):
                     with ui.row().classes('w-full items-center justify-between flex-nowrap gap-3'):
                         ui.label('상담 분야별 상담 건수').classes('text-base md:text-lg font-bold min-w-0')
                         selector = ui.select(['개인상담', '학부모상담', '집단상담', '자문'],

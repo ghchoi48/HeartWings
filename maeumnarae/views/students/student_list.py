@@ -26,7 +26,7 @@ class StudentList:
               special_education_filter: bool = False,
               on_add: Callable[[], Awaitable[None] | None] | None = None) -> None:
         """현재 컨테이너에 목록 카드를 만들고 기본적으로 최초 조회를 예약한다."""
-        with ui.card().classes('w-full h-full min-w-0 rounded-2xl shadow-sm p-5'):
+        with ui.card().classes('w-full h-full min-w-0 rounded-2xl p-5'):
             with ui.row().classes('w-full items-center justify-between'):
                 ui.label('학생 목록').classes('text-xl font-bold')
                 if on_add is not None:

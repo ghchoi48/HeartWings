@@ -296,6 +296,9 @@ def read_legacy_partial(source, kind):
         if has_audio != (('table', 'transcript_audio') in objects):
             raise DatabaseError('녹음 백업 구조가 올바르지 않습니다.')
         data = json.loads(rows[0][5], object_pairs_hook=_unique_object)
+        if rows[0][2] < 10 and kind == 'counseling_school':
+            for student in data['students']:
+                student.append(None)
         if rows[0][2] == 6 and kind == 'counseling_school':
             for transcript in data.get('transcripts', []):
                 transcript.append(transcript[2])

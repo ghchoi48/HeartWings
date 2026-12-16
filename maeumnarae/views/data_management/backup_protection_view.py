@@ -24,7 +24,7 @@ class BackupProtectionView:
             return
         container = ui.card() if framed else ui.column()
         with container.classes('w-full gap-3').classes(
-            'p-5 md:p-6 rounded-xl border border-slate-200 shadow-none' if framed else ''
+            'p-5 md:p-6 rounded-xl border border-slate-200' if framed else ''
         ):
             self.check_view = BackupRestoreView(self.database, 'full', self.is_busy, self.set_busy,
                                                 on_change=self.refresh, check_only=True)

@@ -31,6 +31,7 @@ from maeumnarae.views.shell.update_notification import StartupUpdateCheck
 def register_page(path: Path, *, native_window: bool = False, keyslots: bool = True) -> None:
     """페이지마다 비밀번호를 입력받는다. 전역으로 잠금 해제된 저장소를 공유하지 않는다."""
     register_fonts()
+    ui.card.default_classes('shadow-md')
 
     cursor_dir = Path(__file__).resolve().parent.parent / 'resources' / 'cursors'
     app.add_static_files('/app-cursors', str(cursor_dir))
@@ -58,6 +59,10 @@ def register_page(path: Path, *, native_window: bool = False, keyslots: bool = T
         first_run = is_new_target(path)
         ui.colors(primary=DEFAULT_PRIMARY, secondary='#64748b')
         ui.add_css('''
+            /* WKWebView에서도 Tailwind shadow-md와 같은 값을 직접 적용한다. */
+            .q-card.nicegui-card.shadow-md {
+                box-shadow: 0 4px 6px -1px rgba(0, 0, 0, .1), 0 2px 4px -2px rgba(0, 0, 0, .1);
+            }
             .app-calendar {
                 --fc-breezy-primary: var(--q-primary);
                 --fc-breezy-primary-over: var(--q-primary);
@@ -134,7 +139,7 @@ def register_page(path: Path, *, native_window: bool = False, keyslots: bool = T
                 overflow-y: auto;
                 flex-wrap: nowrap;
             }
-            .scrollable-card-page .nicegui-card:not(.transcript-content-card),
+            .scrollable-card-page .nicegui-card:not(.transcript-content-card, .student-profile-card),
             .scrollable-card-page .transcript-content-scroll {
                 /* 내용과 함께 움직이는 배경이 스크롤 끝에 닿은 쪽의 그림자를 가린다. */
                 background-image:
@@ -152,6 +157,37 @@ def register_page(path: Path, *, native_window: bool = False, keyslots: bool = T
                 --scroll-shadow: rgb(203 213 225 / 20%);
             }
             .scrollable-card-page .nicegui-card > * { flex-shrink: 0; }
+            .scrollable-card-page .student-profile-card {
+                position: relative;
+                isolation: isolate;
+                overflow: hidden;
+                padding: 0;
+            }
+            .scrollable-card-page .student-profile-card > .student-profile-scroll {
+                flex: 1 1 auto;
+                min-height: 0;
+                overflow-y: auto;
+                isolation: isolate;
+            }
+            .student-profile-card::before,
+            .student-profile-card::after {
+                content: '';
+                position: absolute;
+                inset-inline: 0;
+                height: 10px;
+                z-index: 1;
+                pointer-events: none;
+            }
+            .student-profile-card::before {
+                top: 0;
+                background: linear-gradient(to bottom, var(--scroll-shadow), transparent);
+                opacity: var(--profile-shadow-top, 0);
+            }
+            .student-profile-card::after {
+                bottom: 0;
+                background: linear-gradient(to top, var(--scroll-shadow), transparent);
+                opacity: var(--profile-shadow-bottom, 0);
+            }
             .scrollable-card-page .transcript-content-card > .transcript-review {
                 flex-shrink: 1;
             }
@@ -217,6 +253,34 @@ def register_page(path: Path, *, native_window: bool = False, keyslots: bool = T
             .q-dialog__backdrop {
                 -webkit-backdrop-filter: blur(4px);
                 backdrop-filter: blur(4px);
+            }
+
+            .global-search-dialog .q-dialog__backdrop {
+                background: transparent;
+                -webkit-backdrop-filter: none;
+                backdrop-filter: none;
+            }
+            .global-search-dialog .q-dialog__inner {
+                bottom: 0;
+                align-items: flex-start;
+                overflow: hidden;
+                padding: 0 12px 16px;
+            }
+            .global-search-dialog .q-dialog__inner > .global-search-panel {
+                width: 42rem;
+                max-width: 100%;
+                max-height: min(80vh, 100%);
+                overflow: hidden;
+                padding: 0;
+                gap: 0;
+                border-radius: 0 0 14px 14px;
+            }
+            @media (prefers-reduced-motion: no-preference) {
+                .global-search-panel { animation: search-slide-down 220ms ease-out; }
+                @keyframes search-slide-down {
+                    from { transform: translateY(-100%); }
+                    to { transform: translateY(0); }
+                }
             }
 
             /* 라이트 모드 */

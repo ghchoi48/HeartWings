@@ -90,7 +90,7 @@ class OnboardingView:
             self.progress = ui.label().classes('text-sm font-semibold text-primary')
             self.panels = ui.tab_panels(value=self.step, animated=True, keep_alive=True).props(
                 'transition-prev=slide-right transition-next=slide-left'
-            ).classes('w-full rounded-2xl shadow-sm')
+            ).classes('w-full rounded-2xl')
             with self.panels:
                 with ui.tab_panel('password'):
                     ui.icon('lock_outline', size='40px').classes('text-primary')

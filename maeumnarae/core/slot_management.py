@@ -32,13 +32,12 @@ def resume_slot_update(path, credential, *, recovery=False):
         if not source.is_file():
             continue
         try:
-            db = live._open_pair(path, km.read_key_file(source), credential, recovery=recovery)
+            db = live._open_pair(path, km.read_key_file(source), credential, recovery=recovery, live_slots=source)
         except (km.KeyManagerError, DatabaseOpenError):
             continue
-        with db.session() as con:
-            live._integrity(con)
         if source == staged:
             live._move(staged, current, replace=True)
+            db._slot_file = current
         else:
             staged.unlink()
             live._sync_dir(path.parent)

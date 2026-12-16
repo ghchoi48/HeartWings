@@ -85,7 +85,7 @@ class BackupHistoryView:
     def build(self, *, framed=True):
         container = ui.card() if framed else ui.column()
         with container.classes('w-full gap-4').classes(
-            'p-5 md:p-6 rounded-xl border border-slate-200 shadow-none' if framed else ''
+            'p-5 md:p-6 rounded-xl border border-slate-200' if framed else ''
         ):
             with ui.row().classes('w-full items-center justify-between gap-2'):
                 ui.label('이 컴퓨터에 보관된 백업').classes('text-lg font-semibold')

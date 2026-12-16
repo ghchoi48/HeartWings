@@ -59,7 +59,7 @@ class EducationEventView:
         with ui.column().classes('w-full gap-5 p-4 md:p-8'):
             ui.label('교육/행사').classes('text-3xl font-bold text-slate-800')
             with ui.element('div').classes('w-full grid grid-cols-1 lg:grid-cols-[2fr_3fr] items-start gap-6'):
-                with ui.card().classes('w-full min-w-0 rounded-2xl shadow-sm p-5'):
+                with ui.card().classes('w-full min-w-0 rounded-2xl p-5'):
                     with ui.row().classes('w-full items-center justify-between'):
                         ui.label('교육/행사 목록').classes('text-xl font-bold')
                         with ui.row().classes('items-center gap-2'):
@@ -93,7 +93,7 @@ class EducationEventView:
                     self.table.on('delete_event', self.delete_event)
                     self.table.on('print_event', self.print_event)
                     self.list_message = ui.label().classes('text-sm text-red-700')
-                with ui.card().classes('w-full min-w-0 rounded-2xl shadow-sm p-6 gap-4'):
+                with ui.card().classes('w-full min-w-0 rounded-2xl p-6 gap-4'):
                     ui.label('교육/행사 일지').classes('text-xl font-bold')
                     ui.separator()
                     self.detail_message = ui.label('왼쪽 목록에서 교육/행사를 선택해 주세요.').classes('text-slate-500')

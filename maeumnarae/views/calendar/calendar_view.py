@@ -82,7 +82,7 @@ class CalendarView:
 
     def build(self) -> None:
         with ui.column().classes('w-full gap-5 p-4 md:p-8'):
-            with ui.card().classes('w-full min-w-0 rounded-2xl p-5 shadow-sm'):
+            with ui.card().classes('w-full min-w-0 rounded-2xl p-5'):
                 with ui.row().classes('w-full items-center gap-2'):
                     self.previous_button = ui.button('이전 달', icon='chevron_left').props('flat dense')
                     self.heading = month_picker(lambda: self.anchor, self.go_to_month, heading_classes='text-xl font-bold')

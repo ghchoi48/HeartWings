@@ -10,7 +10,9 @@ from unittest.mock import Mock, patch
 from nicegui import Client, run, ui
 
 from maeumnarae.core import live_database as live, key_manager as km
-from maeumnarae.core.database import Database, DatabaseError
+from maeumnarae.core.database import Database, DatabaseError, SCHEMA_VERSION
+from maeumnarae.core.models import StudentInput
+from maeumnarae.repositories.students.student_repo import StudentRepository
 from maeumnarae.services.data_management import backup_files as files, independent_backup as backup
 from maeumnarae.services.data_management.backup_io import BackupCancelled, BackupOperation
 from maeumnarae.services.data_management.partial_backup import create_partial_backup
@@ -256,7 +258,7 @@ class RestoreTests(TestCase):
     def test_historical_full_projections(self):
         # Synthetic historical column sets, not archived installer binaries.
         from maeumnarae.services.data_management.partial_backup import COLUMNS
-        for version in range(1, 9):
+        for version in range(1, 10):
             with self.subTest(version=version):
                 path = self.root / f'legacy-{version}.db'
                 db = Database(self.password, path)
@@ -273,7 +275,9 @@ class RestoreTests(TestCase):
                             omit.add('attendance')
                         if version < 3 and table == 'students':
                             omit.add('status')
-                        if table == 'transcripts':
+                        if table == 'students':
+                            omit.add('risk_group')
+                        if version < 9 and table == 'transcripts':
                             omit.update(('special_log_id', 'group_log_id', 'consultation_id'))
                             if version == 6:
                                 omit.add('title')
@@ -287,7 +291,7 @@ class RestoreTests(TestCase):
                 plan = files.prepare_restore(self.source, path, self.password)
                 try:
                     with plan.candidate.session() as con:
-                        self.assertEqual(con.execute('PRAGMA user_version').fetchone()[0], 9)
+                        self.assertEqual(con.execute('PRAGMA user_version').fetchone()[0], SCHEMA_VERSION)
                         titles = [r[0] for r in con.execute('SELECT title FROM transcripts')]
                         self.assertEqual(titles, [] if version < 6 else ['test.wav' if version == 6 else 'source audio'])
                 finally:
@@ -312,17 +316,19 @@ class RestoreTests(TestCase):
 
     def test_historical_partial(self):
         original = self.make('counseling_school', 2).read_bytes()
-        for version in range(5, 9):
+        for version in range(5, 10):
             with self.subTest(version=version):
                 path = self.root / f'partial-{version}.db'
                 path.write_bytes(original)
                 db = Database(self.password, path)
                 with db.session(write=True) as con:
                     data = json.loads(con.execute('SELECT payload FROM partial_backup').fetchone()[0])
+                    for student in data['students']:
+                        student.pop()
                     if version == 5:
                         del data['transcripts'], data['transcript_audio']
                         con.execute('DROP TABLE transcript_audio')
-                    else:
+                    elif version < 9:
                         data['transcripts'][0] = data['transcripts'][0][:6 if version == 6 else 7]
                     con.execute('UPDATE partial_backup SET version=?,schema_version=?,payload=?',
                                 (1 if version == 5 else 2, version, json.dumps(data)))
@@ -332,6 +338,26 @@ class RestoreTests(TestCase):
                     with plan.candidate.session() as con:
                         titles = [r[0] for r in con.execute('SELECT title FROM transcripts')]
                         self.assertEqual(titles, [] if version == 5 else ['test.wav' if version == 6 else 'source audio'])
+                finally:
+                    plan.close()
+
+    def test_student_badge_in_current_and_previous_partial_backup(self):
+        StudentRepository(self.source).create(StudentInput(name='가람', grade=1, classroom='가', risk_group='관심군(우선)'))
+        path = self.make('counseling_school', 3)
+        for version, expected in [(SCHEMA_VERSION, '관심군(우선)'), (9, None)]:
+            if version == 9:
+                db = Database(self.password, path)
+                with db.session(write=True) as con:
+                    row = con.execute("SELECT payload FROM partial_rows WHERE table_name='students'").fetchone()
+                    con.execute("UPDATE partial_rows SET payload=? WHERE table_name='students'",
+                                (json.dumps(json.loads(row[0])[:-1]),))
+                    con.execute('UPDATE partial_backup SET schema_version=9')
+                db.lock()
+            with self.subTest(version=version):
+                plan = files.prepare_restore(self.source, path, self.password, expected_kind=None)
+                try:
+                    with plan.candidate.session() as con:
+                        self.assertEqual(con.execute('SELECT risk_group FROM students').fetchone()[0], expected)
                 finally:
                     plan.close()
 

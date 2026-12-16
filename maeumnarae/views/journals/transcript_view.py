@@ -93,8 +93,8 @@ class TranscriptView:
             # 목록과 본문이 세로로 쌓여도 고정된 화자 역할 아래에 발화가 보이도록 한다.
             with ui.element('div').classes('w-full grid grid-cols-1 lg:grid-cols-[2fr_3fr] items-start gap-6 '
                                            'max-lg:grid-rows-[minmax(8rem,1fr)_minmax(20rem,1fr)]'):
-                self.list_card = ui.card().classes('w-full min-w-0 rounded-2xl shadow-sm p-5')
-                self.details = ui.card().classes('transcript-content-card w-full min-w-0 rounded-2xl shadow-sm p-0')
+                self.list_card = ui.card().classes('w-full min-w-0 rounded-2xl p-5')
+                self.details = ui.card().classes('transcript-content-card w-full min-w-0 rounded-2xl p-0')
                 self.show_empty_details()
 
     def build(self):

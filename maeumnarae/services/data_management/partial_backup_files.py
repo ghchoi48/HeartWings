@@ -91,7 +91,7 @@ def read_rows(source, kind, operation, *, authenticated_metadata=None):
     if objects != allowed:
         raise DatabaseError('부분 백업 구조가 올바르지 않습니다.')
     rows = source.execute('SELECT * FROM partial_backup').fetchmany(2)
-    if len(rows) != 1 or tuple(rows[0][:4]) != (legacy.FORMAT, 3, SCHEMA_VERSION, kind):
+    if len(rows) != 1 or tuple(rows[0][:4]) not in {(legacy.FORMAT, 3, 9, kind), (legacy.FORMAT, 3, SCHEMA_VERSION, kind)}:
         raise DatabaseError('백업 종류 또는 버전이 맞지 않습니다.')
     metadata = dict(rows[0])
     manifest = json.loads(metadata['payload'], object_pairs_hook=legacy._unique_object)
@@ -118,6 +118,8 @@ def read_rows(source, kind, operation, *, authenticated_metadata=None):
                 raise DatabaseError('백업의 자료 순서가 올바르지 않습니다. 다른 파일을 선택해 주세요.')
             operation.check()
             row = json.loads(record[0], object_pairs_hook=legacy._unique_object)
+            if table == 'students' and metadata['schema_version'] < 10 and isinstance(row, list):
+                row.append(None)
             if (not isinstance(row, list) or len(row) != len(legacy._columns(table, kind))
                     or any(type(v) not in (str, int, float, bytes, type(None))
                            or (type(v) is float and not math.isfinite(v)) for v in row)):

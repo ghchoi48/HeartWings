@@ -14,7 +14,8 @@ from maeumnarae.core import key_manager
 from maeumnarae.core.models import SchoolSettings
 from maeumnarae.core.search_index import register_search_functions
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
+RISK_GROUP_COLUMN = "risk_group TEXT CHECK(risk_group IN ('위험군','고위험군','관심군(일반)','관심군(우선)'))"
 TRANSCRIPT_SCHEMA = (
     """CREATE TABLE transcripts (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -305,7 +306,8 @@ SCHEMA = (
         nickname TEXT NOT NULL DEFAULT '',
         student_contact TEXT NOT NULL DEFAULT '',
         school_year INTEGER NOT NULL DEFAULT {current_school_year()},
-        gender TEXT CHECK(gender IN ('남', '여', '기타'))
+        gender TEXT CHECK(gender IN ('남', '여', '기타')),
+        {RISK_GROUP_COLUMN}
     )""",
     """CREATE TABLE student_enrollments (
         student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
@@ -627,7 +629,7 @@ class Database:
     def is_locked(self):
         return (self._legacy_secret is None and self._dek is None) or self._generation != self._state.generation
 
-    def _connect(self):
+    def _connect(self, *, allow_upgrade: bool = False):
         """키 적용 직후 실제 페이지 읽기로 암호와 암호화 지원을 확인한다."""
         if (self._legacy_secret is None and self._dek is None) or self._generation != self._state.generation:
             raise DatabaseOpenError('DB가 잠겨 있습니다. 비밀번호를 입력해 다시 열어 주세요.')
@@ -665,9 +667,12 @@ class Database:
                 rows = connection.execute(
                     'SELECT id,db_id,generation,revision,recovery_slot,digest FROM hw_key_binding'
                 ).fetchmany(2)
-                if (rows != [(1, *self._binding)] or
-                        connection.execute('PRAGMA user_version').fetchone()[0] != SCHEMA_VERSION):
+                if rows != [(1, *self._binding)]:
                     raise DatabaseOpenError('보안 설정과 데이터가 일치하지 않습니다.')
+                version = connection.execute('PRAGMA user_version').fetchone()[0]
+                # 키 파일을 사용하는 DB는 v9부터 지원한다. 일반 세션은 항상 최신 버전만 연다.
+                if version != SCHEMA_VERSION and not (allow_upgrade and 9 <= version < SCHEMA_VERSION):
+                    raise DatabaseOpenError('지원하지 않는 DB 버전입니다. 프로그램 버전을 확인해 주세요.')
             connection.execute('PRAGMA foreign_keys = ON')
             connection.execute('PRAGMA temp_store = MEMORY')
             connection.row_factory = self.driver.Row
@@ -769,7 +774,7 @@ class Database:
     @contextmanager
     def _transaction(self, *, write: bool = False, rebuild_schema: bool = False):
         """잠금으로 보호된 세션 내부에서만 사용한다."""
-        connection = self._connect()
+        connection = self._connect(allow_upgrade=rebuild_schema)
         try:
             if rebuild_schema:
                 # 부모 테이블 재구성 시 자식 이력을 삭제하지 않는다. 커밋 전 전체 FK를 검사한다.
@@ -856,7 +861,11 @@ class Database:
             version = connection.execute('PRAGMA user_version').fetchone()[0]
             if prepare_version and 1 <= version <= SCHEMA_VERSION:
                 prepare_version(connection, version)
-            if version == SCHEMA_VERSION:
+            if 1 <= version < 10:
+                connection.execute(f'ALTER TABLE students ADD COLUMN {RISK_GROUP_COLUMN}')
+            if version in (9, SCHEMA_VERSION):
+                if version == 9:
+                    connection.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')
                 connection.execute(SCHOOL_CALENDAR_SCHEMA)
                 return
             if version in (6, 7, 8):

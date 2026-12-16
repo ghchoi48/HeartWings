@@ -1,12 +1,11 @@
 """잠금 해제된 클라이언트의 통합 검색 창과 검색 설정."""
 
-import asyncio
-
 from nicegui import run, ui
 
 from maeumnarae.core.database import DatabaseError
 from maeumnarae.core.search_index import SCOPES, SOURCES
 from maeumnarae.repositories.search_repo import MAX_QUERY, PAGE_SIZE, SearchRepository
+from maeumnarae.views.shared.search_fields import search_input
 from maeumnarae.views.shared.settings_card import settings_card
 
 
@@ -58,36 +57,38 @@ class GlobalSearch:
                 self.build_dialog()
         if not self.dialog.value:
             self.read_scopes()
-            self.status.text = self.prompt()
             self.dialog.open()
             self.revision = self.repository.database.shared_write_revision
             self.watcher.activate()
         self.query.run_method('focus')
 
-    def prompt(self):
-        return ('학생 이름, 기록 제목, 본문에서 찾을 단어를 입력하세요.' if self.scopes
-                else '설정의 통합 검색 탭에서 검색 대상을 선택해 주세요.')
-
     def build_dialog(self):
-        self.dialog = ui.dialog().props('aria-label="통합 검색"')
-        with self.dialog, ui.card().classes(
-            'global-search-panel w-[42rem] max-w-full max-h-[80vh] flex flex-col flex-nowrap gap-3 p-5 sm:p-6'
-        ) as panel:
-            with ui.row().classes('w-full items-center justify-between flex-nowrap'):
-                ui.label('통합 검색').classes('text-xl font-bold')
-                ui.button(icon='close', color=None, on_click=self.dialog.close).props('flat round dense aria-label="검색 닫기"')
-            self.query = ui.input(placeholder='이름, 제목 또는 본문 검색', on_change=lambda: self.lookup(debounce=True)).props(
-                f'autofocus outlined clearable autocomplete=off aria-label="검색어" maxlength={MAX_QUERY}'
-            ).classes('w-full')
+        self.dialog = ui.dialog().classes('global-search-dialog').props(
+            'aria-label="통합 검색" position=top transition-show=none transition-hide=fade transition-duration=120')
+        with self.dialog, ui.card().classes('global-search-panel flex flex-col flex-nowrap') as panel:
+            self.query = search_input(placeholder='이름, 제목 또는 본문 검색', on_change=self.lookup).props(
+                f'autofocus borderless clearable autocomplete=off aria-label="검색어" maxlength={MAX_QUERY}'
+            ).classes('w-full px-4 shrink-0')
             with self.query.add_slot('prepend'):
                 ui.icon('search')
-            self.status = ui.label().props('role=status aria-live=polite').classes('text-sm text-slate-600')
-            self.results = ui.list().classes('w-full min-h-0 overflow-y-auto')
-            with ui.row().classes('w-full items-center justify-end gap-2') as self.pager:
-                self.previous = ui.button('이전', on_click=lambda: self.lookup(self.offset - PAGE_SIZE)).props('flat dense')
-                self.next = ui.button('다음', on_click=lambda: self.lookup(self.offset + PAGE_SIZE)).props('flat dense')
-            self.pager.set_visibility(False)
+            with ui.column().classes('w-full min-h-0 gap-2 px-2 pb-2') as self.output:
+                self.status = ui.label().props('role=status aria-live=polite').classes('text-sm text-slate-600 px-3')
+                self.results = ui.list().classes('w-full min-h-0 overflow-y-auto')
+                with ui.row().classes('w-full items-center justify-end gap-2') as self.pager:
+                    self.previous = ui.button('이전', on_click=lambda: self.lookup(self.offset - PAGE_SIZE)).props('flat dense')
+                    self.next = ui.button('다음', on_click=lambda: self.lookup(self.offset + PAGE_SIZE)).props('flat dense')
+                self.pager.set_visibility(False)
+            self.output.set_visibility(False)
             self.watcher = ui.timer(1, self.refresh_if_changed, active=False)
+        panel.on('vnodeMounted', js_handler='''({el: panel}) => {
+            const header = document.querySelector('.q-header');
+            const inner = panel.closest('.q-dialog__inner');
+            const align = () => inner.style.top = header.getBoundingClientRect().bottom + 'px';
+            align();
+            panel.headerObserver = new ResizeObserver(align);
+            panel.headerObserver.observe(header);
+        }''')
+        panel.on('vnodeBeforeUnmount', js_handler='({el: panel}) => panel.headerObserver?.disconnect()')
         panel.on('keydown', js_handler='''event => {
             if (event.isComposing || event.ctrlKey || event.altKey || event.metaKey) return;
             const panel = event.currentTarget;
@@ -111,6 +112,7 @@ class GlobalSearch:
         self.watcher.deactivate()
         self.results.clear()
         self.query.value = ''
+        self.output.set_visibility(False)
         self.status.text = ''
         self.pager.set_visibility(False)
 
@@ -137,7 +139,7 @@ class GlobalSearch:
             hits = self.repository.search(query, scopes, offset=offset, limit=PAGE_SIZE + 1)
             return hits, database.shared_write_revision
 
-    async def lookup(self, offset=0, *, debounce=False):
+    async def lookup(self, offset=0):
         if not self.current(self.ticket):
             return
         self.ticket += 1
@@ -145,14 +147,14 @@ class GlobalSearch:
         query = (self.query.value or '').strip()
         self.results.clear()
         self.pager.set_visibility(False)
-        if not query or not self.scopes:
-            self.status.text = self.prompt()
+        self.output.set_visibility(bool(query))
+        if not query:
+            self.status.text = ''
+            return
+        if not self.scopes:
+            self.status.text = '설정의 통합 검색 탭에서 검색 대상을 선택해 주세요.'
             return
         self.status.text = '검색 중…'
-        if debounce:
-            await asyncio.sleep(0.2)
-            if not self.current(ticket):
-                return
         try:
             found = await run.io_bound(self.read_page, query, self.scopes, offset)
         except (DatabaseError, ValueError) as error:

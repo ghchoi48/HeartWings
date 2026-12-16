@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from nicegui import ui
 
 
-_CARD_SHELL = 'w-full min-w-0 rounded-2xl border border-slate-200 shadow-sm bg-white p-0 overflow-hidden'
+_CARD_SHELL = 'w-full min-w-0 rounded-2xl border border-slate-200 bg-white p-0 overflow-hidden'
 _CARD_HEADER = 'p-6 text-slate-800 font-semibold'
 
 
@@ -38,7 +38,7 @@ def settings_card(title: str, icon: str, description: str,
                     yield expansion
         return
     with ui.card().classes(
-        'w-full min-w-0 rounded-2xl border border-slate-200 shadow-sm bg-white p-6 gap-5'
+        'w-full min-w-0 rounded-2xl border border-slate-200 bg-white p-6 gap-5'
     ):
         with ui.row().classes('w-full items-start justify-between gap-3'):
             with ui.row().classes('items-center gap-3'):

@@ -146,7 +146,7 @@ def build_database_settings(database: Database, on_roster_import=None, *,
             full_view.open_restore_button.move(history.header_actions)
             protection.build(compact=True)
             protection.check_view.open_restore_button.move(history.header_actions, target_index=2)
-        with ui.card().classes('db-danger-card w-full min-w-0 rounded-2xl border shadow-sm p-0 overflow-hidden'):
+        with ui.card().classes('db-danger-card w-full min-w-0 rounded-2xl border p-0 overflow-hidden'):
             with ui.expansion('데이터 초기화', icon='warning_amber',
                               caption='주의: 데이터가 삭제됩니다. 필요한 데이터를 백업한 뒤 진행하세요.').classes('w-full').props(
                                   'header-class="db-danger-header p-6 font-semibold"'):

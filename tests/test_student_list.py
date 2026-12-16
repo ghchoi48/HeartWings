@@ -87,6 +87,33 @@ class StudentListTest(IsolatedAsyncioTestCase):
         await listing._select_student(SimpleNamespace(args=row['id']))
         self.assertEqual(view.selected, self.target)
 
+    async def test_profile_badge_after_upgrade_edit_and_clear(self):
+        folder = self.enterContext(TemporaryDirectory())
+        db = Database('test', Path(folder) / 'profile.db')
+        db.initialize()
+        repo = StudentRepository(db)
+        original = StudentInput(name='가람', nickname='별빛', gender='여', grade=2, classroom='나')
+        student_id = repo.create(original).id
+        with db.session(write=True) as con:
+            con.execute('ALTER TABLE students DROP COLUMN risk_group')
+            con.execute('PRAGMA user_version=9')
+        db.initialize()
+        self.assertIsNone(repo.get(student_id).risk_group)
+        view = StudentView(repo, CounselingRepository(db))
+        with self.client.content, patch.object(ui, 'timer'):
+            view.build()
+        groups = {'위험군': 'orange', '고위험군': 'red', '관심군(일반)': 'orange', '관심군(우선)': 'red'}
+        for group in [*groups, None]:
+            with self.subTest(group=group):
+                repo.update(student_id, StudentInput(**dict(original.model_dump(), risk_group=group)))
+                await view.load_profile(student_id)
+                self.assertEqual(view.selected.risk_group, group)
+                labels = {e.text: e for e in self.client.elements.values() if isinstance(e, ui.label)}
+                self.assertTrue({'별빛', '여'} <= labels.keys())
+                self.assertEqual(labels.keys() & groups.keys(), {group} if group else set())
+                if group:
+                    self.assertIn(f'bg-{groups[group]}-100', labels[group].classes)
+
     async def test_filter_and_late_second_batch(self):
         listing = StudentList(self.repo)
         with self.client.content:

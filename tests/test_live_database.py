@@ -9,7 +9,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from maeumnarae.core import live_database as live, slot_management
-from maeumnarae.core.database import DatabaseError
+from maeumnarae.core.database import DatabaseError, SCHEMA_VERSION
+from maeumnarae.core.models import StudentInput
+from maeumnarae.repositories.students.student_repo import StudentRepository
+from maeumnarae.services.data_management.database_maintenance import initialize_app_database
 from maeumnarae import cli
 
 
@@ -24,6 +27,51 @@ class LiveDatabaseTests(unittest.TestCase):
         db = live.open_live_database(self.password, self.path, **kwargs)
         self.addCleanup(db.lock)
         return db
+
+    def make_v9(self):
+        db = self.open(create=True)
+        student = StudentRepository(db).create(StudentInput(name='가람', grade=2, classroom='나', notes='기존 메모'))
+        with db.session(write=True) as con:
+            con.execute('ALTER TABLE students DROP COLUMN risk_group')
+            con.execute('PRAGMA user_version=9')
+        with self.assertRaises(DatabaseError), db.session():
+            pass
+        db.lock()
+        return student
+
+    def test_upgrade_bound_v9_on_unlock(self):
+        student = self.make_v9()
+        slots = live.slots_path(self.path).read_bytes()
+        db = self.open(legacy=True, initialize=initialize_app_database)
+        self.assertEqual(StudentRepository(db).get(student.id), student)
+        with db.session() as con:
+            self.assertEqual(con.execute('PRAGMA user_version').fetchone()[0], SCHEMA_VERSION)
+            self.assertIsNone(con.execute('SELECT risk_group FROM students').fetchone()[0])
+            self.assertEqual(con.execute('SELECT count(*) FROM student_enrollments').fetchone()[0], 1)
+        db.lock()
+        self.assertEqual(StudentRepository(self.open()).get(student.id), student)
+        self.assertEqual(live.slots_path(self.path).read_bytes(), slots)
+
+    def test_v9_upgrade_rolls_back_and_retries_without_app_callback(self):
+        student = self.make_v9()
+        before = self.path.read_bytes()
+        # 학생 테이블 변경 이후에 실패해도 버전과 열 변경은 함께 롤백되어야 한다.
+        with patch('maeumnarae.core.database.SCHOOL_CALENDAR_SCHEMA', 'INVALID SQL'):
+            with self.assertRaises(DatabaseError):
+                self.open()
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(StudentRepository(self.open()).get(student.id), student)
+
+    def test_v9_upgrade_requires_matching_binding(self):
+        db = self.open(create=True)
+        with db.session(write=True) as con:
+            con.execute('UPDATE hw_key_binding SET revision=revision+1')
+            con.execute('PRAGMA user_version=9')
+        db.lock()
+        before = self.path.read_bytes()
+        with self.assertRaisesRegex(DatabaseError, '보안 설정과 데이터'):
+            self.open()
+        self.assertEqual(self.path.read_bytes(), before)
 
     def test_binding_checked_on_every_connection(self):
         db = self.open(create=True)

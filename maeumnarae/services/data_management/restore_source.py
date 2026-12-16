@@ -23,7 +23,7 @@ def _identify(con, context, size):
         fmt, payload, schema, kind = rows[0]
         if (fmt != partial.FORMAT or kind not in partial.KINDS or
                 type(payload) is not int or type(schema) is not int or
-                (payload, schema) not in {(1, 5), (3, SCHEMA_VERSION),
+                (payload, schema) not in {(1, 5), (3, 9), (3, SCHEMA_VERSION),
                                           *((2, i) for i in range(6, SCHEMA_VERSION + 1))} or
                 (payload < 3 and size > LEGACY_PARTIAL_BYTES)):
             raise DatabaseError(container.INVALID)
@@ -79,6 +79,8 @@ def full_columns(version):
         del columns['transcripts'], columns['transcript_audio']
     elif version < 9:
         columns['transcripts'] = columns['transcripts'][:6 if version == 6 else 7]
+    if version < 10:
+        columns['students'] = tuple(c for c in columns['students'] if c != 'risk_group')
     if version <= 2:
         columns['students'] = tuple(c for c in columns['students'] if c != 'status')
     if version == 1:
