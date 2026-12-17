@@ -65,6 +65,7 @@
 !/packaging/macos-dmg.applescript
 !/packaging/release_sources.py
 !/packaging/verify_certifi.py
+!/packaging/llama_vulkan.py
 
 /requirements/*
 !/requirements/base.txt

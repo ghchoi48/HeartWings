@@ -56,7 +56,11 @@ source .venv/bin/activate
 
 ### 로컬 언어 모델
 
-[requirements/base.txt](requirements/base.txt)는 llama-cpp-python의 공식 CPU wheel 목록을 참조합니다. Windows x64에서 0.3.35 배포본으로 검증했습니다. 호환 wheel이 없는 환경에서는 C++ 컴파일러와 CMake가 필요합니다. 실행 모듈을 갱신할 때는 [PyInstaller 설정](packaging/maeumnarae.spec)과 [라이선스 고지](resources/licenses/manifest.json)를 함께 확인하세요.
+**설정 → AI → 언어 모델(LLM) → 언어 모델 가속**에서 자동(권장), GPU, CPU를 선택합니다. 자동은 GPU 사용이 불가능하거나 모델 로딩·생성 도중 가속 오류가 나면 CPU로 전환합니다. GPU를 직접 선택하면 실패 시 안내합니다. 설정은 음성 인식과 별개이며 채팅과 일지 초안에 함께 적용됩니다.
+
+- Apple Silicon에서는 [requirements/base.txt](requirements/base.txt)가 llama-cpp-python 0.3.35를 소스에서 빌드합니다. Xcode 명령줄 도구가 필요합니다. 이 버전의 macOS arm64 배포 wheel에서는 압축 해제 오류를 확인했습니다.
+- Windows x64와 Linux x86-64에서 소스 실행 시 의존성 설치 후 `python packaging/llama_vulkan.py`를 실행하면 가상환경에 Vulkan 모듈이 추가됩니다. 데스크톱 빌드 시에는 [PyInstaller 설정](packaging/maeumnarae.spec)에서 자동으로 준비합니다. [준비 스크립트](packaging/llama_vulkan.py)는 같은 버전의 공식 Vulkan wheel에서 SHA-256을 확인한 실행 모듈만 추출합니다. 처음 준비할 때 인터넷이 필요합니다. 그래픽 드라이버와 Vulkan 로더는 배포하지 않습니다.
+- 런타임을 갱신할 때는 Vulkan 모듈 버전과 검증값, [등록 코드](maeumnarae/services/system/llama_gpu.py), [라이선스 고지](resources/licenses/manifest.json)를 함께 확인하세요. 배포 전 GPU 사용 가능 환경에서 진행 표시와 실제 레이어 할당을 확인하고, Vulkan 로더가 없는 PC에서도 CPU 실행을 확인하세요.
 
 GGUF 가중치는 빌드에 포함하지 않습니다. **설정 → AI → 언어 모델(LLM)**에서 모델을 설치하면 [모델 목록](maeumnarae/services/language_models.py)에 고정된 버전의 파일과 라이선스를 받아 크기와 SHA-256을 확인합니다. 배포 전에는 일반 교무용 PC에서도 각 모델로 채팅과 초안 작성을 시험하세요. 가상 일지의 본문과 축어록을 사용해 화자와 사실관계를 확인하고, 생성 중지와 취소 시 원문이 그대로인지 확인합니다.
 

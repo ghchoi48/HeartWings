@@ -25,8 +25,10 @@ onnxruntime==1.28.0 ; sys_platform != 'darwin' or (platform_machine == 'arm64' a
 onnxruntime-ep-webgpu==0.6.0 ; sys_platform != 'darwin' or (platform_machine == 'arm64' and platform_release >= '23')
 kaldi-native-fbank==1.24.0 ; sys_platform != 'darwin' or (platform_machine == 'arm64' and platform_release >= '23')
 numpy>=2,<3
-# Official CPU wheels for local GGUF inference.
+# Keep the CPU runtime independent of the optional Vulkan loader.
+# Build Metal from source on Apple Silicon (broken upstream 0.3.35 macOS wheels).
 --find-links https://abetlen.github.io/llama-cpp-python/whl/cpu/llama-cpp-python/
-llama-cpp-python==0.3.35
+llama-cpp-python==0.3.35 ; sys_platform != 'darwin' or platform_machine != 'arm64'
+llama-cpp-python @ https://files.pythonhosted.org/packages/1a/71/5ecdad726b87527b361d9d95313c6591f27bb3fad79c9ab524ad4250b4c9/llama_cpp_python-0.3.35.tar.gz#sha256=1139dbb54509074b70893fab8554e3b079aa9f4d312058ce4018ef0019e3de12 ; sys_platform == 'darwin' and platform_machine == 'arm64'
 diskcache==5.6.4
 av==19.0.2

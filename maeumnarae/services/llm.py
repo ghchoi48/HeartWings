@@ -3,7 +3,9 @@
 from threading import Event
 from time import monotonic
 
-from maeumnarae.services.language_models import CONTEXT_SIZE, LanguageModelError, open_model, thinking_enabled
+from maeumnarae.services.language_models import (
+    CONTEXT_SIZE, GEMMA, GPU_UNAVAILABLE, LanguageModelError, open_model, selected_acceleration, thinking_enabled,
+)
 
 
 _CHAT = '당신은 학교 상담교사의 글쓰기 도우미입니다. 질문에 한국어로 간결하게 답하세요. 모르는 사실을 지어내지 마세요.'
@@ -22,18 +24,62 @@ _MAX_OUTPUT = 1024
 _THINK_BUDGET = 2048
 
 
-def _prompt(engine, system, text, history=(), *, thinking=False):
-    """Qwen3의 사고 블록을 열고, 비활성화된 경우 즉시 닫는다."""
-    def turn(role, content):
-        return f'<|im_start|>{role}\n{content.replace("<|", "＜|")}<|im_end|>\n'
+class _Qwen:
+    thought_end = '</think>'
+    closing = '\n</think>\n\n'
+    stop = ['<|im_end|>', '<|im_start|>', '<think>', thought_end]
 
-    prompt = turn('system', system)
-    for question, answer in history:
-        prompt += turn('user', question) + turn('assistant', answer)
-    prompt += turn('user', text) + '<|im_start|>assistant\n<think>\n'
-    if not thinking:
-        prompt += '\n</think>\n\n'
-    return engine.tokenize(prompt.encode(), add_bos=False, special=True)
+    @staticmethod
+    def prompt(engine, system, text, history=(), *, thinking=False):
+        """Qwen3의 사고 블록을 열고, 비활성화된 경우 즉시 닫는다."""
+        def turn(role, content):
+            return f'<|im_start|>{role}\n{content.replace("<|", "＜|")}<|im_end|>\n'
+
+        prompt = turn('system', system)
+        for question, answer in history:
+            prompt += turn('user', question) + turn('assistant', answer)
+        prompt += turn('user', text) + '<|im_start|>assistant\n<think>\n'
+        if not thinking:
+            prompt += '\n</think>\n\n'
+        return engine.tokenize(prompt.encode(), add_bos=False, special=True)
+
+
+class _Gemma:
+    thought_end = '<channel|>'
+    closing = '\n<channel|>'
+    stop = ['<turn|>', '<|turn>', '<|channel>', thought_end]
+
+    @staticmethod
+    def prompt(engine, system, text, history=(), *, thinking=False):
+        def control(value):
+            return engine.tokenize(value.encode(), add_bos=False, special=True)
+
+        tokens = control('<bos><|turn>system\n')
+        if thinking:
+            tokens.extend(control('<|think|>\n'))
+
+        def content(value):
+            # Gemma는 special=False여도 채널 구분자를 단일 토큰으로 인식한다.
+            value = value.replace('<|channel>', '＜|channel>').replace('<channel|>', '＜channel|>')
+            tokens.extend(engine.tokenize(value.encode(), add_bos=False, special=False))
+            tokens.extend(control('<turn|>\n'))
+
+        content(system)
+        for question, answer in history:
+            tokens.extend(control('<|turn>user\n'))
+            content(question)
+            tokens.extend(control('<|turn>model\n'))
+            content(answer)
+        tokens.extend(control('<|turn>user\n'))
+        content(text)
+        tokens.extend(control('<|turn>model\n'))
+        if thinking:
+            tokens.extend(control('<|channel>thought\n'))
+        return tokens
+
+
+def _format(model):
+    return _Gemma if model == GEMMA.name else _Qwen
 
 
 def _sections(engine, text, limit):
@@ -57,6 +103,7 @@ class Generation:
     def __init__(self, progress=None):
         self.cancelled = Event()
         self.progress = progress
+        self.device = None
         self.thinking = thinking_enabled()
         self.input_limit = CONTEXT_SIZE - _MAX_OUTPUT - (_THINK_BUDGET if self.thinking else 0)
 
@@ -64,12 +111,38 @@ class Generation:
         if self.cancelled.is_set():
             raise InterruptedError
 
-    def _think(self, engine, tokens, stage):
+    def _set_device(self, device):
+        self._check()
+        fallback = self.device == 'GPU' and device == 'CPU'
+        self.device = device
+        if self.progress:
+            self.progress('GPU 가속 실패 · CPU로 전환 중…' if fallback else f'{device} · 모델 준비 중…', '')
+
+    def _run(self, model, generate):
+        self._check()
+        self.device = None
+        mode = selected_acceleration()
+        try:
+            with open_model(model, acceleration=mode, on_device=self._set_device) as engine:
+                return generate(engine)
+        except InterruptedError:
+            raise
+        except (ValueError, RuntimeError, OSError, MemoryError):
+            self._check()
+            if self.device != 'GPU':
+                raise
+            if mode == 'gpu':
+                raise LanguageModelError(GPU_UNAVAILABLE) from None
+        # 연산 중 가속에 실패하면 부분 결과를 버리고 원래 입력으로 한 번만 재시도한다.
+        with open_model(model, acceleration='cpu', on_device=self._set_device) as engine:
+            return generate(engine)
+
+    def _think(self, engine, fmt, tokens, stage):
         # 추론은 토큰으로만 처리하고, 한도에 도달해도 최종 답변 공간을 남긴다.
         if self.progress:
             self.progress(f'{stage} 추론 중…', '')
-        end = engine.tokenize(b'</think>', add_bos=False, special=True)
-        closing = engine.tokenize(b'\n</think>\n\n', add_bos=False, special=True)
+        end = engine.tokenize(fmt.thought_end.encode(), add_bos=False, special=True)
+        closing = engine.tokenize(fmt.closing.encode(), add_bos=False, special=True)
         thought = []
         for token in engine.generate(tokens, temp=0.6, top_p=0.95, top_k=20, min_p=0.0):
             self._check()
@@ -83,8 +156,10 @@ class Generation:
                 break
         return tokens + thought + closing
 
-    def _complete(self, engine, tokens, stage, *, summary=False, temperature=0.0):
+    def _complete(self, engine, fmt, tokens, stage, *, summary=False, temperature=0.0):
         self._check()
+        if self.device:
+            stage = f'{self.device} · {stage}'
         if self.progress:
             self.progress(stage, '')
         # llama.cpp가 앞서 평가한 접두사를 재사용한다. 긴 입력을 읽는 중에도 중지할 수 있다.
@@ -95,14 +170,14 @@ class Generation:
             if self.progress:
                 self.progress(f'{stage} 입력 읽는 중 {(offset + engine.n_batch) / len(tokens):.0%}', '')
         if self.thinking:
-            tokens = self._think(engine, tokens, stage)
+            tokens = self._think(engine, fmt, tokens, stage)
             self._check()
         result = ''
         last_update = 0
         for chunk in engine.create_completion(
                 prompt=tokens, max_tokens=384 if summary else _MAX_OUTPUT, stream=True,
                 temperature=temperature, top_p=0.85, top_k=20, repeat_penalty=1.05,
-                stop=['<|im_end|>', '<|im_start|>', '<think>', '</think>']):
+                stop=fmt.stop):
             self._check()
             choice = chunk['choices'][0]
             result += choice['text']
@@ -119,37 +194,44 @@ class Generation:
     def chat(self, model, question, history):
         if not question.strip():
             raise LanguageModelError('메시지를 입력해 주세요.')
-        self._check()
-        with open_model(model) as engine:
+        fmt = _format(model)
+
+        def generate(engine):
             # 대화가 길어지면 가장 오래된 질문·답변 쌍부터 제외한다.
-            history = history[-6:]
+            recent = history[-6:]
             while True:
-                tokens = _prompt(engine, _CHAT, question, history, thinking=self.thinking)
+                tokens = fmt.prompt(engine, _CHAT, question, recent, thinking=self.thinking)
                 if len(tokens) <= self.input_limit:
-                    return self._complete(engine, tokens, '답변 작성 중…', temperature=0.5)
-                if not history:
+                    return self._complete(engine, fmt, tokens, '답변 작성 중…', temperature=0.5)
+                if not recent:
                     raise LanguageModelError('메시지가 너무 깁니다. 나누어 보내 주세요.')
-                history = history[1:]
+                recent = recent[1:]
+
+        return self._run(model, generate)
 
     def draft(self, model, kind, body, transcripts):
         parts = [f'[본문]\n{body.strip()}'] if body.strip() else []
         parts.extend(f'[축어록 {i}]\n{text.strip()}' for i, text in enumerate(transcripts, 1) if text.strip())
         if not parts:
             raise LanguageModelError('본문을 입력하거나 이 일지에 축어록을 연결해 주세요.')
-        self._check()
-        with open_model(model) as engine:
+        fmt = _format(model)
+
+        def generate(engine):
             source = '\n\n'.join(parts)
             while True:
                 self._check()
-                tokens = _prompt(engine, _RECORD.format(kind=kind),
-                                 source + '\n\n제공된 메모와 발언을 모두 반영해 서술형 상담일지로 요약하세요.',
-                                 thinking=self.thinking)
+                tokens = fmt.prompt(engine, _RECORD.format(kind=kind),
+                                    source + '\n\n제공된 메모와 발언을 모두 반영해 서술형 상담일지로 요약하세요.',
+                                    thinking=self.thinking)
                 if len(tokens) <= self.input_limit:
-                    return self._complete(engine, tokens, '일지 초안 작성 중…')
+                    return self._complete(engine, fmt, tokens, '일지 초안 작성 중…')
                 # 긴 회기의 뒷부분도 반영하도록 모든 구간을 요약한 뒤 합친다.
                 sections = list(_sections(engine, source, self.input_limit))
                 notes = []
                 for i, section in enumerate(sections, 1):
-                    prompt = _prompt(engine, _SUMMARY.format(kind=kind), section, thinking=self.thinking)
-                    notes.append(self._complete(engine, prompt, f'긴 기록 정리 중… {i}/{len(sections)}', summary=True))
+                    prompt = fmt.prompt(engine, _SUMMARY.format(kind=kind), section, thinking=self.thinking)
+                    stage = f'긴 기록 정리 중… {i}/{len(sections)}'
+                    notes.append(self._complete(engine, fmt, prompt, stage, summary=True))
                 source = '[구간별 요약]\n' + '\n'.join(notes)
+
+        return self._run(model, generate)

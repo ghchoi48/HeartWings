@@ -6,14 +6,17 @@ from threading import Event
 from nicegui import ui
 
 from maeumnarae.services import language_models as models
+from maeumnarae.views.settings.model_cards import ModelCards, acceleration_control, model_information, repair_button
 from maeumnarae.views.shared.confirm_dialog import confirm_discard
 from maeumnarae.views.shared.local_generation import LocalGeneration
 from maeumnarae.views.shared.settings_card import settings_card
 
 
+# 설치 파일을 교체할 공간까지 고려해 모델 크기의 약 두 배를 권장한다.
 _DETAILS = {
-    models.FAST.name: ('속도 우선', '짧은 질문에 답하거나 간단한 메모를 정리할 때 적합합니다.', '8GB'),
-    models.QUALITY.name: ('품질 우선', '여러 발언을 종합해 일지로 정리할 때 권장합니다. 처리 시간이 더 걸립니다.', '16GB'),
+    models.FAST.name: ('처리 속도 우선', '짧은 질문에 답하거나 간단한 메모를 정리할 때 적합합니다.', 8, 5),
+    models.QUALITY.name: ('처리 품질 우선', '여러 발언을 종합해 일지로 정리할 때 권장합니다. 처리 시간이 더 걸립니다.', 16, 10),
+    models.GEMMA.name: ('Google', '질문에 답하거나 상담 메모와 축어록을 바탕으로 일지 초안을 작성합니다.', 8, 6),
 }
 
 
@@ -21,7 +24,7 @@ def build_language_settings():
     active = models.selected_model()
     ready = {}
     checked = checking = False
-    busy = None
+    busy = failed = None
     cancelled = Event()
 
     def refresh():
@@ -35,10 +38,11 @@ def build_language_settings():
             cancelled.set()
         elif busy:
             progress.value = fraction
-            status.text = f'{stage} {fraction:.0%}'
+            status.text = stage
+            percentage.text = f'{fraction:.0%}'
 
     async def change(name, *, delete=False):
-        nonlocal active, busy
+        nonlocal active, busy, failed
         if busy or checking:
             return
         if delete and not await confirm_discard(
@@ -48,6 +52,7 @@ def build_language_settings():
         if busy or status.is_deleted:
             return
         busy = name
+        failed = None
         cancelled.clear()
         refresh()
         try:
@@ -70,6 +75,8 @@ def build_language_settings():
         except InterruptedError:
             message = '설치를 중지했습니다.'
         except (ValueError, OSError):
+            if not delete:
+                failed = name
             ready[name] = False
             message = ('파일을 삭제하지 못했습니다. 폴더 권한을 확인해 주세요.' if delete else
                        '설치하지 못했습니다. 네트워크와 저장 공간, 폴더 권한을 확인한 뒤 다시 시도해 주세요.')
@@ -106,68 +113,56 @@ def build_language_settings():
             checking = False
             refresh()
 
+    async def remove(name):
+        await change(name, delete=True)
+
     with settings_card('언어 모델(LLM)', 'psychology', '채팅과 일지 초안 작성에 사용할 모델을 선택합니다.',
-                       '설치 후 이 컴퓨터에서 처리합니다. 본문과 축어록은 외부로 보내지 않습니다.',
-                       collapsible=True) as model_card:
+                       '내 컴퓨터에서 처리', collapsible=True) as model_card:
+        with acceleration_control('언어 모델 가속', models.ACCELERATION_CHOICES, models.selected_acceleration(),
+                                  models.select_acceleration, '다음 채팅과 일지 초안부터 적용됩니다.'):
+            ui.label('자동(권장)은 GPU를 먼저 사용하고, 가속할 수 없으면 CPU로 전환합니다.'
+                     ).classes('text-sm text-slate-600')
+            ui.label('GPU를 직접 선택하면 가속에 실패했을 때 알려 드립니다. 음성 인식 가속 설정은 그대로 유지됩니다.'
+                     ).classes('text-sm text-slate-500')
+        with ui.column().classes('w-full gap-2'):
+            ui.switch('추론 모드', value=models.thinking_enabled(), on_change=change_thinking).classes(
+                'font-semibold text-slate-700')
+            ui.label('다음 채팅과 일지 초안부터 적용됩니다. 켜면 답변을 준비하는 시간이 길어질 수 있습니다.'
+                     ).classes('text-sm text-slate-600')
+            ui.label('본문과 축어록은 외부로 보내지 않습니다.').classes('text-sm text-slate-500')
+
         @ui.refreshable
         def choices():
             if not checked:
                 ui.label('언어 모델 확인 중…').classes('text-sm text-slate-600')
                 return
-            with ui.element('div').classes('w-full grid gap-4').style(
-                'grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr))'
-            ):
+            cards = ModelCards(active, ready, checking, busy, failed)
+            with cards.grid(active):
                 for name, model in models.MODELS.items():
-                    subtitle, description, memory = _DETAILS[name]
-                    installed = ready.get(name)
-                    selected = name == active
-                    with ui.column().classes(
-                        'min-w-0 gap-3 rounded-xl border p-5 break-keep ' +
-                        ('app-primary-border app-primary-soft' if selected else 'border-slate-200 bg-white')
-                    ):
-                        with ui.row().classes('w-full items-center gap-2'):
-                            ui.label(name).classes('text-lg font-bold text-slate-800')
-                            ui.label(subtitle).classes('text-sm text-slate-600')
-                            if selected:
-                                ui.badge('현재 선택').props('outline').classes('ml-auto')
-                        ui.label(description).classes('grow text-sm text-slate-600')
-                        with ui.row().classes('w-full items-center gap-2 text-sm text-slate-600'):
-                            ui.icon('storage', size='18px')
-                            ui.label(f'약 {model.size / 1e9:.2f}GB · RAM {memory} 이상 권장')
-                            ui.label('설치 완료' if installed else '설치 필요').classes('ml-auto')
-                        with ui.row().classes('w-full items-center gap-2'):
-                            label = ('작업 중…' if busy == name else '설치하고 사용' if not installed else
-                                     '사용 중' if selected else '이 모델 사용')
-                            button = ui.button(label, on_click=lambda n=name: change(n)).classes('grow')
-                            if not selected:
-                                button.props('outline')
-                            button.set_enabled(not busy and not (selected and installed))
-                            if installed:
-                                remove = ui.button('모델 삭제', color='negative', icon='delete_outline',
-                                                   on_click=lambda n=name: change(n, delete=True)).props('flat')
-                                remove.set_enabled(not busy)
-            with ui.expansion('모델 정보 및 이용 조건', icon='info_outline').classes(
-                'w-full rounded-xl border border-slate-200'
-            ):
-                with ui.column().classes('gap-2 text-sm text-slate-600'):
-                    ui.label('두 모델은 Qwen의 공식 GGUF 파일을 사용합니다. 설치할 때 Apache 2.0 라이선스도 함께 받습니다.')
-                    ui.label('CPU에서 실행하며 권장 메모리는 참고 기준입니다. 긴 축어록은 구간별로 요약한 뒤 정리합니다.')
+                    subtitle, description, ram, disk = _DETAILS[name]
+                    cards.card(name, name, subtitle, f'약 {model.size / 1e9:.2f}GB', description,
+                               ram_gb=ram, disk_gb=disk, use=change, remove=remove)
+            ui.label('긴 축어록은 구간별로 요약한 뒤 정리합니다. 초안을 저장하기 전에 원문과 대조해 주세요.'
+                     ).classes('text-sm text-slate-500')
+            ui.label('위 사양은 여유 있는 사용을 위한 추정 권장 기준입니다. 긴 기록을 정리하거나 여러 프로그램을 함께 사용할 때는 '
+                     '더 많은 메모리가 필요할 수 있습니다.').classes('text-xs text-slate-500')
+            with model_information():
+                ui.label('Qwen3는 Qwen이, Gemma 4 E2B는 ggml-org가 배포하는 GGUF 파일을 사용합니다. '
+                         '설치할 때 Apache 2.0 라이선스도 함께 받습니다.')
+                ui.label('GPU 가속에는 호환되는 실행 모듈과 그래픽 드라이버가 필요합니다. 사용 가능한 메모리가 부족하면 CPU를 선택하세요.')
+                repair_button(lambda: change(active), enabled=not checking and busy is None)
+                with ui.column().classes('gap-2'):
                     for model in models.MODELS.values():
                         ui.link(f'{model.name} {model.quantization} 배포처 및 라이선스',
                                 f'{model.source}/tree/{model.revision}', new_tab=True)
-                    ui.button('선택한 모델 설치 파일 검사·복구', icon='build',
-                              on_click=lambda: change(active)).props('flat').set_enabled(not busy)
 
         choices()
-        with ui.column().classes('w-full gap-1'):
-            ui.switch('추론 모드', value=models.thinking_enabled(), on_change=change_thinking)
-            ui.label('다음 채팅과 일지 초안부터 적용됩니다. 켜면 답변을 준비하는 시간이 길어질 수 있습니다.'
-                     ).classes('text-sm text-slate-600')
-        with ui.row().classes('w-full items-center gap-3') as progress_area:
-            progress = ui.linear_progress(value=0).classes('grow w-auto')
-            ui.button('설치 중지', on_click=cancelled.set).props('flat')
+        with ui.column().classes('w-full gap-2') as progress_area:
+            percentage = ui.label('0%').classes('text-xs text-slate-500 self-end')
+            progress = ui.linear_progress(value=0).classes('w-full')
+            ui.button('설치 중지', on_click=cancelled.set).props('flat').classes('self-end')
         progress_area.set_visibility(False)
-        status = ui.label().classes('text-sm text-slate-600 empty:hidden').props('role=status aria-live=polite')
+        status = ui.label().classes('text-sm text-slate-600').props('role=status aria-live=polite')
     chat = _Chat()
     chat.set_model(active, False, True)
     model_card.on_value_change(check)
@@ -258,10 +253,11 @@ class _Chat:
             with ui.chat_message(name='나', sent=True).classes('w-full'):
                 ui.label(question).classes('whitespace-pre-wrap break-all leading-relaxed text-slate-800')
             with ui.chat_message(name=model).classes('w-full'):
-                reply = ui.label('모델 준비 중…').classes('whitespace-pre-wrap break-all leading-relaxed text-slate-800')
+                reply = ui.label().classes('whitespace-pre-wrap break-all leading-relaxed text-slate-800 empty:hidden')
+                spinner = ui.spinner('dots', size='1.6rem').props('role=status aria-label="답변 생성 중"')
 
-        def update(stage, text):
-            reply.text = text or stage
+        def update(_stage, text):
+            reply.text = text
             self.area.scroll_to(percent=1)
 
         self.status.text = ''
@@ -280,6 +276,7 @@ class _Chat:
         finally:
             self.request = None
             if not reply.is_deleted:
+                spinner.delete()
                 self.status.text = ''
                 self.controls()
                 self.area.scroll_to(percent=1)

@@ -27,6 +27,11 @@ datas += copy_metadata('pypdfium2')
 binaries = collect_dynamic_libs('sqlcipher3') + collect_dynamic_libs('pypdfium2_raw')
 binaries += collect_dynamic_libs('sherpa_onnx')
 binaries += collect_dynamic_libs('llama_cpp')
+# Vulkan 로더를 시스템 필수 의존성으로 묶지 않고 GPU를 사용할 때만 로드한다.
+vulkan = runpy.run_path(str(root / 'packaging' / 'llama_vulkan.py'))['prepare'](root / 'build' / 'llama-vulkan')
+if vulkan:
+    binaries = [(src, dst) for src, dst in binaries if Path(src).name != vulkan.name]
+    datas.append((str(vulkan), 'llama_cpp/lib'))
 datas += copy_metadata('llama-cpp-python') + copy_metadata('diskcache')
 if sys.platform != 'darwin' or (platform.machine() == 'arm64' and int(platform.release().split('.')[0]) >= 23):
     from onnxruntime_ep_webgpu import get_library_path

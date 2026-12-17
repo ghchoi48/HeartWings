@@ -106,6 +106,8 @@ def write_release(root: Path, version: str, files: dict[str, bytes], env: dict,
     payload = dict(files)
     payload['release/build-environment.json'] = (json.dumps(info, ensure_ascii=False, indent=2) + '\n').encode()
     pins = [f'{name}=={value}' for name, value in env['packages'].items()]
+    if env['os'] == 'Darwin' and env['machine'] == 'arm64':
+        pins.insert(0, '--no-binary llama-cpp-python')
     payload['release/requirements-rebuild.txt'] = (
         '# Exact observed Python environment for this OS/CPU.\n'
         '--find-links https://abetlen.github.io/llama-cpp-python/whl/cpu/llama-cpp-python/\n'
