@@ -29,6 +29,7 @@
 | [상담 예약](https://ghchoi48.github.io/HeartWings/wiki/calendar.html) | 캘린더에서 상담을 예약하고, 상담 후 예약에 연결된 일지를 열어 작성합니다. |
 | [집단 상담](https://ghchoi48.github.io/HeartWings/wiki/journals.html#group) | 회기별로 상담 내용을 기록하고 참여 학생마다 출석과 참여 태도를 입력합니다. |
 | [녹음 축어록](https://ghchoi48.github.io/HeartWings/wiki/journals.html#transcripts) | 참여자 동의를 확인하고 **설정 → AI**에서 [음성 모델을 설치합니다](https://ghchoi48.github.io/HeartWings/wiki/data.html#voice-model). 반복이나 머뭇거림을 살리려면 **Cohere Transcribe 2.0** 또는 **Nano**를 선택하세요. **자동(권장)**은 이 기기의 GPU를 먼저 시도하고, 사용할 수 없으면 CPU로 전환합니다. 화자별 발화를 검토해 일지에 연결합니다. |
+| [상담일지 초안 작성](https://ghchoi48.github.io/HeartWings/wiki/journals.html#draft) | **설정 → AI → 언어 모델(LLM)**에서 모델을 설치하고 **LLM 채팅**에서 시험해 보세요. 일지 본문의 **상담일지 초안 작성**을 누르면 이 컴퓨터에서 현재 본문과 연결된 축어록을 정리합니다. 초안을 원문과 대조한 뒤 본문에 반영하고 일지를 저장하세요. |
 | [통계와 보고서](https://ghchoi48.github.io/HeartWings/wiki/reports.html) | 기간별 실적을 확인하고 일지 PDF, 나이스(NEIS) 업로드용 XLSX 또는 내부결재용 상담대장을 만듭니다. |
 
 | 학생별 상담 이력 | 월간 캘린더 |
@@ -37,7 +38,7 @@
 
 ## 자료 보관과 복원
 
-상담 기록과 첨부파일은 사용자 컴퓨터의 SQLCipher 암호화 데이터베이스에 저장됩니다. 기본적인 일지 작성과 조회는 오프라인에서도 가능합니다. 학교 정보·급식·날씨 조회, 외부 캘린더 연동, 음성 모델 다운로드와 업데이트 확인에는 인터넷 연결이 필요합니다.
+상담 기록과 첨부파일은 사용자 컴퓨터의 SQLCipher 암호화 데이터베이스에 저장됩니다. 기본적인 일지 작성과 조회는 오프라인에서도 가능합니다. 학교 정보·급식·날씨 조회, 외부 캘린더 연동, 음성·언어 모델 다운로드와 업데이트 확인에는 인터넷 연결이 필요합니다.
 
 > [!IMPORTANT]
 > 복구 키는 비밀번호를 잊었을 때와 자동 백업을 복원할 때 필요합니다. 키를 새로 발급해도 복구 키로 보호된 이전 자동 백업을 열려면 **백업 당시의 복구 키**가 필요합니다. 복구 키와 백업 파일은 서로 다른 안전한 곳에 보관하세요.

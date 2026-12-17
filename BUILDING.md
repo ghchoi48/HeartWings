@@ -54,6 +54,12 @@ source .venv/bin/activate
 - `sqlcipher3` 설치 중 컴파일 오류가 나면 Python 버전·OS·CPU에 맞는 wheel이 있는지 확인하세요. 직접 컴파일하려면 SQLCipher 헤더와 라이브러리, C 컴파일러가 필요합니다.
 - Linux에서 GTK 모듈을 찾지 못하면 시스템 의존성을 먼저 확인한 뒤 가상환경에 `python -m pip install 'pywebview[gtk]'`로 GTK 지원을 설치하세요.
 
+### 로컬 언어 모델
+
+[requirements/base.txt](requirements/base.txt)는 llama-cpp-python의 공식 CPU wheel 목록을 참조합니다. Windows x64에서 0.3.35 배포본으로 검증했습니다. 호환 wheel이 없는 환경에서는 C++ 컴파일러와 CMake가 필요합니다. 실행 모듈을 갱신할 때는 [PyInstaller 설정](packaging/maeumnarae.spec)과 [라이선스 고지](resources/licenses/manifest.json)를 함께 확인하세요.
+
+GGUF 가중치는 빌드에 포함하지 않습니다. **설정 → AI → 언어 모델(LLM)**에서 모델을 설치하면 [모델 목록](maeumnarae/services/language_models.py)에 고정된 버전의 파일과 라이선스를 받아 크기와 SHA-256을 확인합니다. 배포 전에는 일반 교무용 PC에서도 각 모델로 채팅과 초안 작성을 시험하세요. 가상 일지의 본문과 축어록을 사용해 화자와 사실관계를 확인하고, 생성 중지와 취소 시 원문이 그대로인지 확인합니다.
+
 ### 음성 인식 가속
 
 **설정 → AI → 음성 모델 → 음성 인식 가속**의 기본값은 **자동(권장)**입니다. Windows에서는 Vulkan과 Direct3D 12 순서로, Linux에서는 Vulkan으로 GPU 초기화를 시도합니다. Apple Silicon이 탑재된 macOS 14 이상에서는 Metal을 먼저 시도하고, macOS에서 Metal을 쓸 수 없으면 Core ML을 시도합니다. GPU를 초기화할 수 없거나 인식 도중 GPU 연산이 실패하면 CPU로 전환합니다. 화자 분리는 CPU로 처리합니다. WebGPU로 Whisper와 Cohere를 실행할 때도 토큰 디코딩에는 CPU를 사용합니다.

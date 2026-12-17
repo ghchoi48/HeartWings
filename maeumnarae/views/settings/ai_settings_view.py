@@ -1,4 +1,4 @@
-"""로컬 음성 모델 선택과 설치 상태 관리."""
+"""로컬 음성·언어 모델 관리와 채팅."""
 
 import asyncio
 
@@ -9,6 +9,7 @@ from maeumnarae.services.transcription import (
     LEGACY_MODELS, MODEL_CHOICES, delete_model, installed_models, install_models,
     model_directory, select_acceleration, select_model, selected_acceleration, selected_model,
 )
+from maeumnarae.views.settings.language_model_view import build_language_settings
 from maeumnarae.views.shared.settings_card import settings_card
 
 
@@ -287,3 +288,5 @@ def build_ai_settings() -> None:
         progress_area.set_visibility(False)
         status = ui.label().classes('text-sm text-slate-600').props('role=status aria-live=polite')
         ui.timer(0.1, check_installation, once=True)
+
+    build_language_settings()

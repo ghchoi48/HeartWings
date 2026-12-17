@@ -9,6 +9,7 @@ from maeumnarae.views.journals.journal_list import JournalList
 
 from nicegui import run, ui
 from maeumnarae.views.shared.confirm_dialog import confirm_discard
+from maeumnarae.views.journals.journal_draft import add_draft_action
 from maeumnarae.views.shared.rich_text_editor import rich_text_editor
 from maeumnarae.views.journals.journal_selection import JournalSelection
 from maeumnarae.views.journals.journal_defaults import default_duration_minutes
@@ -541,7 +542,7 @@ class CounselingView:
                     fields['content_markdown'] = rich_text_editor(
                         value=editor_html(initial['content_markdown'], initial.get('content_format', 'markdown')),
                         placeholder='상담 내용을 입력하세요.',
-                    ).classes('w-full').props("""min-height=320px :toolbar='[["bold", "italic", "underline", "strike"], ["unordered", "ordered"], ["indent", "outdent"], ["link"], ["left", "center", "right"], ["undo", "redo"]]'""")
+                    ).classes('w-full').props('min-height=320px')
                 with ui.column().classes('w-full min-w-0 gap-3'):
                     ui.label('비밀 메모').classes('font-semibold')
                     fields['private_note_html'] = rich_text_editor(
@@ -554,6 +555,7 @@ class CounselingView:
                 field.on_value_change(lambda: message.set_text(''))
             with ui.row().classes('w-full items-center'):
                 files = attachment_button(self.counseling.database, 'counseling', entry.id if entry else None)
+                add_draft_action(fields['content_markdown'], '개인상담', files)
                 if self.transcripts:
                     self.transcripts.journal_buttons('개인상담', files)
                 ui.space()

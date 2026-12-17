@@ -9,6 +9,7 @@ from maeumnarae.views.journals.journal_card import journal_card
 from maeumnarae.views.journals.journal_list import JournalList
 
 from nicegui import run, ui
+from maeumnarae.views.journals.journal_draft import add_draft_action
 from maeumnarae.views.shared.rich_text_editor import rich_text_editor
 from maeumnarae.views.shared.search_fields import search_input
 from maeumnarae.views.journals.journal_defaults import default_duration_minutes
@@ -269,11 +270,12 @@ class ConsultationView:
                 fields['status'] = ui.select(STATUSES, label='자문 상태', value=initial['status']).props('outlined').classes('w-full min-w-0')
             ui.label('자문 내용').classes('font-semibold')
             fields['content_html'] = rich_text_editor(value=clean_html(initial['content_html']), placeholder='자문 내용을 입력하세요.').classes('w-full').props(
-                """min-height=320px :toolbar='[["bold", "italic", "underline", "strike"], ["unordered", "ordered"], ["indent", "outdent"], ["link"], ["left", "center", "right"], ["undo", "redo"]]'""")
+                'min-height=320px')
             fields['follow_up'] = ui.textarea('후속 조치', value=initial['follow_up']).props('outlined rows=2 maxlength=20000').classes('w-full')
             message = ui.label().classes('text-sm text-red-700')
             with ui.row().classes('w-full items-center'):
                 files = attachment_button(self.teachers.database, 'consultation', entry.id if entry else None)
+                add_draft_action(fields['content_html'], '자문', files)
                 if self.transcripts:
                     self.transcripts.journal_buttons('자문', files, close_editor)
                 ui.space()

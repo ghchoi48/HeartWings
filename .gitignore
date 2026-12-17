@@ -49,6 +49,7 @@
 !/tests/test_journal_templates.py
 !/tests/test_updates.py
 !/tests/test_model_downloads.py
+!/tests/test_language_models.py
 !/tests/test_transcription.py
 !/tests/test_fullcalendar.py
 !/tests/test_global_search.py

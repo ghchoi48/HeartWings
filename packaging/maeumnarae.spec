@@ -26,6 +26,8 @@ datas += collect_data_files('pypdfium2') + collect_data_files('pypdfium2_raw')
 datas += copy_metadata('pypdfium2')
 binaries = collect_dynamic_libs('sqlcipher3') + collect_dynamic_libs('pypdfium2_raw')
 binaries += collect_dynamic_libs('sherpa_onnx')
+binaries += collect_dynamic_libs('llama_cpp')
+datas += copy_metadata('llama-cpp-python') + copy_metadata('diskcache')
 if sys.platform != 'darwin' or (platform.machine() == 'arm64' and int(platform.release().split('.')[0]) >= 23):
     from onnxruntime_ep_webgpu import get_library_path
     # Keep the provider next to its Python helper. Do not redistribute the

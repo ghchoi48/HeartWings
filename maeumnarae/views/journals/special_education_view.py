@@ -8,6 +8,7 @@ from maeumnarae.views.shared.table_selection import bind_current_row
 from maeumnarae.views.journals.journal_card import journal_card
 
 from nicegui import run, ui
+from maeumnarae.views.journals.journal_draft import add_draft_action
 from maeumnarae.views.shared.rich_text_editor import rich_text_editor
 from maeumnarae.views.journals.journal_defaults import default_duration_minutes
 from maeumnarae.views.reports.journal_print_view import list_print_tools
@@ -290,13 +291,14 @@ class SpecialEducationView(CounselingView):
                 fields['content_markdown'] = rich_text_editor(
                     value=editor_html(initial['content_markdown'], initial.get('content_format', 'markdown')),
                     placeholder='교육 내용을 입력하세요.',
-                ).classes('w-full').props("""min-height=320px :toolbar='[["bold", "italic", "underline", "strike"], ["unordered", "ordered"], ["indent", "outdent"], ["link"], ["left", "center", "right"], ["undo", "redo"]]'""")
+                ).classes('w-full').props('min-height=320px')
             fields['follow_up'] = ui.textarea('후속 조치', value=initial['follow_up']).props('outlined rows=2 maxlength=20000').classes('w-full')
             message = ui.label().classes('text-sm text-red-700')
             for field in fields.values():
                 field.on_value_change(lambda: message.set_text(''))
             with ui.row().classes('w-full items-center'):
                 files = attachment_button(self.counseling.database, 'special_log', entry.id if entry else None)
+                add_draft_action(fields['content_markdown'], '특별교육', files)
                 if self.transcripts:
                     self.transcripts.journal_buttons('특별교육', files, close_editor)
                 ui.space()

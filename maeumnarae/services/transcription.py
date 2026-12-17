@@ -2,15 +2,14 @@
 from functools import partial
 import io
 import json
-from pathlib import Path
 import platform
 import re
 import sys
-from tempfile import NamedTemporaryFile
 
 from maeumnarae.core.database import default_database_path
-from maeumnarae.services.system.downloads import download_verified, file_matches
+from maeumnarae.services.system.downloads import file_matches
 from maeumnarae.services.system.http import download_client
+from maeumnarae.services.system.model_files import install_files, read_preference, save_preference
 from maeumnarae.services.system.tls import ssl_context
 
 RATE = 16000
@@ -106,30 +105,9 @@ ACCELERATION_CHOICES = {
 GPU_UNAVAILABLE = '선택한 GPU 가속을 사용할 수 없습니다. 설정 > AI에서 자동(권장) 또는 CPU를 선택해 주세요.'
 
 
-def _preference(filename, choices, default):
-    try:
-        value = (model_directory() / filename).read_text(encoding='utf-8').strip()
-    except (OSError, UnicodeError):
-        return default
-    return value if value in choices else default
-
-
-def _save_preference(filename, value):
-    directory = model_directory()
-    directory.mkdir(parents=True, exist_ok=True)
-    stream = NamedTemporaryFile(dir=directory, mode='w', encoding='utf-8', delete=False)
-    temporary = Path(stream.name)
-    try:
-        with stream:
-            stream.write(value)
-        temporary.replace(directory / filename)
-    finally:
-        temporary.unlink(missing_ok=True)
-
-
 def selected_model(ready: dict[str, bool] | None = None, *, require_installed: bool = False) -> str:
     """Reuse the settings scan or check candidates on demand before transcription."""
-    saved = _preference('selected-model.txt', MODEL_CHOICES, None)
+    saved = read_preference(model_directory() / 'selected-model.txt', MODEL_CHOICES, None)
     if saved and saved not in LEGACY_MODELS:
         if require_installed:
             require_installed_model(model_directory(), saved)
@@ -158,17 +136,17 @@ def select_model(model):
         raise ValueError('지원하지 않는 음성 모델입니다.')
     if model in LEGACY_MODELS:
         require_installed_model(model_directory(), model)
-    _save_preference('selected-model.txt', model)
+    save_preference(model_directory() / 'selected-model.txt', model)
 
 
 def selected_acceleration():
-    return _preference('acceleration.txt', ACCELERATION_CHOICES, 'auto')
+    return read_preference(model_directory() / 'acceleration.txt', ACCELERATION_CHOICES, 'auto')
 
 
 def select_acceleration(value):
     if value not in ACCELERATION_CHOICES:
         raise ValueError('지원하지 않는 음성 인식 가속 설정입니다.')
-    _save_preference('acceleration.txt', value)
+    save_preference(model_directory() / 'acceleration.txt', value)
 
 
 def model_directory():
@@ -209,35 +187,11 @@ def install_models(directory, progress=None, model=DEFAULT_MODEL):
     if model in LEGACY_MODELS:
         raise ValueError('기존에 설치한 모델만 사용할 수 있습니다.')
     files = _bundle(model)
-    total = sum(size for _, size, _ in files.values())
-    completed = 0
+    def stage_for(name):
+        return '화자 분리 모델 다운로드 중…' if name in SPEAKER_FILES else '음성 인식 모델 다운로드 중…'
+
     with download_client(timeout=60, context=ssl_context()) as client:
-        for name, (url, size, digest) in files.items():
-            target = directory / name
-            if progress:
-                progress('설치 파일 확인 중…', completed / total)
-            if file_matches(target, size, digest):
-                completed += size
-                if progress:
-                    progress('설치 파일 확인 중…', completed / total)
-                continue
-            target.parent.mkdir(parents=True, exist_ok=True)
-            stage = ('화자 분리 모델 다운로드 중…' if name in SPEAKER_FILES
-                     else '음성 인식 모델 다운로드 중…')
-            if progress:
-                progress(stage, completed / total)
-            last_report = 0
-
-            def report(received):
-                nonlocal last_report
-                if received == size:
-                    progress('다운로드 파일 확인 중…', (completed + received) / total)
-                elif received - last_report >= 1024 * 1024:
-                    progress(stage, (completed + received) / total)
-                    last_report = received
-
-            download_verified(client, url, target, size, digest, on_progress=report if progress else None)
-            completed += size
+        install_files(client, directory, files, stage_for, progress)
 
 
 def decode(content):

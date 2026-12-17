@@ -18,6 +18,10 @@ FullCalendar Standard 7.1.5와 Breezy 테마 및 한국어 로캘을 로컬로 �
 
 그래픽 드라이버에는 각 제조사의 이용 조건이 적용됩니다. 음성 모델 파일은 사용자가 선택해 별도로 내려받습니다. 각 모델의 이용 조건과 배포처는 설정 → AI → 음성 모델 → 모델 정보 및 이용 조건에서 확인할 수 있습니다.
 
+언어 모델은 [llama-cpp-python](libraries/llama-cpp-python.txt)과 [llama.cpp / ggml](libraries/llama-cpp.txt)로 실행합니다. [JSON for Modern C++](libraries/llama-cpp-json.txt)와 [DiskCache](libraries/diskcache.txt)의 고지도 포함합니다. 채팅과 초안 작성에는 디스크 캐시를 사용하지 않습니다.
+
+사용자가 선택한 [Qwen3-4B Q4_K_M](https://huggingface.co/Qwen/Qwen3-4B-GGUF) 또는 [Qwen3-8B Q4_K_M](https://huggingface.co/Qwen/Qwen3-8B-GGUF) 공식 GGUF 파일과 해당 [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) 원문을 함께 내려받습니다. 모델 가중치는 설치 프로그램에 포함하지 않습니다.
+
 ## 이 자료의 범위
 
 이 문서는 저장소의 고지 자료입니다. 실제 설치본 전체에 대한 라이선스 점검 완료를

@@ -10140,6 +10140,42 @@
       "note": "Installed distribution license texts, including PDFium and bundled third-party components."
     },
     {
+      "name": "llama-cpp-python",
+      "version": "0.3.35",
+      "license": "MIT",
+      "source": "https://github.com/abetlen/llama-cpp-python/tree/v0.3.35",
+      "license_origin": "llama_cpp_python-0.3.35.dist-info/licenses/LICENSE.md",
+      "text_file": "libraries/llama-cpp-python.txt",
+      "license_sha256": "c479fb11a66a85fed2004a17dd1b3e44a1858c564b167aecb20ff66cb422ed75",
+      "note": "로컬 언어 모델 실행용 Python 바인딩입니다. 모델 파일은 별도 설치합니다."
+    },
+    {
+      "name": "llama.cpp / ggml",
+      "version": "4df29be4f4c3673f428170fda944a5b19f743bb8",
+      "license": "MIT",
+      "source": "https://github.com/ggml-org/llama.cpp/tree/4df29be4f4c3673f428170fda944a5b19f743bb8",
+      "license_source": "https://github.com/ggml-org/llama.cpp/blob/4df29be4f4c3673f428170fda944a5b19f743bb8/LICENSE",
+      "text_file": "libraries/llama-cpp.txt",
+      "license_sha256": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d"
+    },
+    {
+      "name": "JSON for Modern C++ (llama.cpp)",
+      "license": "MIT",
+      "source": "https://github.com/nlohmann/json",
+      "license_source": "https://github.com/ggml-org/llama.cpp/blob/4df29be4f4c3673f428170fda944a5b19f743bb8/licenses/LICENSE-jsonhpp",
+      "text_file": "libraries/llama-cpp-json.txt",
+      "license_sha256": "c0d068392ea65358b798b8c165103560f06e9e3b38c4ab4e2d8810a7b931af86"
+    },
+    {
+      "name": "DiskCache",
+      "version": "5.6.4",
+      "license": "Apache-2.0",
+      "source": "https://github.com/grantjenks/python-diskcache",
+      "license_origin": "diskcache-5.6.4.dist-info/licenses/LICENSE",
+      "text_file": "libraries/diskcache.txt",
+      "license_sha256": "583546baa3fd93607d845126570677a401f508e228b5044fefbc3949af179672"
+    },
+    {
       "name": "sherpa-onnx",
       "version": "2.0.3",
       "license": "Apache-2.0",

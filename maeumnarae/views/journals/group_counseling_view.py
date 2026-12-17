@@ -11,6 +11,7 @@ from maeumnarae.views.journals.journal_card import journal_card
 from maeumnarae.views.journals.journal_list import JournalList
 
 from nicegui import run, ui
+from maeumnarae.views.journals.journal_draft import add_draft_action
 from maeumnarae.views.shared.rich_text_editor import rich_text_editor
 from maeumnarae.views.shared.search_fields import search_input, search_select
 from maeumnarae.views.journals.journal_defaults import default_duration_minutes
@@ -274,7 +275,7 @@ class GroupCounselingView:
 
                         attendance_table.on('attendance_change', update_attendance)
                         ui.label('상담 내용').classes('font-semibold')
-                        fields['content_html'] = rich_text_editor(value=clean_html(entry.content_html) if entry else '').classes('w-full').props("""min-height=320px :toolbar='[["bold", "italic", "underline", "strike"], ["unordered", "ordered"], ["indent", "outdent"], ["link"], ["left", "center", "right"], ["undo", "redo"]]'""")
+                        fields['content_html'] = rich_text_editor(value=clean_html(entry.content_html) if entry else '').classes('w-full').props('min-height=320px')
                         fields['follow_up'] = ui.textarea('후속 조치', value=entry.follow_up if entry else '').props('outlined maxlength=20000').classes('w-full')
                     else:
                         fields['name'] = ui.input('집단명', value=group.name if group else '').props(
@@ -298,6 +299,7 @@ class GroupCounselingView:
                     with ui.row().classes('w-full items-center'):
                         if log:
                             files = attachment_button(self.repository.database, 'group_log', entry.id if entry else None)
+                            add_draft_action(fields['content_html'], '집단상담', files)
                             if self.transcripts:
                                 self.transcripts.journal_buttons('집단상담', files, lambda: cancel())
                         ui.space()

@@ -173,6 +173,23 @@ class TranscriptRepository:
                     FROM transcripts t JOIN {spec.table} j ON j.id=t.{spec.link}
                     WHERE j.id=? ORDER BY t.id''', (owner,))]
 
+    def journal_texts(self, kind, owner):
+        """현재 일지의 발화만 읽는다. 새 일지와 미연결 축어록은 서로 연결되지 않는다."""
+        if owner is None:
+            return []
+        column = JOURNALS[kind].link
+        with self.database.session() as connection:
+            rows = connection.execute(
+                f'SELECT roles, segments FROM transcripts WHERE {column}=? ORDER BY id', (owner,)).fetchall()
+        texts = []
+        for roles, segments in rows:
+            speakers = json.loads(roles)
+            text = '\n'.join(f'{speakers[row["speaker"]]}: {row["text"].strip()}'
+                             for row in json.loads(segments) if row['text'].strip())
+            if text:
+                texts.append(text)
+        return texts
+
     def linked_journal(self, key):
         """이동할 때 현재 연결된 일지와 대상자를 함께 조회한다."""
         queries = [

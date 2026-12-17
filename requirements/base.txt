@@ -25,4 +25,8 @@ onnxruntime==1.28.0 ; sys_platform != 'darwin' or (platform_machine == 'arm64' a
 onnxruntime-ep-webgpu==0.6.0 ; sys_platform != 'darwin' or (platform_machine == 'arm64' and platform_release >= '23')
 kaldi-native-fbank==1.24.0 ; sys_platform != 'darwin' or (platform_machine == 'arm64' and platform_release >= '23')
 numpy>=2,<3
+# Official CPU wheels for local GGUF inference.
+--find-links https://abetlen.github.io/llama-cpp-python/whl/cpu/llama-cpp-python/
+llama-cpp-python==0.3.35
+diskcache==5.6.4
 av==19.0.2

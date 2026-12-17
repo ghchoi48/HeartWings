@@ -108,6 +108,7 @@ def write_release(root: Path, version: str, files: dict[str, bytes], env: dict,
     pins = [f'{name}=={value}' for name, value in env['packages'].items()]
     payload['release/requirements-rebuild.txt'] = (
         '# Exact observed Python environment for this OS/CPU.\n'
+        '--find-links https://abetlen.github.io/llama-cpp-python/whl/cpu/llama-cpp-python/\n'
         + '\n'.join(pins) + '\n').encode()
     source_zip = output / (basename + '-sources.zip')
     with ZipFile(source_zip, 'w') as archive:
