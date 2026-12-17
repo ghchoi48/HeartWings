@@ -21,8 +21,8 @@ from maeumnarae.core.secure_upload import SecureUpload
 from maeumnarae.repositories.journals.transcript_repo import Transcript, TranscriptRepository, plain_text, timestamp
 from maeumnarae.repositories.shared.deletion_repo import DeletionRepository
 from maeumnarae.services.transcription import (
-    GPU_BACKENDS, GPU_UNAVAILABLE, MAX_AUDIO_BYTES, MODEL_INSTALL_NOTICE, model_directory,
-    require_installed_model, selected_acceleration, selected_model,
+    GPU_BACKENDS, GPU_UNAVAILABLE, MAX_AUDIO_BYTES, MODEL_INSTALL_NOTICE,
+    selected_acceleration, selected_model,
 )
 from maeumnarae.views.journals import transcript_autosave
 from maeumnarae.views.journals.transcript_link_dialog import choose_journal_link
@@ -513,10 +513,10 @@ class TranscriptView:
             self.status.text = '축어록 제목을 입력해 주세요.'
             return
         ticket = self.ticket
-        model, acceleration = selected_model(), selected_acceleration()
+        acceleration = selected_acceleration()
         self.busy = True
         try:
-            await asyncio.to_thread(require_installed_model, model_directory(), model)
+            model = await asyncio.to_thread(selected_model, require_installed=True)
         except ValueError as error:
             if ticket == self.ticket:
                 self.status.text = ''

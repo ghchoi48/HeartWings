@@ -16,7 +16,6 @@ from maeumnarae.services.system.tls import ssl_context
 RATE = 16000
 MAX_SECONDS = 2 * 60 * 60
 MAX_AUDIO_BYTES = 128 * 1024 * 1024
-ASR = 'https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365baeacb507f821a0c8120fcee3d484dba7a07/'
 SEG = 'https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0/resolve/9403a6902bb58e3d5ae8c7e77c3422de279db2e0/'
 EMBED = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx'
 SPEAKER_FILES = {
@@ -25,14 +24,17 @@ SPEAKER_FILES = {
 }
 COHERE = 'cohere-transcribe-2.0'
 COHERE_NANO = 'cohere-transcribe-2.0-nano'
-MODEL_CHOICES = {
+DEFAULT_MODEL = COHERE_NANO
+LEGACY_MODELS = {
     'sensevoice': 'SenseVoice',
     'whisper-turbo': 'Whisper Large-v3 Turbo',
+}
+MODEL_CHOICES = {
     COHERE: 'Cohere Transcribe 2.0',
     COHERE_NANO: 'Cohere Transcribe 2.0 Nano',
+    **LEGACY_MODELS,
 }
 MODEL_INSTALL_NOTICE = '음성 모델이 설치되지 않았거나 설치 파일을 확인할 수 없습니다. 설정 > AI 탭에서 선택한 모델을 다운로드·설치한 뒤 축어록을 생성해 주세요.'
-WHISPER = 'https://huggingface.co/csukuangfj/sherpa-onnx-whisper-turbo/resolve/2ca6ff69fc878651b770880507669577ac41c2ff/'
 COHERE_REVISIONS = {
     COHERE: '547f4f99834883cb3ce964a83d538ea476f5ccfb',
     COHERE_NANO: '615e19a1b560ff4da70f1afb44bf6baf183f95f2',
@@ -52,14 +54,15 @@ def _cohere_files(model, files):
 
 
 MODEL_FILES = {
+    # Retain only the verification metadata for previously installed models.
     'sensevoice': {
-        'sensevoice.onnx': (ASR + 'model.int8.onnx', 239233841, 'c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51'),
-        'tokens.txt': (ASR + 'tokens.txt', 315894, 'f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc'),
+        'sensevoice.onnx': (None, 239233841, 'c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51'),
+        'tokens.txt': (None, 315894, 'f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc'),
     },
     'whisper-turbo': {
-        'turbo-encoder.int8.onnx': (WHISPER + 'turbo-encoder.int8.onnx', 674716297, 'b02dcdf54f348741e93fe732b67d933c8dcb6735655f710640143081db38878b'),
-        'turbo-decoder.int8.onnx': (WHISPER + 'turbo-decoder.int8.onnx', 361080764, '20accd02388482eb3a46bd615631adfdc85e1eb2c7db9ea3f02a40ffe6b81547'),
-        'turbo-tokens.txt': (WHISPER + 'turbo-tokens.txt', 816730, 'b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126'),
+        'turbo-encoder.int8.onnx': (None, 674716297, 'b02dcdf54f348741e93fe732b67d933c8dcb6735655f710640143081db38878b'),
+        'turbo-decoder.int8.onnx': (None, 361080764, '20accd02388482eb3a46bd615631adfdc85e1eb2c7db9ea3f02a40ffe6b81547'),
+        'turbo-tokens.txt': (None, 816730, 'b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126'),
     },
     COHERE: _cohere_files(COHERE, {
         'encoder.onnx': (9810832, '667d38fb12725f9bc5f1e3899659752b127ce74843d575306b2ec861554917c7'),
@@ -124,13 +127,37 @@ def _save_preference(filename, value):
         temporary.unlink(missing_ok=True)
 
 
-def selected_model():
-    return _preference('selected-model.txt', MODEL_CHOICES, 'sensevoice')
+def selected_model(ready: dict[str, bool] | None = None, *, require_installed: bool = False) -> str:
+    """Reuse the settings scan or check candidates on demand before transcription."""
+    saved = _preference('selected-model.txt', MODEL_CHOICES, None)
+    if saved and saved not in LEGACY_MODELS:
+        if require_installed:
+            require_installed_model(model_directory(), saved)
+        return saved
+
+    # Older installations may have no saved preference or refer to a removed model.
+    candidates = [saved] if saved else []
+    candidates.extend(model for model in MODEL_CHOICES if model != saved)
+    for model in candidates:
+        if ready is not None:
+            if not ready.get(model) or (model in COHERE_REVISIONS and COHERE_UNAVAILABLE):
+                continue
+        else:
+            try:
+                require_installed_model(model_directory(), model)
+            except ValueError:
+                continue
+        return model
+    if require_installed:
+        raise ValueError(COHERE_UNAVAILABLE or MODEL_INSTALL_NOTICE)
+    return DEFAULT_MODEL
 
 
 def select_model(model):
     if model not in MODEL_CHOICES:
         raise ValueError('지원하지 않는 음성 모델입니다.')
+    if model in LEGACY_MODELS:
+        require_installed_model(model_directory(), model)
     _save_preference('selected-model.txt', model)
 
 
@@ -178,7 +205,9 @@ def installed_models(directory):
     return {model: speakers_ready and verified(files) for model, files in MODEL_FILES.items()}
 
 
-def install_models(directory, progress=None, model='sensevoice'):
+def install_models(directory, progress=None, model=DEFAULT_MODEL):
+    if model in LEGACY_MODELS:
+        raise ValueError('기존에 설치한 모델만 사용할 수 있습니다.')
     files = _bundle(model)
     total = sum(size for _, size, _ in files.values())
     completed = 0
@@ -343,7 +372,7 @@ class _SpeechRecognizer:
         return self.recognize(samples)
 
 
-def transcribe(content, speakers, directory, progress, model='sensevoice', acceleration='auto', *, on_provider=None):
+def transcribe(content, speakers, directory, progress, model=DEFAULT_MODEL, acceleration='auto', *, on_provider=None):
     if acceleration not in ACCELERATION_CHOICES:
         raise ValueError('지원하지 않는 음성 인식 가속 설정입니다.')
 

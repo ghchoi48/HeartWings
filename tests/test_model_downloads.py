@@ -13,7 +13,7 @@ class ModelDownloadTests(TestCase):
     def setUp(self):
         self.folder = Path(self.enterContext(TemporaryDirectory()))
         self.body = b'new model'
-        self.target = self.folder / 'sensevoice.onnx'
+        self.target = self.folder / 'encoder.onnx'
         self.target.write_bytes(b'old')
         cached = self.folder / 'tokens.txt'
         cached.write_bytes(b'abc')
@@ -21,7 +21,8 @@ class ModelDownloadTests(TestCase):
             cached.name: ('https://example.org/tokens', 3, hashlib.sha256(b'abc').hexdigest()),
             self.target.name: ('https://example.org/model', len(self.body), hashlib.sha256(self.body).hexdigest()),
         }
-        self.enterContext(patch.dict(transcription.MODEL_FILES, {'sensevoice': files}))
+        self.enterContext(patch.dict(transcription.MODEL_FILES, {transcription.COHERE_NANO: files}))
+        self.enterContext(patch.object(transcription, 'COHERE_UNAVAILABLE', ''))
         self.enterContext(patch.object(transcription, 'SPEAKER_FILES', {}))
         self.requests = []
 
@@ -92,15 +93,16 @@ class CohereDownloadTests(TestCase):
         self.enterContext(patch.object(httpx, 'Client', side_effect=lambda **kw: client(
             transport=httpx.MockTransport(respond), **kw)))
         self.enterContext(patch.object(transcription, 'SPEAKER_FILES', tiny_files(transcription.SPEAKER_FILES)))
-        files = {model: tiny_files(bundle) for model, bundle in transcription.MODEL_FILES.items()}
-        self.enterContext(patch.object(transcription, 'MODEL_FILES', files))
-        for model in transcription.MODEL_CHOICES:
+        files = {model: tiny_files(transcription.MODEL_FILES[model]) for model in transcription.COHERE_REVISIONS}
+        self.enterContext(patch.dict(transcription.MODEL_FILES, files))
+        for model in files:
             transcription.install_models(self.folder, model=model)
             transcription.select_model(model)
             self.assertEqual(transcription.selected_model(), model)
             transcription.require_installed_model(self.folder, model)
         self.assertEqual(len(requests), len(transcription.SPEAKER_FILES) + sum(map(len, files.values())))
-        self.assertTrue(all(transcription.installed_models(self.folder).values()))
+        expected = {model: model in files for model in transcription.MODEL_CHOICES}
+        self.assertEqual(transcription.installed_models(self.folder), expected)
         requests.clear()
         full, nano = transcription.COHERE, transcription.COHERE_NANO
         weight = self.folder / full / 'encoder.onnx.data'
@@ -115,8 +117,8 @@ class CohereDownloadTests(TestCase):
         transcription.delete_model(self.folder, full)
         self.assertFalse((self.folder / full).exists())
         self.assertEqual(transcription.selected_model(), nano)
-        self.assertEqual(transcription.installed_models(self.folder),
-                         {model: model != full for model in transcription.MODEL_CHOICES})
+        expected[full] = False
+        self.assertEqual(transcription.installed_models(self.folder), expected)
 
     def test_unknown_model_and_unsupported_platform_fail_before_downloading(self):
         with patch.object(transcription, 'COHERE_UNAVAILABLE', 'macOS 14 이상'), \

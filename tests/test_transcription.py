@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import io
 import json
@@ -10,6 +11,7 @@ from unittest.mock import MagicMock, Mock, patch
 
 import numpy as np
 from nicegui import Client, ui
+from nicegui.testing.user_interaction import UserInteraction
 
 from maeumnarae.core.program_info import third_party_notice_list, third_party_notice_text
 from maeumnarae.services import transcription as stt
@@ -22,10 +24,10 @@ class PreferenceTests(TestCase):
         self.directory = Path(self.enterContext(TemporaryDirectory()))
         self.enterContext(patch.object(stt, 'model_directory', return_value=self.directory))
 
-    def test_default_invalid_and_legacy_preferences(self):
+    def test_default_and_invalid_acceleration_preferences(self):
         self.assertEqual(stt.ACCELERATION_CHOICES['auto'], '자동(권장)')
         self.assertEqual(stt.selected_acceleration(), 'auto')
-        stt.select_model('whisper-turbo')
+        stt.select_model(stt.COHERE)
         for content in (b'', b'unknown', b'\xff'):
             (self.directory / 'acceleration.txt').write_bytes(content)
             self.assertEqual(stt.selected_acceleration(), 'auto')
@@ -33,8 +35,8 @@ class PreferenceTests(TestCase):
         with self.assertRaises(ValueError):
             stt.select_acceleration('unknown')
         self.assertEqual(stt.selected_acceleration(), 'cpu')
-        self.assertEqual(stt.selected_model(), 'whisper-turbo')
-        stt.delete_model(self.directory, 'whisper-turbo')
+        self.assertEqual(stt.selected_model(), stt.COHERE)
+        stt.delete_model(self.directory, stt.COHERE)
         self.assertEqual(stt.selected_acceleration(), 'cpu')
 
     def test_settings_persist_and_roll_back_on_write_error(self):
@@ -62,6 +64,113 @@ class PreferenceTests(TestCase):
                 self.assertEqual(list(stt._gpu_backends()), ['metal', 'coreml'])
             with patch.object(stt.platform, 'release', return_value='22.6.0'):
                 self.assertEqual(list(stt._gpu_backends()), ['coreml'])
+
+
+class LegacyModelTests(IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.folder = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch.object(stt, 'model_directory', return_value=self.folder))
+        self.enterContext(patch.object(ai_settings_view, 'model_directory', return_value=self.folder))
+        self.enterContext(patch.object(stt, 'COHERE_UNAVAILABLE', ''))
+        self.download = self.enterContext(patch.object(stt, 'download_client'))
+
+        def tiny(files):
+            return {name: (url, len(name), hashlib.sha256(name.encode()).hexdigest())
+                    for name, (url, _, _) in files.items()}
+
+        self.enterContext(patch.object(stt, 'SPEAKER_FILES', tiny(stt.SPEAKER_FILES)))
+        self.enterContext(patch.object(stt, 'MODEL_FILES', {m: tiny(f) for m, f in stt.MODEL_FILES.items()}))
+
+    def seed(self, model):
+        for name in stt.MODEL_FILES[model] | stt.SPEAKER_FILES:
+            path = self.folder / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(name.encode())
+
+    def test_only_existing_legacy_models_can_be_selected_and_used(self):
+        self.assertEqual(stt.selected_model(), stt.COHERE_NANO)
+        for model in ('sensevoice', 'whisper-turbo'):
+            with self.subTest(model=model):
+                with self.assertRaises(ValueError):
+                    stt.install_models(self.folder, model=model)
+                with self.assertRaises(ValueError):
+                    stt.select_model(model)
+                self.seed(model)
+                self.assertEqual(stt.selected_model(), model)
+                stt.select_model(model)
+                self.assertEqual(stt.selected_model(stt.installed_models(self.folder)), model)
+                self.assertEqual(stt.selected_model(require_installed=True), model)
+                stt.delete_model(self.folder, model)
+                self.assertEqual(stt.selected_model(), stt.COHERE_NANO)
+                with self.assertRaisesRegex(ValueError, '설정 > AI'):
+                    stt.selected_model(require_installed=True)
+        self.download.assert_not_called()
+
+    def test_invalid_saved_model_falls_back_to_verified_installation(self):
+        self.seed('sensevoice')
+        stt.select_model('sensevoice')
+        self.seed(stt.COHERE)
+        (self.folder / 'tokens.txt').write_bytes(b'x' * len('tokens.txt'))
+        self.assertEqual(stt.selected_model(stt.installed_models(self.folder)), stt.COHERE)
+        self.assertEqual(stt.selected_model(require_installed=True), stt.COHERE)
+        self.download.assert_not_called()
+
+    def test_delete_keeps_other_legacy_model_usable_without_cohere_support(self):
+        self.seed('sensevoice')
+        self.seed('whisper-turbo')
+        self.seed(stt.COHERE)
+        stt.select_model('whisper-turbo')
+        stt.delete_model(self.folder, 'whisper-turbo')
+        with patch.object(stt, 'COHERE_UNAVAILABLE', 'macOS 14 이상'):
+            self.assertEqual(stt.selected_model(stt.installed_models(self.folder)), 'sensevoice')
+            self.assertEqual(stt.selected_model(require_installed=True), 'sensevoice')
+
+    async def test_settings_hide_missing_models_and_remove_selected_model_immediately(self):
+        self.seed('whisper-turbo')
+        stt.select_model(stt.COHERE_NANO)
+        client = Client(ui.page('/test-legacy-models'))
+        self.addCleanup(client.delete)
+        self.enterContext(patch.object(ai_settings_view, 'COHERE_UNAVAILABLE', ''))
+        self.enterContext(patch('nicegui.core.loop', asyncio.get_running_loop()))
+        timer = self.enterContext(patch.object(ui, 'timer'))
+
+        def texts():
+            return [str(e.text) for e in client.elements.values() if isinstance(e, (ui.label, ui.link, ui.button))]
+
+        async def wait_for_text(text):
+            async with asyncio.timeout(2):
+                while text not in texts():
+                    await asyncio.sleep(0.01)
+
+        def click(button):
+            UserInteraction(SimpleNamespace(client=client), {button}, button.text).click()
+
+        with client.content:
+            ai_settings_view.build_ai_settings()
+            self.assertNotIn('Whisper', ' '.join(texts()))
+            await timer.call_args.args[1]()
+            await asyncio.sleep(0)
+            self.assertNotIn('SenseVoice', ' '.join(texts()))
+            self.assertIn('Whisper 이용 조건', texts())
+            choose, = (e for e in client.elements.values() if isinstance(e, ui.button) and e.text == '이 모델 사용')
+            click(choose)
+            await wait_for_text('사용 중')
+            self.assertEqual(stt.selected_model(), 'whisper-turbo')
+            self.assertNotIn('설치 파일 검사·복구', texts())
+            card = next(e.parent_slot.parent for e in client.elements.values()
+                        if isinstance(e, ui.button) and e.text == '사용 중')
+            click(next(e for e in card.descendants() if isinstance(e, ui.button) and e.text == '모델 삭제'))
+            await wait_for_text('삭제')
+            dialog = next(e for e in client.elements.values() if isinstance(e, ui.dialog) and e.value)
+            self.assertIn('다시 설치할 수 없습니다', ' '.join(texts()))
+            dialog.submit(True)
+            await wait_for_text('모델을 삭제했습니다.')
+            await asyncio.sleep(0)
+            self.assertNotIn('Whisper', ' '.join(texts()))
+            self.assertEqual(texts().count('설치하고 사용'), 2)
+            self.assertEqual(stt.selected_model(), stt.COHERE_NANO)
+            self.assertTrue(all((self.folder / name).exists() for name in stt.SPEAKER_FILES))
+            self.download.assert_not_called()
 
 
 class TranscriptionTests(TestCase):

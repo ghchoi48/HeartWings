@@ -6,17 +6,17 @@ from nicegui import ui
 
 from maeumnarae.services.transcription import (
     ACCELERATION_CHOICES, COHERE, COHERE_NANO, COHERE_REVISIONS, COHERE_UNAVAILABLE, GPU_BACKENDS,
-    MODEL_CHOICES, delete_model, installed_models, install_models,
+    LEGACY_MODELS, MODEL_CHOICES, delete_model, installed_models, install_models,
     model_directory, select_acceleration, select_model, selected_acceleration, selected_model,
 )
 from maeumnarae.views.shared.settings_card import settings_card
 
 
 _MODEL_DETAILS = {
+    COHERE_NANO: ('처리 속도 우선', '약 512MB', '머뭇거림과 반복을 살리면서 설치 용량과 처리 부담을 줄인 모델입니다.'),
+    COHERE: ('처리 품질 우선', '약 2.15GB', '말을 머뭇거리거나 반복한 부분까지 기록합니다. 받아쓰기 품질을 우선할 때 선택하세요.'),
     'sensevoice': ('속도 우선', '약 240MB', '변환 속도를 우선할 때 선택하세요. 설치 용량도 작아 컴퓨터의 부담이 적습니다.'),
     'whisper-turbo': ('품질 우선', '약 1.04GB', '시간이 더 걸리더라도 받아쓰기 품질을 우선할 때 선택하세요.'),
-    COHERE: ('한국어 축어록', '약 2.15GB', '말을 머뭇거리거나 반복한 부분까지 기록합니다. 받아쓰기 품질을 우선할 때 선택하세요.'),
-    COHERE_NANO: ('가벼운 한국어 축어록', '약 512MB', '머뭇거림과 반복을 살리면서 설치 용량과 처리 부담을 줄인 모델입니다.'),
 }
 
 # Conservative app guidance, not vendor requirements or measured performance guarantees.
@@ -73,7 +73,7 @@ def _acceleration_control() -> None:
 
 
 def build_ai_settings() -> None:
-    active = selected_model()
+    active = None
     ready = {}
     checking = True
     busy = None
@@ -96,20 +96,24 @@ def build_ai_settings() -> None:
         show_progress('설치 파일 확인 중…', 0)
         loop = asyncio.get_running_loop()
         try:
-            # Revalidate even previously installed files before switching models.
-            await asyncio.to_thread(
-                install_models, model_directory(),
-                lambda stage, fraction: loop.call_soon_threadsafe(show_progress, stage, fraction), model)
-            ready[model] = True
+            if model not in LEGACY_MODELS:
+                await asyncio.to_thread(
+                    install_models, model_directory(),
+                    lambda stage, fraction: loop.call_soon_threadsafe(show_progress, stage, fraction), model)
+                ready[model] = True
             if not repair:
-                select_model(model)
+                await asyncio.to_thread(select_model, model)
                 active = model
             if not status.is_deleted:
                 status.text = ('설치 파일 확인·복구가 완료되었습니다.' if repair else
                                f'{MODEL_CHOICES[model]} 사용 준비 완료. 다음 녹음 변환부터 적용됩니다.')
-        except Exception:
+        except Exception as error:
             failed = model
-            if not status.is_deleted:
+            if model in LEGACY_MODELS and isinstance(error, ValueError):
+                ready[model] = False
+                if not status.is_deleted:
+                    status.text = '설치 파일을 확인할 수 없습니다. 다른 음성 모델을 선택해 주세요.'
+            elif not status.is_deleted:
                 status.text = '완료하지 못했습니다. 네트워크, 저장 공간과 폴더 권한을 확인한 후 다시 시도해 주세요.'
         finally:
             busy = None
@@ -118,13 +122,15 @@ def build_ai_settings() -> None:
                 models.refresh()
 
     async def remove_model(model):
-        nonlocal busy, failed
+        nonlocal active, busy, failed
         if busy or checking:
             return
         with ui.dialog() as dialog, ui.card().classes('w-full max-w-md p-6 gap-4'):
             ui.label(f'{MODEL_CHOICES[model]} 모델을 삭제할까요?').classes('text-lg font-semibold')
             ui.label('이 모델의 설치 파일만 삭제합니다. 공용 화자 분리 모델과 녹음·축어록은 유지됩니다.').classes('text-sm text-slate-600')
-            if model == active:
+            if model in LEGACY_MODELS:
+                ui.label('삭제하면 목록에서 사라지며 다시 설치할 수 없습니다.').classes('text-sm text-slate-600')
+            elif model == active:
                 ui.label('현재 선택한 모델입니다. 다음 변환 전에 AI 탭에서 모델을 다시 설치해 주세요.').classes('text-sm text-slate-600')
             with ui.row().classes('w-full justify-end gap-2'):
                 ui.button('취소', on_click=lambda: dialog.submit(False)).props('flat')
@@ -141,7 +147,8 @@ def build_ai_settings() -> None:
             await asyncio.to_thread(delete_model, model_directory(), model)
             ready[model] = False
             if not status.is_deleted:
-                status.text = f'{MODEL_CHOICES[model]} 모델을 삭제했습니다. 필요할 때 다시 설치할 수 있습니다.'
+                status.text = ('모델을 삭제했습니다.' if model in LEGACY_MODELS else
+                               f'{MODEL_CHOICES[model]} 모델을 삭제했습니다. 필요할 때 다시 설치할 수 있습니다.')
         except OSError:
             # A deletion can fail after some files have already been removed.
             try:
@@ -152,17 +159,20 @@ def build_ai_settings() -> None:
                 status.text = '일부 파일을 삭제하지 못했습니다. 진행 중인 음성 변환을 마치고 폴더 권한을 확인한 뒤 다시 시도해 주세요.'
         finally:
             busy = None
+            if active in LEGACY_MODELS and not ready.get(active):
+                active = selected_model(ready)
             if not status.is_deleted:
                 models.refresh()
 
     async def check_installation():
-        nonlocal checking
+        nonlocal active, checking
         try:
             ready.update(await asyncio.to_thread(installed_models, model_directory()))
         except OSError:
             if not status.is_deleted:
                 status.text = '설치 상태를 확인하지 못했습니다. 설치 파일 검사·복구를 실행해 주세요.'
         finally:
+            active = selected_model(ready)
             checking = False
             if not status.is_deleted:
                 models.refresh()
@@ -176,33 +186,38 @@ def build_ai_settings() -> None:
             with ui.row().classes('w-full items-center justify-between gap-3 rounded-xl bg-slate-50 p-4'):
                 with ui.column().classes('gap-1'):
                     ui.label('현재 선택한 모델').classes('text-xs text-slate-500')
-                    ui.label(MODEL_CHOICES[active]).classes('font-semibold text-slate-800')
+                    ui.label(MODEL_CHOICES.get(active, '—')).classes('font-semibold text-slate-800')
                 state = ('확인 중' if checking else '작업 중' if busy == active else
                          '사용 준비 완료' if ready.get(active) else '설치 필요')
                 ui.badge(state).props('outline')
-            with ui.element('div').classes('grid w-full grid-cols-1 md:grid-cols-2 gap-4'):
-                for model in MODEL_CHOICES:
-                    subtitle, size, description = _MODEL_DETAILS[model]
+            with ui.element('div').classes('grid w-full gap-4').style(
+                'grid-template-columns: repeat(auto-fit, minmax(min(100%, 30rem), 1fr))'
+            ):
+                for model, (subtitle, size, description) in _MODEL_DETAILS.items():
+                    if model in LEGACY_MODELS and not ready.get(model):
+                        continue
                     selected = active == model
-                    with ui.column().classes(
-                        'min-w-0 rounded-xl border p-5 gap-3 ' +
+                    # 설명이 여러 줄이어도 나란히 놓인 카드의 상태, 권장 사양, 버튼을 같은 높이에 맞춘다.
+                    with ui.element('div').classes(
+                        'grid row-span-5 grid-rows-subgrid min-w-0 rounded-xl border p-5 gap-3 '
+                        'tracking-[-0.01em] break-keep ' +
                         ('border-primary app-primary-soft' if selected else 'border-slate-200 bg-white')
                     ):
-                        with ui.row().classes('w-full items-center justify-between gap-2'):
+                        with ui.row().classes('w-full items-center gap-x-3 gap-y-1 mb-0.5'):
+                            ui.label(MODEL_CHOICES[model]).classes('text-lg font-bold text-slate-800')
                             ui.label(subtitle).classes('text-xs text-slate-500')
                             async def remove(m=model):
                                 await remove_model(m)
                             delete_button = ui.button('모델 삭제', icon='delete_outline', color='negative',
-                                                      on_click=remove).props('flat dense').classes('text-xs')
+                                                      on_click=remove).props('flat dense').classes('ml-auto shrink-0')
                             delete_button.set_enabled(not checking and busy is None)
-                        ui.label(MODEL_CHOICES[model]).classes('text-lg font-semibold text-slate-800')
                         ui.label(description).classes('text-sm text-slate-600')
                         with ui.row().classes('items-center gap-2 text-sm text-slate-500'):
                             ui.icon('storage', size='18px')
                             ui.label(size)
                             ui.label('· ' + ('확인 중' if checking else '설치 완료' if ready.get(model) else '설치 필요'))
                         with ui.column().classes('w-full gap-2 rounded-lg bg-slate-50 p-3 text-sm text-slate-600'):
-                            ui.label('권장 컴퓨터 환경 · 참고 기준').classes('font-medium text-slate-700')
+                            ui.label('권장 컴퓨터 환경 · 참고 기준').classes('font-medium text-slate-800')
                             for recommendation in _MODEL_RECOMMENDATIONS[model]:
                                 ui.label(recommendation)
                         if model in COHERE_REVISIONS and COHERE_UNAVAILABLE:
@@ -213,9 +228,11 @@ def build_ai_settings() -> None:
                                  '이 모델 사용' if ready.get(model) else '설치하고 사용')
                         async def choose(m=model):
                             await use_model(m)
-                        button = ui.button(label, on_click=choose).classes('w-full mt-auto')
+                        button = ui.button(label, on_click=choose).classes('w-full')
                         if not selected:
                             button.props('outline')
+                        elif ready.get(model):
+                            button.classes('font-semibold')
                         button.set_enabled(not checking and busy is None and
                                            (failed == model or not (selected and ready.get(model))))
                         if busy == model:
@@ -237,17 +254,22 @@ def build_ai_settings() -> None:
                         ui.label('Vulkan 가속에는 호환 그래픽 드라이버가 필요합니다. 그래픽 드라이버에는 제조사의 이용 조건이 적용됩니다.')
                         ui.link('ONNX Runtime WebGPU 실행 모듈 안내',
                                 'https://onnxruntime.ai/docs/execution-providers/WebGPU-ExecutionProvider.html', new_tab=True)
-                    ui.label('설치 파일에 문제가 있다면 현재 선택한 모델의 파일을 검사하고 필요한 파일만 다시 받습니다.')
-                    async def repair():
-                        await use_model(active, repair=True)
-                    repair_button = ui.button('설치 파일 검사·복구', icon='build', on_click=repair).props('flat')
-                    repair_button.set_enabled(not checking and busy is None and
-                                              not (active in COHERE_REVISIONS and COHERE_UNAVAILABLE))
+                    if active not in LEGACY_MODELS:
+                        ui.label('설치 파일에 문제가 있다면 현재 선택한 모델의 파일을 검사하고 필요한 파일만 다시 받습니다.')
+                        async def repair():
+                            await use_model(active, repair=True)
+                        repair_button = ui.button('설치 파일 검사·복구', icon='build', on_click=repair).props('flat')
+                        repair_button.set_enabled(not checking and busy is None and
+                                                  not (active in COHERE_REVISIONS and COHERE_UNAVAILABLE))
                     with ui.column().classes('gap-2'):
+                        if ready.get('sensevoice'):
+                            ui.link('SenseVoice 이용 조건', 'https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE',
+                                    new_tab=True)
+                        if ready.get('whisper-turbo'):
+                            ui.link('Whisper 이용 조건', 'https://github.com/openai/whisper/blob/main/LICENSE', new_tab=True)
+                            ui.link('Whisper Turbo 모델 배포처', 'https://huggingface.co/csukuangfj/sherpa-onnx-whisper-turbo',
+                                    new_tab=True)
                         for title, url in [
-                            ('SenseVoice 이용 조건', 'https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE'),
-                            ('Whisper 이용 조건', 'https://github.com/openai/whisper/blob/main/LICENSE'),
-                            ('Whisper Turbo 모델 배포처', 'https://huggingface.co/csukuangfj/sherpa-onnx-whisper-turbo'),
                             ('pyannote segmentation 이용 조건', 'https://huggingface.co/pyannote/segmentation-3.0'),
                             ('CAM++ 모델 안내', 'https://modelscope.cn/models/iic/speech_campplus_sv_zh-cn_16k-common'),
                         ]:
