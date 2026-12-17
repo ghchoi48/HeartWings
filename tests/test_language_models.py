@@ -17,7 +17,7 @@ from nicegui.testing.user_interaction import UserInteraction
 
 from maeumnarae.core.program_info import third_party_notice_list, third_party_notice_text
 from maeumnarae.repositories.journals.transcript_repo import TranscriptRepository
-from maeumnarae.services import language_models as models, llm
+from maeumnarae.services import draft_prompts, language_models as models, llm
 from maeumnarae.services.system import llama_gpu
 from maeumnarae.views.journals import journal_draft
 from maeumnarae.views.journals.counseling_content import editor_text
@@ -245,6 +245,8 @@ class FakeEngine:
 
 class GenerationTests(TestCase):
     def setUp(self):
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch.object(models, 'model_directory', return_value=folder))
         self.thinking = self.enterContext(patch.object(llm, 'thinking_enabled', return_value=False))
         self.engine = FakeEngine()
         self.open = self.enterContext(patch.object(llm, 'open_model', return_value=nullcontext(self.engine)))
@@ -358,10 +360,66 @@ class GenerationTests(TestCase):
             for item in [body, *texts]:
                 self.assertIn(item, self.engine.prompts[-1])
 
+    def test_default_prompts_use_report_style_and_journal_specific_instructions(self):
+        for kind, focus in [('개인상담', '주호소'), ('집단상담', '집단 역동'), ('자문', '지도 방안'),
+                            ('특별교육', '재발 방지'), ('심리검사', '척도별 수치')]:
+            llm.Generation().draft('model', kind, '메모', [])
+            prompt = self.engine.prompts[-1]
+            self.assertIn(kind, prompt)
+            self.assertNotIn('{kind}', prompt)
+            headings = [line for line in prompt.splitlines() if line.startswith('[') and line != '[본문]']
+            self.assertEqual(headings, ['[문체 및 표현]', '[전문용어 사용]', '[내용 구성]',
+                                        '[객관성 및 기록 원칙]', '[출력 형식]'])
+            self.assertIn(focus, prompt)
+            self.assertIn('종합심리검사(Full Battery)', prompt)
+            self.assertIn('보고서체(~함, ~임, ~보임, ~나타남)', prompt)
+
+    def test_long_test_report_uses_score_specific_summary(self):
+        llm.Generation().draft('model', '심리검사', '검사 결과 및 소견\n' * 1000, [])
+        first, *_, final = self.engine.prompts
+        self.assertIn('척도별 점수와 단위', first)
+        self.assertIn('새로운 해석을 추가하지 마세요', first)
+        self.assertIn('척도별 수치', final)
+        self.assertIn('AI 해석 초안', final)
+        self.assertIn('검사 결과 및 관찰', final)
+        self.assertIn('두 문단', final)
+        self.assertIn('해석을 유보', final)
+        self.assertNotIn('원문에 명시된 해석과 제언만', final)
+
+    def test_custom_prompts_are_independent(self):
+        for kind in draft_prompts.DEFAULTS:
+            draft_prompts.save(kind, kind + ' 기록\n{예시}', '{kind} 항목별로 작성')
+        for kind in draft_prompts.DEFAULTS:
+            llm.Generation().draft('model', kind, '메모', ['발언'])
+            prompt = self.engine.prompts[-1]
+            self.assertIn(kind + ' 기록\n{예시}', prompt)
+            self.assertIn('발언\n\n' + kind + ' 항목별로 작성', prompt)
+            self.assertNotIn(draft_prompts.DEFAULTS[kind][1], prompt)
+
+    def test_legacy_shared_prompt_survives_individual_reset(self):
+        path = models.model_directory() / 'draft-prompt.json'
+        path.write_text(json.dumps(dict(system='공통 지침', request='공통 요청')), encoding='utf-8')
+        for kind in ('개인상담', '집단상담'):
+            self.assertEqual(draft_prompts.load(kind), ('공통 지침', '공통 요청'))
+        for kind in ('자문', '특별교육'):
+            self.assertEqual(draft_prompts.load(kind), draft_prompts.DEFAULTS[kind])
+        draft_prompts.save('개인상담', *draft_prompts.DEFAULTS['개인상담'])
+        self.assertEqual(draft_prompts.load('개인상담'), draft_prompts.DEFAULTS['개인상담'])
+        self.assertEqual(draft_prompts.load('집단상담'), ('공통 지침', '공통 요청'))
+
+    def test_oversized_prompt_rejected_before_summary(self):
+        draft_prompts.save('개인상담', '가' * llm.CONTEXT_SIZE, '요약')
+        with self.assertRaisesRegex(models.LanguageModelError, '프롬프트'):
+            llm.Generation().draft('model', '개인상담', '메모', [])
+        self.assertEqual(self.engine.prompts, [])
+
     def test_long_draft_covers_all_sections_then_synthesizes(self):
+        draft_prompts.save('집단상담', '최종 지침', '최종 요청')
         text = '첫 발언\n' + '학생의 말\n' * 3100 + '마지막 발언'
         llm.Generation().draft('model', '집단상담', '본문 내용', [text])
         *sections, final = self.engine.prompts
+        self.assertIn('최종 지침', final)
+        self.assertNotIn('최종 지침', sections[0])
         self.assertIn('본문 내용', sections[0])
         self.assertIn('첫 발언', sections[0])
         self.assertIn('마지막 발언', sections[-1])
@@ -374,6 +432,38 @@ class GenerationTests(TestCase):
 
 
 class EditorTests(IsolatedAsyncioTestCase):
+    async def test_draft_prompt_settings_save_and_reset(self):
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        with self.client.content, patch.object(models, 'model_directory', return_value=folder):
+            build_language_settings()
+            elements = self.client.elements.values()
+            fields = {e.label: e for e in elements if isinstance(e, ui.textarea)}
+            system = fields['작성 지침']
+            request = fields['자료 뒤에 붙는 요청 문구']
+
+            def click(text):
+                button = next(e for e in elements if isinstance(e, ui.button) and e.text == text)
+                UserInteraction(SimpleNamespace(client=self.client), {button}, text).click()
+
+            selector = next(e for e in elements if isinstance(e, ui.select) and e.label == '일지 종류')
+            self.assertEqual((system.value, request.value), draft_prompts.DEFAULTS['개인상담'])
+            system.value, request.value = '작성 원칙', '세 줄로 요약'
+            selector.value = '심리검사'
+            self.assertEqual((system.value, request.value), draft_prompts.DEFAULTS['심리검사'])
+            system.value = '검사 지침'
+            click('프롬프트 저장')
+            selector.value = '개인상담'
+            self.assertEqual((system.value, request.value), ('작성 원칙', '세 줄로 요약'))
+            click('프롬프트 저장')
+            self.assertEqual(draft_prompts.load('개인상담'), ('작성 원칙', '세 줄로 요약'))
+            request.value = '  '
+            click('프롬프트 저장')
+            click('기본값 불러오기')
+            self.assertEqual(draft_prompts.load('개인상담'), ('작성 원칙', '세 줄로 요약'))
+            click('프롬프트 저장')
+            self.assertEqual(draft_prompts.load('개인상담'), draft_prompts.DEFAULTS['개인상담'])
+            self.assertEqual(draft_prompts.load('심리검사')[0], '검사 지침')
+
     async def test_gemma_card_retries_install_and_updates_selection(self):
         folder = Path(self.enterContext(TemporaryDirectory()))
         self.enterContext(patch.object(models, 'model_directory', return_value=folder))
@@ -461,7 +551,7 @@ class EditorTests(IsolatedAsyncioTestCase):
             self.private = ui.editor(value='비밀 메모')
             journal_draft.add_draft_action(self.editor, '개인상담', SimpleNamespace(repository=self.record))
 
-    async def review(self, action, change=None):
+    async def review(self, action, change=None, kind='개인상담'):
         async def respond():
             async with asyncio.timeout(3):
                 while True:
@@ -476,14 +566,25 @@ class EditorTests(IsolatedAsyncioTestCase):
 
         async def show():
             with self.client.content:
-                await journal_draft._review(self.editor, '개인상담', self.record, '초안 작성')
+                await journal_draft._review(self.editor, kind, self.record, '초안 작성')
 
         with patch.object(TranscriptRepository, 'journal_texts', return_value=['학생: 발언']) as read, \
                 patch.object(llm.Generation, 'draft', return_value='<b>생성</b>\n둘째 줄') as draft:
             await asyncio.gather(show(), respond())
-            read.assert_called_once_with('개인상담', 5)
-            draft.assert_called_once_with(models.QUALITY.name, '개인상담', '아직 저장하지 않은 본문', ['학생: 발언'])
+            if kind == '심리검사':
+                read.assert_not_called()
+                draft.assert_called_once_with(models.QUALITY.name, kind, '아직 저장하지 않은 본문', [])
+            else:
+                read.assert_called_once_with('개인상담', 5)
+                draft.assert_called_once_with(models.QUALITY.name, '개인상담', '아직 저장하지 않은 본문', ['학생: 발언'])
             self.assertEqual(self.private.value, '비밀 메모')
+
+    async def test_psychological_test_uses_only_editor_and_requires_content(self):
+        await self.review('replace', kind='심리검사')
+        self.assertEqual(self.editor.value, '&lt;b&gt;생성&lt;/b&gt;<br>둘째 줄')
+        self.editor.value = ''
+        with self.assertRaisesRegex(models.LanguageModelError, '검사 결과 및 소견'):
+            await journal_draft._review(self.editor, '심리검사', self.record, '초안 작성')
 
     async def test_append_escaped_text_and_keep_original_formatting(self):
         self.assertIn('draft', self.editor.slots)

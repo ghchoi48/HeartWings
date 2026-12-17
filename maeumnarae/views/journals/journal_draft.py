@@ -45,10 +45,15 @@ async def _review(editor, kind, record, title):
     original = editor.value
     owner = record.record_id
     body = editor_text(original)
-    try:
-        transcripts = await run.io_bound(TranscriptRepository(record.database).journal_texts, kind, owner)
-    except (DatabaseError, ValueError, KeyError, TypeError):
-        raise LanguageModelError('연결된 축어록을 읽지 못했습니다. 일지와 축어록을 확인해 주세요.') from None
+    if kind == '심리검사':
+        if not body:
+            raise LanguageModelError('검사 결과 및 소견을 먼저 입력해 주세요.')
+        transcripts = []
+    else:
+        try:
+            transcripts = await run.io_bound(TranscriptRepository(record.database).journal_texts, kind, owner)
+        except (DatabaseError, ValueError, KeyError, TypeError):
+            raise LanguageModelError('연결된 축어록을 읽지 못했습니다. 일지와 축어록을 확인해 주세요.') from None
     if editor.is_deleted or record.database.is_locked or record.record_id != owner:
         return
     if not body and not transcripts:
@@ -64,7 +69,9 @@ async def _review(editor, kind, record, title):
             ui.spinner(size='1.2rem')
             status = ui.label('모델 준비 중…').props('role=status')
         preview = ui.textarea('초안').props('outlined rows=10 readonly').classes('w-full')
-        ui.label('발언자와 사실관계를 원문과 대조해 주세요. 본문에 반영한 뒤 일지를 저장해야 기록됩니다.'
+        check = ('검사명과 점수를 원문과 대조하고 AI 해석의 근거를 검토해 주세요.'
+                 if kind == '심리검사' else '발언자와 사실관계를 원문과 대조해 주세요.')
+        ui.label(f'{check} 본문에 반영한 뒤 일지를 저장해야 기록됩니다.'
                  ).classes('text-sm text-slate-600')
         with ui.row().classes('w-full items-center justify-end gap-2'):
             cancel = ui.button('생성 중지').props('flat')
@@ -105,7 +112,7 @@ async def _review(editor, kind, record, title):
         # 모델의 출력은 HTML로 해석하지 않는다. 원래 본문은 서식을 그대로 보존한다.
         draft = editor_html(preview.value.strip(), 'text')
         value = original + '<br><br>' + draft if body and action == 'append' else draft
-        if len(value) > 200000:
+        if len(value) > (20000 if kind == '심리검사' else 200000):
             raise LanguageModelError('본문 길이 제한을 초과합니다. 내용을 줄여 주세요.')
         editor.value = value
     except InterruptedError:

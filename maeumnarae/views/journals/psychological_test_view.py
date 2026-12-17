@@ -5,6 +5,7 @@ from maeumnarae.core.dates import KST
 from maeumnarae.views.shared.confirm_dialog import confirm_discard
 from maeumnarae.views.shared.table_selection import bind_current_row
 from maeumnarae.views.journals.journal_card import journal_card
+from maeumnarae.views.journals.journal_draft import add_draft_action
 from maeumnarae.views.journals.journal_list import JournalList
 
 from nicegui import run, ui
@@ -190,10 +191,11 @@ class PsychologicalTestView:
                                      min=1, max=1440, step=1).props('outlined').classes('w-36')
             ui.label('검사 결과 및 소견').classes('font-semibold')
             content = rich_text_editor(value=editor_html(entry.content, entry.content_format) if entry else '',
-                                placeholder='검사 결과 및 소견을 입력하세요.').classes('w-full').props("""min-height=320px :toolbar='[["bold", "italic", "underline", "strike"], ["unordered", "ordered"], ["indent", "outdent"], ["link"], ["left", "center", "right"], ["undo", "redo"]]'""")
+                                placeholder='검사 결과 및 소견을 입력하세요.').classes('w-full').props('min-height=320px')
             message = ui.label().classes('text-sm text-red-700')
             with ui.row().classes('w-full items-center'):
                 files = attachment_button(self.repository.database, 'test', entry.id if entry else None)
+                add_draft_action(content, '심리검사', files)
                 ui.space()
                 save_button = ui.button('일지 저장', icon='save')
         fields = (title, target, test_date, test_time, duration, content)

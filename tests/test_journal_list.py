@@ -1301,6 +1301,20 @@ class JournalListTest(IsolatedAsyncioTestCase):
                          ['가람 · 1학년 2반 · 번호 7', '나래 · 2학년 3반 · 번호 미입력'])
         self.assertEqual(repo.list(limit=1), [view.selected])
 
+    async def test_psychological_test_editor_has_draft_action(self):
+        self.enterContext(patch('nicegui.ui.run_javascript'))
+        view, _ = self.make_view(PsychologicalTestView)
+        view.selected.name = '가람'
+        self.entry.student_id = view.selected.id
+        self.entry.content = '검사 결과'
+        self.entry.content_format = 'text'
+        with patch('maeumnarae.views.journals.psychological_test_view.default_duration_minutes', return_value=60):
+            for entry in (None, self.entry):
+                await view.open_editor(entry)
+                editor = next(e for e in self.client.elements.values() if isinstance(e, ui.editor))
+                self.assertIn('draft', editor.slots)
+                self.assertEqual(view.editor_attachments.repository.record_id, entry.id if entry else None)
+
     async def test_views_page_and_refresh(self):
         for kind in (CounselingView, SpecialEducationView, GroupCounselingView,
                      ConsultationView, PsychologicalTestView):

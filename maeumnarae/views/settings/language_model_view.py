@@ -6,6 +6,7 @@ from threading import Event
 from nicegui import ui
 
 from maeumnarae.services import language_models as models
+from maeumnarae.services import draft_prompts
 from maeumnarae.views.settings.model_cards import ModelCards, acceleration_control, model_information, repair_button
 from maeumnarae.views.shared.confirm_dialog import confirm_discard
 from maeumnarae.views.shared.local_generation import LocalGeneration
@@ -167,6 +168,59 @@ def build_language_settings():
     chat.set_model(active, False, True)
     model_card.on_value_change(check)
     chat.card.on_value_change(check)
+    _draft_prompt_settings()
+
+
+def _draft_prompt_settings():
+    kind = '개인상담'
+    pending = {}
+
+    def switch(event):
+        nonlocal kind
+        system.value, request.value = pending.get(event.value) or draft_prompts.load(event.value)
+        kind = event.value
+        status.text = '저장하지 않은 변경 사항이 있습니다.' if kind in pending else ''
+
+    def changed():
+        if selector.value != kind:  # 일지 전환 중 필드에 채운 값은 편집으로 처리하지 않는다.
+            return
+        pending[kind] = system.value, request.value
+        status.text = '저장하지 않은 변경 사항이 있습니다.'
+
+    def reset():
+        system.value, request.value = draft_prompts.DEFAULTS[kind]
+        status.text = '기본값을 불러왔습니다. 적용하려면 저장해 주세요.'
+
+    def save():
+        if not system.value.strip() or not request.value.strip():
+            ui.notify('작성 지침과 요청 문구를 모두 입력해 주세요.', type='warning')
+            return
+        try:
+            draft_prompts.save(kind, system.value, request.value)
+        except (OSError, ValueError):
+            ui.notify('프롬프트를 저장하지 못했습니다. 설정 파일과 쓰기 권한을 확인해 주세요.', type='negative')
+            return
+        pending.pop(kind, None)
+        status.text = f'저장했습니다. 다음 {kind} 초안부터 적용됩니다.'
+
+    with settings_card('일지별 초안 프롬프트', 'edit_note',
+                       '일지 종류를 선택해 작성 지침과 요청 문구를 각각 저장합니다.', collapsible=True):
+        selector = ui.select(list(draft_prompts.DEFAULTS), label='일지 종류', value=kind, on_change=switch)
+        selector.props('outlined dense').classes('w-full max-w-xs')
+        ui.label('본문과 연결된 축어록이 자동으로 포함됩니다. 심리검사는 ‘검사 결과 및 소견’ 본문만 사용합니다. '
+                 '{kind}는 선택한 일지 종류로 바뀝니다.'
+                 ).classes('text-sm text-slate-600')
+        ui.label('문구는 이 컴퓨터에 저장되므로 학생 이름이나 상담 내용은 입력하지 마세요.'
+                 ).classes('text-sm text-slate-500')
+        instructions, suffix = draft_prompts.load(kind)
+        system = ui.textarea('작성 지침', value=instructions).props('outlined rows=10').classes('w-full')
+        request = ui.textarea('자료 뒤에 붙는 요청 문구', value=suffix).props('outlined rows=3').classes('w-full')
+        with ui.row().classes('w-full items-center justify-end gap-2'):
+            status = ui.label().classes('text-sm text-slate-600 mr-auto').props('role=status')
+            ui.button('기본값 불러오기', on_click=reset).props('flat')
+            ui.button('프롬프트 저장', on_click=save)
+        for field in (system, request):
+            field.on_value_change(changed)
 
 
 class _Chat:
