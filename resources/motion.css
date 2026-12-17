@@ -1,0 +1,182 @@
+/* 구형 WebView에서는 근사 곡선을 사용한다. */
+:root {
+    --spring-smooth: cubic-bezier(.2, .7, .2, 1);
+    --spring-snappy: cubic-bezier(.2, .85, .3, 1.18);
+    --press-transform: scale(.95);
+}
+
+@supports (transition-timing-function: linear(0, 1)) {
+    /* 감쇠비 1.0과 0.72인 스프링의 응답을 24구간으로 나눈 값 (ω₀t = 0…9). */
+    :root {
+        --spring-smooth: linear(
+            0, .055, .173, .31, .442, .559, .658, .737, .801, .85, .888, .917,
+            .939, .955, .967, .976, .983, .987, .991, .994, .995, .997, .998, .998, 1
+        );
+        --spring-snappy: linear(
+            0, .059, .194, .359, .524, .672, .793, .886, .952, .996, 1.022, 1.035,
+            1.038, 1.036, 1.031, 1.025, 1.019, 1.013, 1.008, 1.005, 1.002, 1, .999, .999, 1
+        );
+    }
+}
+
+/* 누르는 동안에도 클릭 영역과 메뉴가 열릴 기준점은 고정한다. */
+.q-btn--actionable > .q-btn__content,
+.q-tab__content,
+.q-checkbox__inner,
+.q-radio__inner,
+.q-toggle__thumb::after {
+    transition: transform 210ms var(--spring-snappy), opacity 120ms var(--spring-smooth);
+}
+.app-sidebar .q-btn__content { transform-origin: 12px center; }
+.q-btn--actionable:is(:active, .q-btn--active) > .q-btn__content,
+.q-tab:not(.disabled):active .q-tab__content,
+.q-checkbox:not(.disabled):active .q-checkbox__inner,
+.q-radio:not(.disabled):active .q-radio__inner,
+.q-toggle:not(.disabled):active .q-toggle__thumb::after {
+    transform: var(--press-transform);
+    opacity: .72;
+    transition-duration: 75ms;
+    transition-timing-function: var(--spring-smooth);
+}
+.q-btn--actionable.q-btn--standard::before { transition: none; }
+.q-btn > .q-ripple, .q-tab > .q-ripple { display: none; }
+
+/* 목록·일지 안의 개별 동작 버튼을 누를 때는 행 전체가 반응하지 않게 한다. */
+:is(.q-item--clickable, .q-table tr.cursor-pointer, .nicegui-row[role="button"],
+    .app-calendar button[aria-pressed], .home-drag-handle) {
+    transition: opacity 150ms var(--spring-smooth);
+}
+:is(.q-item--clickable, .q-table tr.cursor-pointer, .nicegui-row[role="button"],
+    .app-calendar button[aria-pressed], .home-drag-handle):active:not(.disabled, :disabled, :has(.q-btn:active)) {
+    opacity: .72;
+    transition-duration: 65ms;
+}
+.home-drag-handle:active { cursor: grabbing; }
+
+/* Quasar의 기본 스위치와 작은 스위치 모두 손잡이의 시작점을 고정한다. */
+.q-toggle { --thumb-start: .25em; --thumb-travel: .4em; }
+.q-toggle--dense { --thumb-start: 0px; --thumb-travel: .3em; }
+[dir="rtl"] .q-toggle { --thumb-direction: -1; }
+.q-toggle__thumb {
+    inset-inline-start: var(--thumb-start);
+    transition: transform 240ms var(--spring-snappy);
+}
+.q-toggle__inner--truthy .q-toggle__thumb {
+    transform: translateX(calc(var(--thumb-travel) * var(--thumb-direction, 1)));
+}
+.q-toggle__inner--indet .q-toggle__thumb {
+    transform: translateX(calc(var(--thumb-travel) * var(--thumb-direction, 1) / 2));
+}
+.q-toggle__track { transition: opacity 150ms var(--spring-smooth); }
+.q-toggle__thumb::before, .q-checkbox__inner::before, .q-radio__inner::before, .q-radio__check {
+    transition-timing-function: var(--spring-snappy);
+}
+.q-expansion-item__toggle-icon { transition: transform 240ms var(--spring-snappy); }
+.q-tab__indicator { transition-timing-function: var(--spring-snappy) !important; }
+
+/* Quasar가 잠금 해제 시 켜는 너비와 본문 여백 전환도 제외한다. */
+@layer overrides {
+    .q-body--layout-animate .q-page-container,
+    .q-body--layout-animate .q-drawer { transition: none !important; }
+}
+.sidebar-collapsed .sidebar-label { opacity: 0; }
+
+@media (prefers-reduced-motion: no-preference) {
+    /* Quasar가 본문 너비를 한 번만 바꾸면, 그 차이만큼 시작 위치를 보정한다.
+       메뉴를 고정하고 본문만 그 위로 이동시켜 도중에 방향을 바꿔도 아이콘이 흔들리지 않는다. */
+    @supports selector(:has(*)) {
+        .q-drawer:has(> .app-sidebar) { z-index: 0; }
+        .app-sidebar { min-width: calc(var(--sidebar-width) - 1px); }
+        .q-page {
+            position: relative;
+            z-index: 1;
+            box-shadow: -1px 0 rgb(0 0 0 / 12%), -9px 0 white;
+            transition: transform 300ms var(--spring-smooth);
+        }
+        body.body--dark .q-page {
+            box-shadow: -1px 0 rgb(255 255 255 / 28%), -9px 0 var(--q-dark);
+        }
+        .sidebar-collapsed .q-page {
+            --sidebar-shift: calc(var(--sidebar-width) - var(--sidebar-compact));
+            left: var(--sidebar-shift);
+            transform: translateX(calc(-1 * var(--sidebar-shift)));
+        }
+        .sidebar-label { transition: opacity 160ms var(--spring-smooth); }
+    }
+
+    /* 화면을 다시 표시할 때만 실행한다. 목록·위젯 갱신에는 적용하지 않는다. */
+    .app-page, .year-review-slide-up { animation: app-arrive 260ms var(--spring-smooth); }
+    .year-review-slide-up { --arrive-offset: 10px; }
+    @keyframes app-arrive {
+        from { opacity: .35; transform: translateY(var(--arrive-offset, -6px)); }
+    }
+    .home-editing .home-edit-control {
+        animation: widget-control-arrive 220ms var(--spring-snappy);
+    }
+    @keyframes widget-control-arrive {
+        from { opacity: 0; transform: scale(.84); }
+    }
+    .calendar-refreshing .q-icon { animation: calendar-refresh-spin 1s linear infinite; }
+    @keyframes calendar-refresh-spin {
+        to { transform: rotate(360deg); }
+    }
+}
+
+/* 탭의 순서는 이동 방향으로만 알리고, 나가는 패널은 빠르게 지운다. */
+.q-panel:is(.q-transition--slide-left-enter-active, .q-transition--slide-right-enter-active) {
+    transition: transform 240ms var(--spring-smooth), opacity 150ms var(--spring-smooth);
+}
+.q-panel.q-transition--slide-left-enter-from { transform: translateX(14px); opacity: 0; }
+.q-panel.q-transition--slide-right-enter-from { transform: translateX(-14px); opacity: 0; }
+.q-panel:is(.q-transition--slide-left-leave-active, .q-transition--slide-right-leave-active) {
+    transition: opacity 100ms var(--spring-smooth);
+    pointer-events: none;
+}
+.q-panel:is(.q-transition--slide-left-leave-to, .q-transition--slide-right-leave-to) {
+    transform: none;
+    opacity: 0;
+}
+
+/* 대화상자는 화면 중앙에서, 빠른 검색은 상단 바 바로 아래에서 열린다. */
+.q-dialog__inner.q-transition--scale-enter-active {
+    transition: transform 300ms var(--spring-smooth), opacity 160ms var(--spring-smooth);
+}
+.q-dialog__inner.q-transition--scale-enter-from { transform: translateY(10px) scale(.975); }
+.q-dialog__inner.q-transition--scale-leave-to { transform: none; }
+.q-dialog__inner.q-transition--scale-leave-active,
+.q-dialog__backdrop.q-transition--fade-enter-active,
+.q-dialog__backdrop.q-transition--fade-leave-active {
+    transition: opacity 150ms var(--spring-smooth);
+}
+.global-search-panel { transition: transform 240ms var(--spring-smooth); }
+.global-search-dialog .q-transition--fade-enter-from > .global-search-panel {
+    transform: translateY(-12px);
+}
+.q-notification { transition: transform 300ms var(--spring-smooth), opacity 160ms var(--spring-smooth); }
+.q-notification[class*="-leave-active"] { transition: opacity 140ms var(--spring-smooth); }
+.q-notification[class*="-leave-to"] { transform: none; }
+
+@media (prefers-reduced-motion: reduce) {
+    /* 유지해야 하는 상태(스위치 위치, 펼침 화살표, 진행률)는 즉시 바꾼다. */
+    :root { --press-transform: none; }
+    .q-toggle__thumb, .q-expansion-item__toggle-icon, .q-expansion-item__content,
+    .q-checkbox__truthy, .q-linear-progress__model, .q-toggle__thumb::before,
+    .q-checkbox__inner::before, .q-radio__inner::before, .q-radio__check {
+        transition: none !important;
+    }
+    .q-tab__indicator { transform: none !important; }
+    .q-ripple { display: none; }
+    .q-panel[class*="q-transition--"], .q-dialog__inner[class*="q-transition--"],
+    .q-dialog__backdrop[class*="q-transition--"],
+    .global-search-dialog .q-dialog__inner > .global-search-panel, .q-notification {
+        transform: none;
+        transition: opacity 80ms linear;
+    }
+    .q-animate--scale, .q-spinner-mat, .q-spinner-mat .path,
+    .q-linear-progress__model--indeterminate::before,
+    .q-linear-progress__model--indeterminate::after { animation: none; }
+    .q-spinner-mat .path { stroke-dasharray: 90 150; }
+    /* 채팅 대기 점은 CSS 대신 SVG animate로 크기와 투명도가 바뀐다. */
+    .llm-chat .q-spinner circle { r: 12px !important; fill-opacity: .8 !important; }
+    .q-linear-progress__model--indeterminate::before { opacity: .45; }
+}

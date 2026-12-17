@@ -32,18 +32,6 @@ class YearPreparationView:
         return 'students' if self.workspace.stage <= 3 else 'teachers'
 
     def build(self, *, on_finished=None):
-        ui.add_css('''
-            @keyframes year-review-slide-up {
-                from { transform: translateY(40px); opacity: 0; }
-                to { transform: translateY(0); opacity: 1; }
-            }
-            .year-review-slide-up {
-                animation: year-review-slide-up 240ms ease-out both;
-            }
-            @media (prefers-reduced-motion: reduce) {
-                .year-review-slide-up { animation: none; }
-            }
-        ''')
         self.workspace = RosterWorkspace('새 학년도 준비', (
             '학생 학년도·파일 선택', '학생 명단 확인·수정', '학생 진급 완료',
             '교사 학년도·파일 선택', '교사 명단 확인·수정', '교사 명부 갱신 완료',

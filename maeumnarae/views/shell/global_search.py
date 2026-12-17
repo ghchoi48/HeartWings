@@ -252,13 +252,15 @@ class GlobalSearch(SearchResults):
                 self.build_dialog()
         if not self.dialog.value:
             self.read_scopes()
+            # 닫기 전환이 끝날 때 NiceGUI가 보관한 이전 입력 대신 clear()의 값을 다시 보낸다.
+            self.query.update()
             self.dialog.open()
             self.activate()
         self.query.run_method('focus')
 
     def build_dialog(self):
         self.dialog = ui.dialog().classes('global-search-dialog').props(
-            'aria-label="통합 검색" position=top transition-show=none transition-hide=fade transition-duration=120')
+            'aria-label="통합 검색" position=top transition-show=fade transition-hide=fade transition-duration=150')
         with self.dialog, ui.card().classes('global-search-panel flex flex-col flex-nowrap shadow-xl') as panel:
             self.query = search_input(placeholder='이름, 제목 또는 본문 검색', on_change=self.lookup).props(
                 f'autofocus borderless clearable autocomplete=off aria-label="검색어" maxlength={MAX_QUERY}'

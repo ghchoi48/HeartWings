@@ -16,6 +16,7 @@ from maeumnarae.core.live_database import (
     has_key_files, is_new_target, migration_pending, needs_previous_password, offers_password_reset,
     open_live_database, rotation_pending,
 )
+from maeumnarae.core.paths import RESOURCE_ROOT
 from maeumnarae.views.settings.recovery_settings_view import build_forgot_password
 from maeumnarae.services.data_management.database_maintenance import initialize_app_database
 from maeumnarae.repositories.journals.counseling_repo import CounselingRepository
@@ -28,18 +29,18 @@ from maeumnarae.core.app_fonts import register_fonts
 from maeumnarae.views.shell.update_notification import StartupUpdateCheck
 
 
+SIDEBAR_WIDTH = 200
+SIDEBAR_COLLAPSED_WIDTH = 64
+
+
 def register_page(path: Path, *, native_window: bool = False, keyslots: bool = True) -> None:
     """페이지마다 비밀번호를 입력받는다. 전역으로 잠금 해제된 저장소를 공유하지 않는다."""
     register_fonts()
     ui.card.default_classes('shadow-md')
 
-    cursor_dir = Path(__file__).resolve().parent.parent / 'resources' / 'cursors'
-    app.add_static_files('/app-cursors', str(cursor_dir))
-
-
-    app.add_static_files('/home-assets', str(cursor_dir.parent / 'home'))
-
-    app.add_static_files('/calendar-v7', str(cursor_dir.parent / 'fullcalendar-7.1.5'))
+    app.add_static_files('/app-cursors', str(RESOURCE_ROOT / 'cursors'))
+    app.add_static_files('/home-assets', str(RESOURCE_ROOT / 'home'))
+    app.add_static_files('/calendar-v7', str(RESOURCE_ROOT / 'fullcalendar-7.1.5'))
 
     update_check = StartupUpdateCheck()
     for name in ('icon.ico', 'icon-dark.ico', 'logo.png', 'logo-dark.png'):
@@ -58,6 +59,7 @@ def register_page(path: Path, *, native_window: bool = False, keyslots: bool = T
                          '<script src="/calendar-v7/locales-all/global.js"></script>')
         first_run = is_new_target(path)
         ui.colors(primary=DEFAULT_PRIMARY, secondary='#64748b')
+        ui.add_css(RESOURCE_ROOT / 'motion.css')
         ui.add_css('''
             /* WKWebView에서도 Tailwind shadow-md와 같은 값을 직접 적용한다. */
             .q-card.nicegui-card.shadow-md {
@@ -233,14 +235,9 @@ def register_page(path: Path, *, native_window: bool = False, keyslots: bool = T
                 overflow-x: hidden;
                 clip-path: inset(0 8px 0 0);
             }
-            .q-drawer:has(.app-sidebar) { transition: width 200ms ease; }
-            .q-page-container { transition: padding-left 200ms ease; }
-            @media (prefers-reduced-motion: reduce) {
-                .q-drawer:has(.app-sidebar), .q-page-container { transition: none; }
-            }
             .app-sidebar > .q-btn {
-                width: 184px;
-                min-width: 184px;
+                width: calc(var(--sidebar-width) - 16px);
+                min-width: calc(var(--sidebar-width) - 16px);
                 padding-left: 12px;
                 padding-right: 12px;
             }
@@ -282,14 +279,6 @@ def register_page(path: Path, *, native_window: bool = False, keyslots: bool = T
                 gap: 0;
                 border-radius: 0 0 14px 14px;
             }
-            @media (prefers-reduced-motion: no-preference) {
-                .global-search-panel { animation: search-slide-down 220ms ease-out; }
-                @keyframes search-slide-down {
-                    from { transform: translateY(-100%); }
-                    to { transform: translateY(0); }
-                }
-            }
-
             /* 라이트 모드 */
             body:not(.body--dark) input,
             body:not(.body--dark) textarea,
@@ -304,19 +293,17 @@ def register_page(path: Path, *, native_window: bool = False, keyslots: bool = T
                 cursor: url('/app-cursors/text-dark.cur'), text !important;
             }
         ''')
+        layout = ui.context.client.layout
+        layout.style(f'--sidebar-width: {SIDEBAR_WIDTH}px; --sidebar-compact: {SIDEBAR_COLLAPSED_WIDTH}px')
         drawer = ui.left_drawer(value=False, bordered=True).props(
-            'width=200 behavior=desktop').classes('app-sidebar bg-white')
+            f'width={SIDEBAR_WIDTH} behavior=desktop').classes('app-sidebar bg-white')
         drawer.set_visibility(False)
-        sidebar_collapsed = False
 
         def toggle_sidebar():
-            nonlocal sidebar_collapsed
-            sidebar_collapsed = not sidebar_collapsed
-            if sidebar_collapsed:
-                drawer.props('width=64')
-            else:
-                drawer.props('width=200')
-            sidebar_toggle.props(f'aria-expanded={str(not sidebar_collapsed).lower()}')
+            layout.classes(toggle='sidebar-collapsed')
+            collapsed = 'sidebar-collapsed' in layout.classes
+            drawer.props(f'width={SIDEBAR_COLLAPSED_WIDTH if collapsed else SIDEBAR_WIDTH}')
+            sidebar_toggle.props(f'aria-expanded={str(not collapsed).lower()}')
 
         with ui.header().classes('items-center justify-between flex-nowrap px-6') as header:
             sidebar_toggle = ui.button(icon='menu', color=None, on_click=toggle_sidebar).props(

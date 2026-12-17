@@ -128,6 +128,7 @@ class AppLayout:
             self.transcripts.panel = self.panels['transcripts']
             self.panels['statistics'] = ui.column().classes('w-full')
             for name, panel in self.panels.items():
+                panel.classes('app-page')
                 if name not in ('home', 'settings', 'statistics', 'calendar', 'search'):
                     panel.classes('scrollable-card-page')
         self.navigate('home')
