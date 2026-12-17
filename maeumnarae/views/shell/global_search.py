@@ -216,17 +216,17 @@ class GlobalSearch(SearchResults):
     def install(self, header):
         with header:
             self.button = ui.button(icon='search', color=None, on_click=self.open).props(
-                'flat no-caps aria-label="통합 검색" aria-keyshortcuts="Control+k"'
+                'flat no-caps aria-label="통합 검색" aria-keyshortcuts="Control+f"'
             ).classes('shrink-0 rounded-lg')
             with self.button:
                 ui.label('통합 검색').classes('gt-xs ml-1')
-                ui.label('Ctrl+K').classes('gt-sm text-xs ml-2')
-                ui.tooltip('통합 검색 (Ctrl+K)')
+                ui.label('Ctrl+F').classes('gt-sm text-xs ml-2')
+                ui.tooltip('통합 검색 (Ctrl+F)')
         self.button.on('vnodeMounted', js_handler='''({el: button}) => {
             button.searchKeys = new AbortController();
             document.addEventListener('keydown', event => {
                 if (!event.ctrlKey || event.shiftKey || event.altKey || event.metaKey ||
-                    (event.code !== 'KeyK' && event.key.toLowerCase() !== 'k')) return;
+                    (event.code !== 'KeyF' && event.key.toLowerCase() !== 'f')) return;
                 if (button.disabled) return;
                 if (document.querySelector('.q-dialog') && !document.querySelector('.global-search-panel')) return;
                 event.preventDefault();
