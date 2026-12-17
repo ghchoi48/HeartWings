@@ -81,6 +81,15 @@ def build_language_settings():
         if not status.is_deleted:
             status.text = message
 
+    def change_thinking(event):
+        if event.value == models.thinking_enabled():
+            return
+        try:
+            models.set_thinking(event.value)
+        except OSError:
+            event.sender.set_value(models.thinking_enabled())
+            ui.notify('추론 모드를 저장하지 못했습니다. 폴더 권한을 확인해 주세요.', type='warning')
+
     async def check(event):
         nonlocal checked, checking
         # 음성 모델만 쓸 때는 언어 모델 폴더를 조회하지 않는다.
@@ -150,6 +159,10 @@ def build_language_settings():
                               on_click=lambda: change(active)).props('flat').set_enabled(not busy)
 
         choices()
+        with ui.column().classes('w-full gap-1'):
+            ui.switch('추론 모드', value=models.thinking_enabled(), on_change=change_thinking)
+            ui.label('다음 채팅과 일지 초안부터 적용됩니다. 켜면 답변을 준비하는 시간이 길어질 수 있습니다.'
+                     ).classes('text-sm text-slate-600')
         with ui.row().classes('w-full items-center gap-3') as progress_area:
             progress = ui.linear_progress(value=0).classes('grow w-auto')
             ui.button('설치 중지', on_click=cancelled.set).props('flat')

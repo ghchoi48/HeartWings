@@ -58,6 +58,14 @@ def selected_model():
     return read_preference(model_directory() / 'selected-model.txt', MODELS, FAST.name)
 
 
+def thinking_enabled():
+    return read_preference(model_directory() / 'thinking.txt', ('on', 'off'), 'off') == 'on'
+
+
+def set_thinking(enabled):
+    save_preference(model_directory() / 'thinking.txt', 'on' if enabled else 'off')
+
+
 @contextmanager
 def _exclusive():
     # 다른 창의 모델 삭제·교체 및 동시에 여러 모델을 메모리에 올리는 일을 막는다.

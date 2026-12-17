@@ -18,7 +18,7 @@ from maeumnarae.repositories.journals.transcript_repo import TranscriptRepositor
 from maeumnarae.services import language_models as models, llm
 from maeumnarae.views.journals import journal_draft
 from maeumnarae.views.journals.counseling_content import editor_text
-from maeumnarae.views.settings.language_model_view import _Chat
+from maeumnarae.views.settings.language_model_view import _Chat, build_language_settings
 
 
 class InstallationTests(TestCase):
@@ -133,6 +133,14 @@ class FakeEngine:
     def eval(self, tokens):
         self.batches.extend(tokens)
 
+    def token_eos(self):
+        return None
+
+    def generate(self, tokens, **options):
+        assert ''.join(tokens).endswith('<think>\n')
+        yield from '중간 내용</think>'
+        raise AssertionError('추론 종료 후에도 생성을 계속했습니다.')
+
     def create_completion(self, *, prompt, **options):
         assert options['stream']
         assert prompt[:len(self.batches)] == self.batches
@@ -144,6 +152,7 @@ class FakeEngine:
 
 class GenerationTests(TestCase):
     def setUp(self):
+        self.thinking = self.enterContext(patch.object(llm, 'thinking_enabled', return_value=False))
         self.engine = FakeEngine()
         self.open = self.enterContext(patch.object(llm, 'open_model', return_value=nullcontext(self.engine)))
 
@@ -155,6 +164,33 @@ class GenerationTests(TestCase):
         self.assertIn('전 답변', prompt)
         self.assertNotIn('오래됨', prompt)
         self.assertEqual(prompt.count('<|im_start|>system'), 1)
+        self.assertTrue(prompt.endswith('<think>\n\n</think>\n\n'))
+
+    def test_thinking_only_returns_final_text_for_chat_and_long_drafts(self):
+        self.thinking.return_value = True
+        updates = []
+        job = llm.Generation(lambda stage, text: updates.append(text))
+        self.assertEqual(job.chat('model', '질문', []), '정리한 결과')
+        self.assertEqual(job.draft('model', '개인상담', '긴 기록\n' * 2000, []), '정리한 결과')
+        self.assertGreater(len(self.engine.prompts), 3)
+        for prompt in self.engine.prompts:
+            self.assertTrue(prompt.endswith('<think>\n중간 내용\n</think>\n\n'))
+            self.assertEqual(prompt.count('중간 내용'), 1)
+        self.assertNotIn('중간 내용', ''.join(updates))
+
+    def test_thinking_budget_reserves_answer_space(self):
+        self.thinking.return_value = True
+        self.engine.generate = lambda *args, **kwargs: iter('x' * 9000)
+        job = llm.Generation()
+        self.assertEqual(job.chat('model', 'a' * (job.input_limit - 250), []), '정리한 결과')
+        self.assertTrue(self.engine.prompts[0].endswith('\n</think>\n\n'))
+
+    def test_cancel_during_thinking(self):
+        self.thinking.return_value = True
+        job = llm.Generation(lambda stage, text: job.cancelled.set() if '추론 중' in stage else None)
+        with self.assertRaises(InterruptedError):
+            job.chat('model', '질문', [])
+        self.assertFalse(self.engine.prompts)
 
     def test_draft_handles_both_or_either_source_and_rejects_empty(self):
         with self.assertRaisesRegex(models.LanguageModelError, '본문'):
@@ -181,6 +217,18 @@ class GenerationTests(TestCase):
 
 
 class EditorTests(IsolatedAsyncioTestCase):
+    async def test_thinking_switch_persists_for_new_requests(self):
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        with self.client.content, patch.object(models, 'model_directory', return_value=folder):
+            build_language_settings()
+            switch = next(e for e in self.client.elements.values() if isinstance(e, ui.switch))
+            self.assertFalse(switch.value)
+            switch.set_value(True)
+            active = llm.Generation()
+            switch.set_value(False)
+            self.assertTrue(active.thinking)
+            self.assertFalse(llm.Generation().thinking)
+
     async def asyncSetUp(self):
         self.client = Client(ui.page('/test-draft'))
         self.addCleanup(self.client.delete)

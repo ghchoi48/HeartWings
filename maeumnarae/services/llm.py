@@ -3,7 +3,7 @@
 from threading import Event
 from time import monotonic
 
-from maeumnarae.services.language_models import CONTEXT_SIZE, LanguageModelError, open_model
+from maeumnarae.services.language_models import CONTEXT_SIZE, LanguageModelError, open_model, thinking_enabled
 
 
 _CHAT = '당신은 학교 상담교사의 글쓰기 도우미입니다. 질문에 한국어로 간결하게 답하세요. 모르는 사실을 지어내지 마세요.'
@@ -19,23 +19,26 @@ _SUMMARY = (
     '실제 발언, 행동, 합의만 화자별로 구분해 5문장 이내의 한국어로 요약하세요. 추측, 평가, 진단을 추가하지 마세요.'
 )
 _MAX_OUTPUT = 1024
+_THINK_BUDGET = 2048
 
 
-def _prompt(engine, system, text, history=()):
-    """두 공식 Qwen3 모델의 비사고 모드. 입력의 특수 문자열이 대화 경계를 바꾸지 못하게 한다."""
+def _prompt(engine, system, text, history=(), *, thinking=False):
+    """Qwen3의 사고 블록을 열고, 비활성화된 경우 즉시 닫는다."""
     def turn(role, content):
         return f'<|im_start|>{role}\n{content.replace("<|", "＜|")}<|im_end|>\n'
 
     prompt = turn('system', system)
     for question, answer in history:
         prompt += turn('user', question) + turn('assistant', answer)
-    prompt += turn('user', text) + '<|im_start|>assistant\n<think>\n\n</think>\n\n'
+    prompt += turn('user', text) + '<|im_start|>assistant\n<think>\n'
+    if not thinking:
+        prompt += '\n</think>\n\n'
     return engine.tokenize(prompt.encode(), add_bos=False, special=True)
 
 
-def _sections(engine, text):
+def _sections(engine, text, limit):
     """한국어 글자를 자르지 않고 가능하면 발화나 단어 사이에서 나눈다."""
-    if len(engine.tokenize(text.encode(), add_bos=False)) <= CONTEXT_SIZE - _MAX_OUTPUT:
+    if len(engine.tokenize(text.encode(), add_bos=False)) <= limit:
         yield text
         return
     middle = len(text) // 2
@@ -44,8 +47,8 @@ def _sections(engine, text):
     if cut < 0:
         cut = text.rfind(' ', start, middle)
     cut = cut + 1 if cut >= 0 else middle
-    yield from _sections(engine, text[:cut])
-    yield from _sections(engine, text[cut:])
+    yield from _sections(engine, text[:cut], limit)
+    yield from _sections(engine, text[cut:], limit)
 
 
 class Generation:
@@ -54,10 +57,31 @@ class Generation:
     def __init__(self, progress=None):
         self.cancelled = Event()
         self.progress = progress
+        self.thinking = thinking_enabled()
+        self.input_limit = CONTEXT_SIZE - _MAX_OUTPUT - (_THINK_BUDGET if self.thinking else 0)
 
     def _check(self):
         if self.cancelled.is_set():
             raise InterruptedError
+
+    def _think(self, engine, tokens, stage):
+        # 추론은 토큰으로만 처리하고, 한도에 도달해도 최종 답변 공간을 남긴다.
+        if self.progress:
+            self.progress(f'{stage} 추론 중…', '')
+        end = engine.tokenize(b'</think>', add_bos=False, special=True)
+        closing = engine.tokenize(b'\n</think>\n\n', add_bos=False, special=True)
+        thought = []
+        for token in engine.generate(tokens, temp=0.6, top_p=0.95, top_k=20, min_p=0.0):
+            self._check()
+            if token == engine.token_eos():
+                break
+            thought.append(token)
+            if thought[-len(end):] == end:
+                del thought[-len(end):]
+                break
+            if len(thought) >= _THINK_BUDGET - len(closing):
+                break
+        return tokens + thought + closing
 
     def _complete(self, engine, tokens, stage, *, summary=False, temperature=0.0):
         self._check()
@@ -70,12 +94,15 @@ class Generation:
             self._check()
             if self.progress:
                 self.progress(f'{stage} 입력 읽는 중 {(offset + engine.n_batch) / len(tokens):.0%}', '')
+        if self.thinking:
+            tokens = self._think(engine, tokens, stage)
+            self._check()
         result = ''
         last_update = 0
         for chunk in engine.create_completion(
                 prompt=tokens, max_tokens=384 if summary else _MAX_OUTPUT, stream=True,
                 temperature=temperature, top_p=0.85, top_k=20, repeat_penalty=1.05,
-                stop=['<|im_end|>', '<|im_start|>']):
+                stop=['<|im_end|>', '<|im_start|>', '<think>', '</think>']):
             self._check()
             choice = chunk['choices'][0]
             result += choice['text']
@@ -97,8 +124,8 @@ class Generation:
             # 대화가 길어지면 가장 오래된 질문·답변 쌍부터 제외한다.
             history = history[-6:]
             while True:
-                tokens = _prompt(engine, _CHAT, question, history)
-                if len(tokens) + _MAX_OUTPUT <= CONTEXT_SIZE:
+                tokens = _prompt(engine, _CHAT, question, history, thinking=self.thinking)
+                if len(tokens) <= self.input_limit:
                     return self._complete(engine, tokens, '답변 작성 중…', temperature=0.5)
                 if not history:
                     raise LanguageModelError('메시지가 너무 깁니다. 나누어 보내 주세요.')
@@ -115,13 +142,14 @@ class Generation:
             while True:
                 self._check()
                 tokens = _prompt(engine, _RECORD.format(kind=kind),
-                                 source + '\n\n제공된 메모와 발언을 모두 반영해 서술형 상담일지로 요약하세요.')
-                if len(tokens) + _MAX_OUTPUT <= CONTEXT_SIZE:
+                                 source + '\n\n제공된 메모와 발언을 모두 반영해 서술형 상담일지로 요약하세요.',
+                                 thinking=self.thinking)
+                if len(tokens) <= self.input_limit:
                     return self._complete(engine, tokens, '일지 초안 작성 중…')
                 # 긴 회기의 뒷부분도 반영하도록 모든 구간을 요약한 뒤 합친다.
-                sections = list(_sections(engine, source))
+                sections = list(_sections(engine, source, self.input_limit))
                 notes = []
                 for i, section in enumerate(sections, 1):
-                    prompt = _prompt(engine, _SUMMARY.format(kind=kind), section)
+                    prompt = _prompt(engine, _SUMMARY.format(kind=kind), section, thinking=self.thinking)
                     notes.append(self._complete(engine, prompt, f'긴 기록 정리 중… {i}/{len(sections)}', summary=True))
                 source = '[구간별 요약]\n' + '\n'.join(notes)

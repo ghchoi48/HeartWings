@@ -18,8 +18,8 @@ def add_draft_action(editor: ui.editor, kind: str, files):
     ''')
     editor.classes('journal-draft-editor')
     editor.props['toolbar'] = [
-        ['bold', 'italic', 'underline', 'strike'], ['unordered', 'ordered'], ['indent', 'outdent'],
-        ['link'], ['left', 'center', 'right'], ['undo', 'redo'], ['draft'],
+        ['draft'], ['bold', 'italic', 'underline', 'strike'], ['unordered', 'ordered'], ['indent', 'outdent'],
+        ['link'], ['left', 'center', 'right'], ['undo', 'redo'],
     ]
     title = '상담일지 초안 작성' if kind in ('개인상담', '집단상담') else f'{kind} 일지 초안 작성'
 
@@ -37,7 +37,8 @@ def add_draft_action(editor: ui.editor, kind: str, files):
                 button.enable()
 
     with editor.add_slot('draft'):
-        button = ui.button(title, icon='auto_awesome', on_click=start).props('flat dense no-caps no-wrap size=sm')
+        button = ui.button(icon='auto_awesome', on_click=start).props(f'flat dense size=sm aria-label="{title}"')
+        button.tooltip(title)
 
 
 async def _review(editor, kind, record, title):
