@@ -244,7 +244,7 @@ class _Chat:
                            collapsible=True) as self.card:
             with ui.row().classes('w-full items-center justify-between gap-2'):
                 self.model = ui.label().classes('font-semibold text-slate-800')
-                self.clear = ui.button('대화 지우기', icon='delete_outline', on_click=self.reset).props('flat')
+                self.clear = ui.button('세션 초기화', icon='delete_outline', on_click=self.reset).props('flat')
             with ui.scroll_area().classes('w-full h-72 rounded-xl border border-slate-200') as self.area:
                 with ui.column().classes('w-full min-w-0 p-4 gap-2'):
                     self.guide = ui.label().classes('text-sm text-slate-600')
