@@ -4,6 +4,7 @@ from collections.abc import Awaitable, Callable
 from inspect import isawaitable
 
 from nicegui import events, run, ui
+from maeumnarae.views.shared.scroll_card import scroll_card
 from maeumnarae.views.shared.search_fields import search_input
 
 from maeumnarae.core.database import DatabaseError
@@ -21,12 +22,14 @@ class StudentList:
         self.page_size = page_size
         self.list_request = 0
         self.has_special_education_logs = False
+        self.has_risk_group = False
 
     def build(self, *, autoload: bool = True,
               special_education_filter: bool = False,
+              risk_group_filter: bool = False,
               on_add: Callable[[], Awaitable[None] | None] | None = None) -> None:
         """현재 컨테이너에 목록 카드를 만들고 기본적으로 최초 조회를 예약한다."""
-        with ui.card().classes('w-full h-full min-w-0 rounded-2xl p-5'):
+        with scroll_card(card_classes='h-full'):
             with ui.row().classes('w-full items-center justify-between'):
                 ui.label('학생 목록').classes('text-xl font-bold')
                 if on_add is not None:
@@ -43,11 +46,15 @@ class StudentList:
             with self.table.add_slot('top'):
                 search = search_input('학생 검색', placeholder='이름, 별명, 성별, 학년, 반').props(
                     'outlined dense clearable').classes('w-full').bind_value(self.table, 'filter')
-                if special_education_filter:
+                if risk_group_filter or special_education_filter:
                     with search.add_slot('append'):
-                        ui.checkbox('일지있음',
-                                    on_change=self._change_special_education_filter).props(
-                                        'dense').classes('text-xs').on('click.stop', lambda: None)
+                        if risk_group_filter:
+                            ui.checkbox('위험관리군', on_change=self._change_risk_group_filter).props(
+                                'dense').classes('text-xs').on('click.stop', lambda: None).tooltip(
+                                    '위험군, 고위험군, 관심군(일반·우선) 학생만 표시합니다.')
+                        if special_education_filter:
+                            ui.checkbox('일지있음', on_change=self._change_special_education_filter).props(
+                                'dense').classes('text-xs').on('click.stop', lambda: None)
             self.table.on('rowClick', self._select_student,
                           js_handler='(event, row) => emit(row.id)')
         if autoload:
@@ -64,7 +71,7 @@ class StudentList:
             while True:
                 batch = await run.io_bound(
                     self.students.list_summaries, limit=1000, offset=len(students),
-                    has_special_education_logs=self.has_special_education_logs)
+                    has_special_education_logs=self.has_special_education_logs, has_risk_group=self.has_risk_group)
                 if request != self.list_request:
                     return
                 students.extend(batch)
@@ -85,8 +92,16 @@ class StudentList:
 
     async def _change_special_education_filter(self, event: events.ValueChangeEventArguments) -> None:
         self.has_special_education_logs = bool(event.value)
+        await self._apply_filters()
+
+    async def _change_risk_group_filter(self, event: events.ValueChangeEventArguments) -> None:
+        self.has_risk_group = bool(event.value)
+        await self._apply_filters()
+
+    async def _apply_filters(self) -> None:
+        filtered = self.has_special_education_logs or self.has_risk_group
         self.table.pagination['page'] = 1
-        self.table.props('no-data-label="조건에 맞는 학생이 없습니다"' if event.value
+        self.table.props('no-data-label="조건에 맞는 학생이 없습니다"' if filtered
                          else 'no-data-label="등록된 학생이 없습니다"')
         await self.reload()
 

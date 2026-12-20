@@ -122,17 +122,31 @@ class EnrollmentState(InputModel):
         return self
 
 
+ExternalReferral = Literal['청소년상담복지센터', '정신건강복지센터', '해바라기센터', '병의원', '민간상담센터']
+
+
 class StudentEnrollmentInput(EnrollmentState):
     school_year: int = Field(default_factory=current_school_year, ge=1900, le=9999)
     grade: int | None = Field(default=None, ge=1, le=12)
     classroom: str = Field(default='', max_length=30)
     student_number: str | None = Field(default=None, min_length=1, max_length=50)
+    external_referrals: tuple[ExternalReferral, ...] = ()
+
+    @field_validator('external_referrals')
+    @classmethod
+    def unique_referrals(cls, value):
+        return tuple(dict.fromkeys(value))
 
 
 class StudentEnrollment(StudentEnrollmentInput, AuthoredRecord):
     student_id: int
     created_at: datetime
     updated_at: datetime
+
+    @field_validator('external_referrals', mode='before')
+    @classmethod
+    def decode_referrals(cls, value):
+        return json.loads(value) if isinstance(value, str) else value
 
 
 StudentRiskGroup = Literal['위험군', '고위험군', '관심군(일반)', '관심군(우선)']

@@ -133,46 +133,42 @@ def register_page(path: Path, *, native_window: bool = False, keyslots: bool = T
             .scrollable-card-page .grid:has(> .nicegui-column):not(.nicegui-card *) {
                 grid-auto-rows: minmax(0, 1fr);
             }
-            .scrollable-card-page .nicegui-card {
-                --card-surface: #fff;
+            .nicegui-card {
                 --scroll-shadow: rgb(15 23 42 / 24%);
+            }
+            .scrollable-card-page .nicegui-card {
                 max-height: 100%;
                 min-height: 0;
                 overflow-y: auto;
                 flex-wrap: nowrap;
             }
-            .scrollable-card-page .nicegui-card:not(.transcript-content-card, .student-profile-card),
-            .scrollable-card-page .transcript-content-scroll {
-                /* 내용과 함께 움직이는 배경이 스크롤 끝에 닿은 쪽의 그림자를 가린다. */
-                background-image:
-                    linear-gradient(to bottom, var(--card-surface) 50%, transparent),
-                    linear-gradient(to top, var(--card-surface) 50%, transparent),
-                    linear-gradient(to bottom, var(--scroll-shadow), transparent),
-                    linear-gradient(to top, var(--scroll-shadow), transparent);
-                background-position: center top, center bottom, center top, center bottom;
-                background-size: 100% 20px, 100% 20px, 100% 10px, 100% 10px;
-                background-attachment: local, local, scroll, scroll;
-                background-repeat: no-repeat;
-            }
-            .scrollable-card-page .nicegui-card.q-dark {
-                --card-surface: var(--q-dark);
+            .nicegui-card.q-dark {
                 --scroll-shadow: rgb(203 213 225 / 20%);
             }
-            .scrollable-card-page .nicegui-card > * { flex-shrink: 0; }
-            .scrollable-card-page .student-profile-card {
-                position: relative;
-                isolation: isolate;
-                overflow: hidden;
-                padding: 0;
+            .scrollable-card-page .nicegui-card > *,
+            .card-body > * { flex-shrink: 0; }
+            .scrollable-card-page .transcript-content-card > .transcript-review {
+                flex-shrink: 1;
             }
-            .scrollable-card-page .student-profile-card > .student-profile-scroll {
+            .scrollable-card-page .counseling-editor-card,
+            .scrollable-card-page .scroll-frame {
+                overflow: hidden;
+            }
+            .scrollable-card-page .counseling-editor-card > .scroll-frame,
+            .scroll-frame.nicegui-card > .card-scroll {
                 flex: 1 1 auto;
                 min-height: 0;
-                overflow-y: auto;
+            }
+            /* 본문의 높은 z-index도 그림자 아래에 머물도록 레이어를 분리한다. */
+            .scroll-frame {
+                position: relative;
                 isolation: isolate;
             }
-            .student-profile-card::before,
-            .student-profile-card::after {
+            .card-scroll {
+                isolation: isolate;
+            }
+            .scroll-frame::before,
+            .scroll-frame::after {
                 content: '';
                 position: absolute;
                 inset-inline: 0;
@@ -180,54 +176,15 @@ def register_page(path: Path, *, native_window: bool = False, keyslots: bool = T
                 z-index: 1;
                 pointer-events: none;
             }
-            .student-profile-card::before {
+            .scroll-frame::before {
                 top: 0;
                 background: linear-gradient(to bottom, var(--scroll-shadow), transparent);
-                opacity: var(--profile-shadow-top, 0);
+                opacity: var(--shadow-top, 0);
             }
-            .student-profile-card::after {
+            .scroll-frame::after {
                 bottom: 0;
                 background: linear-gradient(to top, var(--scroll-shadow), transparent);
-                opacity: var(--profile-shadow-bottom, 0);
-            }
-            .scrollable-card-page .transcript-content-card > .transcript-review {
-                flex-shrink: 1;
-            }
-            @supports (timeline-scope: --transcript-scroll) and (animation-range: 0px 10px) {
-                .scrollable-card-page .transcript-body {
-                    timeline-scope: --transcript-scroll;
-                }
-                .scrollable-card-page .transcript-content-scroll {
-                    background-image: none;
-                    scroll-timeline: --transcript-scroll block;
-                }
-                .scrollable-card-page .transcript-body::before,
-                .scrollable-card-page .transcript-body::after {
-                    content: '';
-                    position: absolute;
-                    inset-inline: 0;
-                    height: 10px;
-                    z-index: 1;
-                    pointer-events: none;
-                    opacity: 0;
-                    animation: transcript-scroll-shadow linear both;
-                    animation-timeline: --transcript-scroll;
-                }
-                .scrollable-card-page .transcript-body::before {
-                    top: 0;
-                    background: linear-gradient(to bottom, var(--scroll-shadow), transparent);
-                    animation-range: 0px 10px;
-                }
-                .scrollable-card-page .transcript-body::after {
-                    bottom: 0;
-                    background: linear-gradient(to top, var(--scroll-shadow), transparent);
-                    animation-range: calc(100% - 10px) 100%;
-                    animation-direction: reverse;
-                }
-                @keyframes transcript-scroll-shadow {
-                    from { opacity: 0; }
-                    to { opacity: 1; }
-                }
+                opacity: var(--shadow-bottom, 0);
             }
             .nicegui-drawer > .q-btn { flex-shrink: 0; }
             .app-sidebar {

@@ -258,7 +258,7 @@ class RestoreTests(TestCase):
     def test_historical_full_projections(self):
         # Synthetic historical column sets, not archived installer binaries.
         from maeumnarae.services.data_management.partial_backup import COLUMNS
-        for version in range(1, 10):
+        for version in range(1, 11):
             with self.subTest(version=version):
                 path = self.root / f'legacy-{version}.db'
                 db = Database(self.password, path)
@@ -275,7 +275,9 @@ class RestoreTests(TestCase):
                             omit.add('attendance')
                         if version < 3 and table == 'students':
                             omit.add('status')
-                        if table == 'students':
+                        if table == 'student_enrollments':
+                            omit.add('external_referrals')
+                        if table == 'students' and version < 10:
                             omit.add('risk_group')
                         if version < 9 and table == 'transcripts':
                             omit.update(('special_log_id', 'group_log_id', 'consultation_id'))
@@ -323,6 +325,8 @@ class RestoreTests(TestCase):
                 db = Database(self.password, path)
                 with db.session(write=True) as con:
                     data = json.loads(con.execute('SELECT payload FROM partial_backup').fetchone()[0])
+                    for enrollment in data['student_enrollments']:
+                        enrollment.pop()
                     for student in data['students']:
                         student.pop()
                     if version == 5:
@@ -342,22 +346,27 @@ class RestoreTests(TestCase):
                     plan.close()
 
     def test_student_badge_in_current_and_previous_partial_backup(self):
-        StudentRepository(self.source).create(StudentInput(name='가람', grade=1, classroom='가', risk_group='관심군(우선)'))
+        StudentRepository(self.source).create(
+            StudentInput(name='가람', grade=1, classroom='가', risk_group='관심군(우선)'),
+            external_referrals=['병의원', '민간상담센터'])
         path = self.make('counseling_school', 3)
-        for version, expected in [(SCHEMA_VERSION, '관심군(우선)'), (9, None)]:
-            if version == 9:
+        for version, expected in [(SCHEMA_VERSION, '관심군(우선)'), (10, '관심군(우선)'), (9, None)]:
+            if version < 11:
+                table = 'student_enrollments' if version == 10 else 'students'
                 db = Database(self.password, path)
                 with db.session(write=True) as con:
-                    row = con.execute("SELECT payload FROM partial_rows WHERE table_name='students'").fetchone()
-                    con.execute("UPDATE partial_rows SET payload=? WHERE table_name='students'",
-                                (json.dumps(json.loads(row[0])[:-1]),))
-                    con.execute('UPDATE partial_backup SET schema_version=9')
+                    row = con.execute('SELECT payload FROM partial_rows WHERE table_name=?', (table,)).fetchone()
+                    con.execute('UPDATE partial_rows SET payload=? WHERE table_name=?',
+                                (json.dumps(json.loads(row[0])[:-1]), table))
+                    con.execute('UPDATE partial_backup SET schema_version=?', (version,))
                 db.lock()
             with self.subTest(version=version):
                 plan = files.prepare_restore(self.source, path, self.password, expected_kind=None)
                 try:
                     with plan.candidate.session() as con:
                         self.assertEqual(con.execute('SELECT risk_group FROM students').fetchone()[0], expected)
+                        links = con.execute('SELECT external_referrals FROM student_enrollments').fetchone()[0]
+                        self.assertEqual(json.loads(links), ['병의원', '민간상담센터'] if version >= 11 else [])
                 finally:
                     plan.close()
 

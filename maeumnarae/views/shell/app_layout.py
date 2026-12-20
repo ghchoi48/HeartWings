@@ -27,6 +27,7 @@ from maeumnarae.views.journals.education_event_view import EducationEventView
 from maeumnarae.views.journals.psychological_test_view import PsychologicalTestView
 from maeumnarae.views.settings.settings_view import build_settings
 from maeumnarae.views.settings.display_settings import DisplaySettings
+from maeumnarae.views.shared.confirm_dialog import confirm_discard
 from maeumnarae.views.shell.auto_lock import AutoLock
 from maeumnarae.views.shell.global_search import GlobalSearch, SearchPage
 from maeumnarae.views.shell.automatic_backup import AutomaticBackupMonitor
@@ -56,6 +57,7 @@ class AppLayout:
         self.on_header_change = on_header_change
         self.school = SchoolSettingsRepository(students.database)
         self.active_page = 'home'
+        self.confirming_navigation = False
         self.student_view: StudentView | None = None
         self.counseling_view: CounselingView | None = None
         self.group_view: GroupCounselingView | None = None
@@ -131,7 +133,7 @@ class AppLayout:
                 panel.classes('app-page')
                 if name not in ('home', 'settings', 'statistics', 'calendar', 'search'):
                     panel.classes('scrollable-card-page')
-        self.navigate('home')
+        self._show_page('home')
         with content:
             content.client.on_delete(self.calendar_window.stop)
             content.client.on_delete(self.clear_transcripts)
@@ -225,20 +227,49 @@ class AppLayout:
         finally:
             self.refreshing_students = False
 
-    def open_search_page(self, query, scopes):
+    async def open_search_page(self, query, scopes):
         if self.active_page == 'locked' or self.students.database.is_locked:
             return
-        self.navigate('search')
+        if not await self.navigate('search'):
+            return
         with self.panels['search']:
             self.search_page.build(scopes, query)
 
-    def navigate(self, page: str) -> None:
-        """최초 진입 시 생성한 화면을 유지하며 전환한다."""
-        if self.active_page == 'locked':
-            return
-        invalidate_prints(self.panels['home'].client)
+    async def navigate(self, page: str) -> bool:
+        """현재 페이지를 숨기기 전에만 변경 사항을 확인한다."""
+        if self.active_page == 'locked' or self.confirming_navigation:
+            return False
         if page not in self.panels:
             raise ValueError(f'지원하지 않는 화면: {page}')
+        if page != self.active_page:
+            editors = []
+            if self.active_page == 'counseling':
+                # 두 탭은 같은 페이지에 남아 있으므로 한 번에 확인한다.
+                if self.counseling_view.report_open:
+                    return False
+                editors = [self.counseling_view, self.psychological_test_view]
+            elif self.active_page == 'education_events':
+                if self.education_event_view.deleting:
+                    return False
+                editors = [self.education_event_view]
+            if any(editor.editor_saving for editor in editors):
+                return False
+            changed = [editor for editor in editors if editor.editor_open]
+            if changed:
+                self.confirming_navigation = True
+                try:
+                    if not await confirm_discard() or self.active_page == 'locked':
+                        return False
+                    for editor in changed:
+                        editor.clear_editor()
+                finally:
+                    self.confirming_navigation = False
+        self._show_page(page)
+        return True
+
+    def _show_page(self, page: str) -> None:
+        """최초 진입 시 생성한 화면을 유지하며 전환한다."""
+        invalidate_prints(self.panels['home'].client)
         if page == 'transcripts' and self.transcripts.table is None:
             self.transcripts.build()
         if page == 'students' and self.student_view is None:
@@ -332,11 +363,13 @@ class AppLayout:
                 button.style(remove='color:')
                 button.props(remove='aria-current')
 
-    async def open_student_counseling(self, student_id: int) -> None:
+    async def open_student_counseling(self, student_id: int) -> bool:
         """학생 관리에서 선택한 학생의 상담 사례와 심리검사를 함께 연다."""
-        self.navigate('counseling')
+        if not await self.navigate('counseling'):
+            return False
         self.counseling_tabs.set_value('logs')
         await self.counseling_view.select_student(student_id)
+        return True
 
     async def open_search_result(self, hit) -> None:
         if self.active_page == 'locked' or self.students.database.is_locked:
@@ -347,20 +380,25 @@ class AppLayout:
         if source in journals:
             await self.open_journal(journals[source], key, hit.owner_id)
         elif source == 'students':
-            self.navigate('students')
+            if not await self.navigate('students'):
+                return
             await self.student_view.load_profile(key)
         elif source == 'teachers':
-            self.navigate('consultation')
+            if not await self.navigate('consultation'):
+                return
             await self.consultation_view.select_teacher(key)
         elif source == 'counseling_groups':
-            self.navigate('groups')
+            if not await self.navigate('groups'):
+                return
             await self.group_view.select_group(key)
         elif source in ('counseling_cases', 'special_educations'):
             if source == 'counseling_cases':
-                await self.open_student_counseling(hit.owner_id)
+                if not await self.open_student_counseling(hit.owner_id):
+                    return
                 view = self.counseling_view
             else:
-                self.navigate('special_education')
+                if not await self.navigate('special_education'):
+                    return
                 view = self.special_education_view
                 await view.select_student(hit.owner_id)
             case = view.case_options.get(key)
@@ -369,7 +407,8 @@ class AppLayout:
             elif view.selected and view.selected.id == hit.owner_id:
                 ui.notify('사례가 변경되었습니다. 다시 검색해 주세요.', type='warning')
         elif source == 'psychological_tests':
-            self.navigate('counseling')
+            if not await self.navigate('counseling'):
+                return
             view = self.psychological_test_view
             entry = await run.io_bound(view.repository.get, key)
             if self.active_page != 'counseling' or self.students.database.is_locked:
@@ -382,7 +421,8 @@ class AppLayout:
                 self.counseling_tabs.set_value('tests')
                 await view.open_editor(entry)
         elif source == 'calendar_events':
-            self.navigate('calendar')
+            if not await self.navigate('calendar'):
+                return
             entry = await run.io_bound(self.calendar_repository.custom_event, hit.owner_id, key)
             if self.active_page != 'calendar' or self.students.database.is_locked:
                 return
@@ -392,7 +432,8 @@ class AppLayout:
             self.calendar_view.go_to_month(entry.starts_at.astimezone(KST).date())
             await self.calendar_view.open_event_editor(entry)
         elif source == 'transcripts':
-            self.navigate('transcripts')
+            if not await self.navigate('transcripts'):
+                return
             rows = await run.io_bound(self.transcripts.repo.overview, key)
             if self.active_page != 'transcripts' or self.students.database.is_locked:
                 return
@@ -433,22 +474,27 @@ class AppLayout:
         self.opening_schedule = True
         try:
             if kind == '개인상담':
-                self.navigate('counseling')
+                if not await self.navigate('counseling'):
+                    return
                 self.counseling_tabs.set_value('logs')
                 await self.counseling_view.open_record(entry_id)
             elif kind == '집단상담':
-                self.navigate('groups')
+                if not await self.navigate('groups'):
+                    return
                 await self.group_view.select_group(subject_id)
                 await self.group_view.open_editor(log=True, log_id=entry_id)
             elif kind == '자문':
-                self.navigate('consultation')
+                if not await self.navigate('consultation'):
+                    return
                 await self.consultation_view.select_teacher(subject_id)
                 await self.consultation_view.open_log_editor(entry_id)
             elif kind == '특별교육':
-                self.navigate('special_education')
+                if not await self.navigate('special_education'):
+                    return
                 await self.special_education_view.open_record(entry_id)
             elif kind == '교육/행사':
-                self.navigate('education_events')
+                if not await self.navigate('education_events'):
+                    return
                 await self.education_event_view.select_event(entry_id)
         finally:
             self.opening_schedule = False

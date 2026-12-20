@@ -3,7 +3,9 @@
 import json
 
 from maeumnarae.core.database import ConflictError, Database, NotFoundError
-from maeumnarae.core.models import FamilyInput, InputModel, Student, StudentInput, StudentEnrollment, StudentEnrollmentInput
+from maeumnarae.core.models import (
+    ExternalReferral, FamilyInput, InputModel, Student, StudentInput, StudentEnrollment, StudentEnrollmentInput,
+)
 from maeumnarae.repositories.shared._support import check_page, input_values, now_text, values
 
 
@@ -23,9 +25,12 @@ class StudentRepository:
     def __init__(self, database: Database):
         self.database = database
 
-    def create(self, student: StudentInput) -> Student:
+    def create(self, student: StudentInput, *, external_referrals: list[ExternalReferral] | None = None) -> Student:
         """학생을 추가하고 ID와 타임스탬프가 포함된 모델을 반환한다."""
-        return self.create_many([student])[0]
+        data = input_values(student, StudentInput)
+        if external_referrals is not None:
+            data['external_referrals'] = external_referrals
+        return self._create_many([data])[0]
 
     def enrollments(self, student_id: int) -> list[StudentEnrollment]:
         with self.database.session() as connection:
@@ -36,13 +41,18 @@ class StudentRepository:
     @staticmethod
     def _save_enrollment(connection, student_id: int, data: dict) -> None:
         enrollment = values(StudentEnrollmentInput.model_validate(
-            {key: data[key] for key in StudentEnrollmentInput.model_fields}))
+            {key: data[key] for key in StudentEnrollmentInput.model_fields if key in data}))
+        # 명단 갱신처럼 연계 정보를 보내지 않은 경우 기존 선택을 유지한다.
+        enrollment['replace_referrals'] = 'external_referrals' in data
+        enrollment['external_referrals'] = json.dumps(enrollment['external_referrals'], ensure_ascii=False)
         enrollment.update(student_id=student_id, timestamp=now_text())
         connection.execute('''INSERT INTO student_enrollments
-            (student_id, school_year, grade, classroom, student_number, status, created_at, updated_at)
-            VALUES (:student_id, :school_year, :grade, :classroom, :student_number, :status, :timestamp, :timestamp)
+            (student_id, school_year, grade, classroom, student_number, status, external_referrals, created_at, updated_at)
+            VALUES (:student_id, :school_year, :grade, :classroom, :student_number, :status, :external_referrals, :timestamp, :timestamp)
             ON CONFLICT(student_id, school_year) DO UPDATE SET
                 grade=excluded.grade, classroom=excluded.classroom, status=excluded.status,
+                external_referrals=CASE WHEN :replace_referrals THEN excluded.external_referrals
+                                        ELSE student_enrollments.external_referrals END,
                 student_number=excluded.student_number, updated_at=excluded.updated_at''', enrollment)
         connection.execute('''UPDATE students SET (school_year, grade, classroom, student_number, status) =
             (SELECT school_year, grade, classroom, student_number, status FROM student_enrollments
@@ -53,7 +63,10 @@ class StudentRepository:
         with self.database.session(write=True) as connection:
             if connection.execute('SELECT id FROM students WHERE id=?', (student_id,)).fetchone() is None:
                 raise NotFoundError('학생을 찾을 수 없습니다.')
-            self._save_enrollment(connection, student_id, values(value))
+            data = values(value)
+            if 'external_referrals' not in value.model_fields_set:
+                data.pop('external_referrals')
+            self._save_enrollment(connection, student_id, data)
             row = connection.execute('SELECT * FROM students WHERE id=?', (student_id,)).fetchone()
             saved = Student.model_validate(dict(row))
         self.database.student_revision += 1
@@ -85,6 +98,9 @@ class StudentRepository:
     def create_many(self, students: list[StudentInput]) -> list[Student]:
         """모든 입력을 검증하고 한 트랜잭션으로 등록한다. 오류 시 전체 롤백한다."""
         data = [input_values(student, StudentInput) for student in students]
+        return self._create_many(data)
+
+    def _create_many(self, data: list[dict]) -> list[Student]:
         saved = []
         with self.database.session(write=True) as connection:
             for item in data:
@@ -125,20 +141,24 @@ class StudentRepository:
             return [Student.model_validate(dict(row)) for row in rows]
 
     def list_summaries(self, *, limit: int = 100, offset: int = 0,
-                       has_special_education_logs: bool = False) -> list[StudentSummary]:
+                       has_special_education_logs: bool = False, has_risk_group: bool = False) -> list[StudentSummary]:
         check_page(limit, offset)
         with self.database.session() as connection:
             rows = connection.execute(
                 '''SELECT id, name, nickname, gender, grade, classroom, status FROM students
-                   WHERE (? = 0 OR EXISTS (
+                   WHERE (? = 0 OR risk_group IS NOT NULL)
+                     AND (? = 0 OR EXISTS (
                        SELECT 1 FROM special_education_logs WHERE student_id = students.id))
                    ORDER BY grade IS NULL, grade, classroom, name, id LIMIT ? OFFSET ?''',
-                (has_special_education_logs, limit, offset))
+                (has_risk_group, has_special_education_logs, limit, offset))
             return [StudentSummary.model_validate(dict(row)) for row in rows]
 
-    def update(self, student_id: int, student: StudentInput) -> Student:
+    def update(self, student_id: int, student: StudentInput, *,
+               external_referrals: list[ExternalReferral] | None = None) -> Student:
         """입력 필드 전체를 교체한다. 생성 시각과 ID는 보존한다."""
         data = input_values(student, StudentInput)
+        if external_referrals is not None:
+            data['external_referrals'] = external_referrals
         data.update(id=student_id, updated_at=now_text())
         data['nickname'] = data['nickname'] or ''
         with self.database.session(write=True) as connection:

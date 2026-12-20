@@ -192,7 +192,7 @@ class CalendarWidgetTests(unittest.IsolatedAsyncioTestCase):
             a.task = asyncio.create_task(a.view.reload())
             await asyncio.wait_for(started.wait(), 5)
             with self.client.content, patch.object(ui, 'timer'):
-                first.navigate('calendar')
+                await first.navigate('calendar')
             full = first.calendar_view
             self.assertIs(full.window, window)
             full.anchor = full.selected = self.day

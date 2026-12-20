@@ -2,6 +2,7 @@
 
 from datetime import datetime
 
+from maeumnarae.views.shared.scroll_card import scroll_card
 from maeumnarae.core.dates import KST
 from maeumnarae.views.shared.confirm_dialog import confirm_discard
 from maeumnarae.views.shared.table_selection import bind_current_row
@@ -152,7 +153,7 @@ class SpecialEducationView(CounselingView):
                 self.student_list = StudentList(self.students, on_select=self.select_student)
                 self.student_list.build(special_education_filter=True)
                 bind_current_row(self.student_list.table, self)
-                with ui.card().classes('w-full min-w-0 rounded-2xl p-5'):
+                with scroll_card():
                     with ui.row().classes('w-full items-center justify-between'):
                         self.student_heading = ui.label('교육 대상 학생을 선택해 주세요.').classes('text-xl font-bold')
                     with ui.row().classes('w-full items-center justify-between'):

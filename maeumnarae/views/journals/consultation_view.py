@@ -2,6 +2,7 @@
 
 from datetime import date, datetime
 
+from maeumnarae.views.shared.scroll_card import scroll_card
 from maeumnarae.core.dates import KST
 from maeumnarae.views.shared.confirm_dialog import confirm_discard
 from maeumnarae.views.shared.table_selection import bind_current_row
@@ -50,7 +51,7 @@ class ConsultationView:
         with ui.column().classes('w-full gap-5 p-4 md:p-8'):
             ui.label('자문').classes('text-3xl font-bold text-slate-800')
             with ui.element('div').classes('w-full grid grid-cols-1 lg:grid-cols-[3fr_7fr] items-start gap-6'):
-                with ui.card().classes('w-full min-w-0 rounded-2xl p-5'):
+                with scroll_card():
                     with ui.row().classes('w-full items-center justify-between'):
                         ui.label('교사 목록').classes('text-xl font-bold')
                         ui.button('교사 추가', icon='person_add', on_click=lambda: self.open_editor())
@@ -132,7 +133,7 @@ class ConsultationView:
     def show_logs(self) -> None:
         """교사 선택에 맞춰 일지 목록 영역을 초기화한다."""
         self.log_panel.clear()
-        with self.log_panel, ui.card().classes('w-full rounded-2xl p-5'):
+        with self.log_panel, scroll_card():
             teacher = self.selected
             with ui.row().classes('w-full items-center gap-2'):
                 ui.label(f'{teacher.name} 선생님' if teacher else '목록에서 교사를 선택해 주세요.').classes('text-xl font-bold')

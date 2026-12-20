@@ -90,6 +90,9 @@ class LazyTranscriptTest(IsolatedAsyncioTestCase):
                      'GroupCounselingView', 'ConsultationView', 'SpecialEducationView',
                      'CounselingView', 'PsychologicalTestView'):
             self.enterContext(patch.object(app_layout, name))
+        for view in (app_layout.CounselingView, app_layout.PsychologicalTestView):
+            view.return_value.editor_open = view.return_value.editor_saving = False
+        app_layout.CounselingView.return_value.report_open = False
         self.client = Client(ui.page('/test-lazy-transcripts'))
         repo = Mock(database=self.db)
         self.layout = app_layout.AppLayout(repo, repo, repo, on_lock=AsyncMock())
@@ -110,8 +113,8 @@ class LazyTranscriptTest(IsolatedAsyncioTestCase):
         return [call for call in self.timer.call_args_list if call.args[1] == self.view.reload]
 
     async def first_list(self):
-        self.layout.navigate('transcripts')
-        self.layout.navigate('transcripts')
+        await self.layout.navigate('transcripts')
+        await self.layout.navigate('transcripts')
         timer, = self.list_timers()
         self.assertTrue(timer.kwargs['once'])
         self.overview.assert_not_called()
@@ -268,7 +271,7 @@ class LazyTranscriptTest(IsolatedAsyncioTestCase):
         self.assertIsNone(self.view.save_task)
 
     async def journal_click(self, owner, label):
-        self.layout.navigate('groups')
+        await self.layout.navigate('groups')
         self.layout.group_view.select_group = AsyncMock()
         self.layout.group_view.open_editor = AsyncMock()
         files = ui.column()
@@ -293,14 +296,14 @@ class LazyTranscriptTest(IsolatedAsyncioTestCase):
     async def test_home_and_journals_share_unloaded_view(self):
         with self.client.content:
             for page in ('counseling', 'groups', 'special_education', 'consultation'):
-                self.layout.navigate(page)
+                await self.layout.navigate(page)
             for journal in (self.layout.counseling_view, self.layout.group_view,
                             self.layout.special_education_view, self.layout.consultation_view):
                 self.assertIs(journal.transcripts, self.view)
             self.assertIsNone(self.view.details)
             await self.first_list()
-            self.layout.navigate('home')
-            self.layout.navigate('transcripts')
+            await self.layout.navigate('home')
+            await self.layout.navigate('transcripts')
             self.assertEqual(len(self.list_timers()), 1)
             self.overview.assert_called_once()
 
@@ -364,7 +367,7 @@ class LazyTranscriptTest(IsolatedAsyncioTestCase):
     async def test_lock_and_client_delete_before_initialization(self):
         await self.layout.lock_database()
         self.layout.on_lock.assert_awaited_once()
-        self.layout.navigate('transcripts')
+        await self.layout.navigate('transcripts')
         self.client.delete()
         await asyncio.sleep(0)
         self.assertIsNone(self.view.details)
@@ -766,7 +769,7 @@ class LazySettingsTest(IsolatedAsyncioTestCase):
             self.assertFalse(list(layout.panels['settings'].descendants()))
             school.assert_not_called()
             check_unopened()
-            layout.navigate('settings')
+            await layout.navigate('settings')
             await layout.refresh_settings()
             tabs = next(e for e in layout.panels['settings'].descendants() if isinstance(e, ui.tabs))
             self.assertEqual(tabs.value, 'general')
@@ -810,8 +813,8 @@ class LazySettingsTest(IsolatedAsyncioTestCase):
             database.assert_not_called()
             await visit('db')
             controls = [e.id for e in layout.panels['settings'].descendants()]
-            layout.navigate('home')
-            layout.navigate('settings')
+            await layout.navigate('home')
+            await layout.navigate('settings')
             await asyncio.sleep(0)
             self.assertEqual(tabs.value, 'db')
             for name in ('general', 'about', 'ai', 'system', 'display', 'db'):
@@ -845,6 +848,54 @@ class SettingsNavigationTest(IsolatedAsyncioTestCase):
         with self.client.content:
             self.layout.build(ui.column(), ui.column(), ui.column())
 
+    async def test_navigation_checks_both_journal_tabs_once(self):
+        layout = self.layout
+        with self.client.content, patch.object(app_layout, 'confirm_discard', return_value=False) as confirm:
+            await layout.navigate('counseling')
+            logs, tests = layout.counseling_view, layout.psychological_test_view
+            logs.editor_fields = {'title': ui.input(value='수정')}
+            logs.editor_original = {'title': '원본'}
+            tests.editor_attachments = SimpleNamespace(pending=True)
+            await layout.navigate('counseling')
+            confirm.assert_not_awaited()
+            await layout.open_search_page('검색', ['students'])
+            confirm.assert_awaited_once()
+            self.assertEqual(layout.active_page, 'counseling')
+            self.assertFalse(layout.search_page.active)
+            self.assertEqual(logs.editor_fields['title'].value, '수정')
+            self.assertTrue(tests.editor_attachments.pending)
+            confirm.return_value = True
+            self.assertTrue(await layout.navigate('home'))
+            self.assertEqual(layout.active_page, 'home')
+            self.assertFalse(logs.editor_open)
+            self.assertFalse(tests.editor_open)
+            await layout.navigate('counseling')
+            await layout.navigate('home')
+            self.assertEqual(confirm.await_count, 2)
+
+    async def test_event_navigation_ignores_reverted_changes_and_blocks_duplicate_requests(self):
+        layout = self.layout
+        with self.client.content, patch.object(app_layout, 'confirm_discard') as confirm:
+            await layout.navigate('education_events')
+            view = layout.education_event_view
+            title = ui.input(value='원본')
+            view.editor_fields = {'title': title}
+            view.editor_original = view.editor_values()
+            title.value = '수정'
+            title.value = '원본'
+            self.assertTrue(await layout.navigate('home'))
+            confirm.assert_not_awaited()
+            await layout.navigate('education_events')
+            title.value = '수정'
+            async def decide():
+                self.assertFalse(await layout.navigate('search'))
+                return True
+            confirm.side_effect = decide
+            self.assertTrue(await layout.navigate('home'))
+            confirm.assert_awaited_once()
+            self.assertFalse(view.editor_open)
+            self.assertIsNone(view.selected)
+
     async def test_search_page_from_quick_search(self):
         search = self.layout.search
         search.store.read.return_value = {'global_search_scopes': ['students', 'individual']}
@@ -852,7 +903,7 @@ class SettingsNavigationTest(IsolatedAsyncioTestCase):
             search.open()
             self.assertTrue(search.dialog.value)
             self.assertNotIn('search', self.layout.buttons)
-            search.show_page('가람')
+            await search.show_page('가람')
             self.assertFalse(search.dialog.value)
             self.assertEqual(self.layout.active_page, 'search')
             page = self.layout.search_page
@@ -869,15 +920,15 @@ class SettingsNavigationTest(IsolatedAsyncioTestCase):
                 read.assert_called_once_with('가람', ['students', 'individual'], 0,
                                              dict(field='all', phrase=False, exclude=''))
             search.open()
-            search.show_page('')
+            await search.show_page('')
             self.assertEqual(page.query.value, '')
-            self.layout.navigate('home')
+            await self.layout.navigate('home')
             self.assertFalse(page.active)
             self.assertFalse(list(self.layout.panels['search'].descendants()))
 
-    def open_settings(self):
+    async def open_settings(self):
         self.timer.reset_mock()
-        self.layout.navigate('settings')
+        await self.layout.navigate('settings')
         self.timer.assert_called_once()
         self.load = self.timer.call_args.args[1]
         self.tabs = next(e for e in self.client.elements.values() if isinstance(e, ui.tabs))
@@ -894,7 +945,7 @@ class SettingsNavigationTest(IsolatedAsyncioTestCase):
         with patch('maeumnarae.views.shell.automatic_backup.run_automatic_backup', return_value={'status': 'ok'}) as backup:
             await layout.automatic_backup.check()
             backup.assert_called_once_with(self.db)
-        self.open_settings()
+        await self.open_settings()
         await self.load()
         self.assertEqual(self.name.value, '가상 교사')
         self.name.value = '미저장 이름'
@@ -904,18 +955,18 @@ class SettingsNavigationTest(IsolatedAsyncioTestCase):
         years = [e for e in self.client.elements.values() if isinstance(e, ui.select) and e.label == '학년도']
         self.assertEqual(len(years), 3)
         years[0].value = 2024
-        layout.navigate('settings')
+        await layout.navigate('settings')
         await asyncio.sleep(0)
         self.query.assert_called_once()
-        layout.navigate('home')
-        layout.navigate('settings')
+        await layout.navigate('home')
+        await layout.navigate('settings')
         await asyncio.sleep(0)
         self.assertEqual(self.tabs.value, 'export')
         self.assertEqual(self.query.call_count, 2)
         self.assertEqual(years[0].value, 2024)
         self.tabs.value = 'general'
-        layout.navigate('home')
-        layout.navigate('settings')
+        await layout.navigate('home')
+        await layout.navigate('settings')
         await asyncio.sleep(0)
         self.assertEqual(self.query.call_count, 2)
         self.assertEqual(self.name.value, '미저장 이름')
@@ -926,19 +977,19 @@ class SettingsNavigationTest(IsolatedAsyncioTestCase):
         layout.home_view.set_counselor_name.assert_not_called()
 
     async def test_only_visible_export_refreshes(self):
-        self.open_settings()
+        await self.open_settings()
         self.tabs.value = 'export'
-        self.layout.navigate('home')
+        await self.layout.navigate('home')
         await asyncio.sleep(0)
         self.query.assert_not_called()
-        self.layout.navigate('settings')
+        await self.layout.navigate('settings')
         self.tabs.value = 'general'
         self.tabs.value = 'export'
         await asyncio.sleep(0)
         self.query.assert_called_once()
 
     async def test_reentry_during_export_ignores_previous_result(self):
-        self.open_settings()
+        await self.open_settings()
         first, second = asyncio.Future(), asyncio.Future()
 
         async def delayed(fn):
@@ -948,8 +999,8 @@ class SettingsNavigationTest(IsolatedAsyncioTestCase):
             self.query.side_effect = [first, second]
             self.tabs.value = 'export'
             await asyncio.sleep(0)
-            self.layout.navigate('home')
-            self.layout.navigate('settings')
+            await self.layout.navigate('home')
+            await self.layout.navigate('settings')
             first.set_result([2023])
             await asyncio.sleep(0)
             years = [e for e in self.client.elements.values() if isinstance(e, ui.select) and e.label == '학년도']
@@ -960,7 +1011,7 @@ class SettingsNavigationTest(IsolatedAsyncioTestCase):
             self.assertEqual([field.value for field in years], [2025] * 3)
 
     async def test_late_school_save_cannot_update_header_after_database_lock(self):
-        self.open_settings()
+        await self.open_settings()
         await self.load()
         save = next(e for e in self.client.elements.values() if isinstance(e, ui.button) and e.text == '학교 정보 저장')
         response = asyncio.Future()
@@ -977,7 +1028,7 @@ class SettingsNavigationTest(IsolatedAsyncioTestCase):
             notify.assert_not_called()
 
     async def test_auto_lock_discards_pending_school_and_export_results(self):
-        self.open_settings()
+        await self.open_settings()
         release = asyncio.Event()
 
         async def delayed(func, *args):

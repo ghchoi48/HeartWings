@@ -47,7 +47,7 @@ def check_context(value):
     if managed and (value['reason'] not in MANAGED or value['kind'] != 'full'):
         raise km.KeyFormatError()
     if (value['purpose'] != 'backup' or type(value['kind']) is not str or value['kind'] not in KINDS or
-            type(value['schema_version']) is not int or value['schema_version'] not in (9, SCHEMA_VERSION) or
+            type(value['schema_version']) is not int or value['schema_version'] not in (9, 10, SCHEMA_VERSION) or
             any(type(value[k]) is not int or value[k] != expected for k, expected in
                 [('container_version', 1), ('encryption_version', 1),
                  ('payload_version', 1 if value['kind'] == 'full' else 3)])):

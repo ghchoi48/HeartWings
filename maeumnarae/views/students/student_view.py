@@ -5,6 +5,7 @@ from typing import get_args
 
 from nicegui import run, ui
 
+from maeumnarae.views.shared.scroll_card import scroll_card
 from maeumnarae.core.dates import KST, current_school_year
 from maeumnarae.views.shared.table_selection import bind_current_row
 from maeumnarae.views.shared.delete_action import delete_button
@@ -12,7 +13,7 @@ from pydantic import ValidationError
 
 from maeumnarae.core.database import DatabaseError
 from maeumnarae.core.models import (
-    ENROLLMENT_STATUSES, FamilyInput, FamilyMember, SchoolSettings, Student, StudentInput, StudentRiskGroup, is_grade_applicable,
+    ENROLLMENT_STATUSES, ExternalReferral, FamilyInput, FamilyMember, SchoolSettings, Student, StudentInput, StudentRiskGroup, is_grade_applicable,
 )
 from maeumnarae.repositories.journals.counseling_repo import CounselingRepository
 from maeumnarae.repositories.students.student_repo import StudentRepository
@@ -41,30 +42,6 @@ def student_form_input(values: dict) -> StudentInput:
     if data.get('status', '재학') != '재학':
         data.update(classroom='', student_number=None)
     return StudentInput(**data)
-
-
-def _profile_scroll() -> ui.element:
-    scroll = ui.element('div').classes('student-profile-scroll w-full')
-    scroll.on('vnodeMounted', js_handler='''({el}) => {
-        const card = el.parentElement;
-        const update = () => {
-            const max = Math.max(0, el.scrollHeight - el.clientHeight);
-            const top = Math.max(0, Math.min(max, el.scrollTop));
-            card.style.setProperty('--profile-shadow-top', Math.min(1, top / 10));
-            card.style.setProperty('--profile-shadow-bottom', Math.min(1, (max - top) / 10));
-        };
-        const observer = new ResizeObserver(update);
-        observer.observe(el);
-        observer.observe(el.firstElementChild);
-        el.addEventListener('scroll', update, {passive: true});
-        el.stopProfileShadows = () => {
-            observer.disconnect();
-            el.removeEventListener('scroll', update);
-        };
-        update();
-    }''')
-    scroll.on('vnodeBeforeUnmount', js_handler='({el}) => el.stopProfileShadows?.()')
-    return scroll
 
 
 def _profile_fields(*fields: tuple[str, object]) -> None:
@@ -98,7 +75,7 @@ class StudentView:
             ui.label('학생 관리').classes('text-3xl font-bold text-slate-800')
             with ui.element('div').classes('w-full grid grid-cols-1 lg:grid-cols-[3fr_7fr] items-stretch gap-6'):
                 self.student_list = StudentList(self.students, on_select=self.load_profile, page_size=PAGE_SIZE)
-                self.student_list.build(autoload=False, on_add=lambda: self.open_editor())
+                self.student_list.build(autoload=False, risk_group_filter=True, on_add=lambda: self.open_editor())
                 bind_current_row(self.student_list.table, self)
                 self.detail = ui.column().classes('w-full min-w-0 gap-4')
                 self.show_empty_detail()
@@ -108,7 +85,7 @@ class StudentView:
         """선택이 없거나 조회 중일 때 이전 학생의 민감 정보를 화면에서 제거한다."""
         self.detail.clear()
         with self.detail:
-            with ui.card().classes('w-full items-center p-8 rounded-2xl'):
+            with scroll_card('items-center p-8'):
                 ui.icon('person_outline', size='36px').classes('text-slate-400')
                 ui.label('목록에서 학생을 선택해 주세요.').classes('text-slate-500')
 
@@ -144,8 +121,7 @@ class StudentView:
         with self.detail:
             with ui.element('div').classes('w-full grid grid-cols-1 xl:grid-cols-2 items-start gap-4 flex-1'):
                 with ui.column().classes('w-full min-w-0 self-stretch gap-4'):
-                    with (ui.card().classes('student-profile-card w-full flex-1 rounded-2xl'),
-                          _profile_scroll(), ui.column().classes('w-full flex-nowrap p-6')):
+                    with scroll_card('p-6', card_classes='flex-1'):
                         with ui.row().classes('w-full items-center justify-between gap-2'):
                             with ui.row().classes('items-center min-w-0 gap-2'):
                                 ui.label(student.name).classes('text-2xl font-bold break-all')
@@ -159,17 +135,22 @@ class StudentView:
                                               blocked=lambda: self.editor_open, icon_only=True)
                                 ui.button('학생 정보 수정', icon='edit', on_click=lambda: self.open_editor(student)).props('outline')
                         ui.label(f'{student.school_year}학년도 · {student.enrollment_label} · 번호 {student.student_number or "미입력"}').classes('text-slate-500')
-                        with ui.expansion('학년도별 학적 이력', icon='history').classes('w-full rounded-lg bg-slate-50'):
+                        with ui.expansion('학년도별 학적·연계 이력', icon='history').classes('w-full rounded-lg bg-slate-50'):
                             for enrollment in enrollments:
-                                with ui.row().classes('w-full items-center flex-nowrap gap-2 border-b border-slate-100 py-2'):
-                                    with ui.column().classes('flex-1 min-w-0 gap-1'):
-                                        ui.label(f'{enrollment.school_year}학년도').classes('font-semibold')
-                                        ui.label(f'{enrollment.enrollment_label} · 번호 {enrollment.student_number or "미입력"}').classes('text-sm text-slate-500 break-words')
-                                    delete = ui.button(icon='delete_outline',
-                                        on_click=lambda year=enrollment.school_year: self.delete_enrollment(student.id, year)).props(
-                                            f'flat round color=negative aria-label="{enrollment.school_year}학년도 학적 이력 삭제"')
-                                    delete.set_enabled(len(enrollments) > 1)
-                                    delete.tooltip('학적 이력 삭제' if len(enrollments) > 1 else '마지막 학적 이력은 삭제할 수 없습니다.')
+                                with ui.column().classes('w-full gap-1 border-b border-slate-100 py-2'):
+                                    with ui.row().classes('w-full items-center flex-nowrap gap-2'):
+                                        with ui.row().classes('flex-1 min-w-0 items-center flex-nowrap gap-2 whitespace-nowrap overflow-x-auto'):
+                                            ui.label(f'{enrollment.school_year}학년도').classes('font-semibold')
+                                            ui.label(f'{enrollment.enrollment_label} · 번호 {enrollment.student_number or "미입력"}').classes('text-sm text-slate-500')
+                                        delete = ui.button(icon='delete_outline',
+                                            on_click=lambda year=enrollment.school_year: self.delete_enrollment(student.id, year)).props(
+                                                f'flat round color=negative aria-label="{enrollment.school_year}학년도 학적 이력 삭제"')
+                                        delete.set_enabled(len(enrollments) > 1)
+                                        delete.tooltip('학적 이력 삭제' if len(enrollments) > 1 else '마지막 학적 이력은 삭제할 수 없습니다.')
+                                    if enrollment.external_referrals:
+                                        with ui.row().classes('w-full gap-1'):
+                                            for referral in enrollment.external_referrals:
+                                                ui.chip(referral, color='app-primary-soft', text_color='primary').props('dense').classes('m-0')
                         ui.separator()
                         _profile_fields(('별명', student.nickname), ('성별', student.gender),
                                        ('생년월일', student.birth_date), ('학생 연락처', student.student_contact))
@@ -201,7 +182,7 @@ class StudentView:
                                 ui.icon('group', size='22px').classes('text-slate-400')
                                 ui.label('등록된 가족 구성원이 없습니다. 가족 정보 수정에서 구성원을 추가해 주세요.').classes(
                                     'text-center text-sm text-slate-600')
-                with ui.card().classes('w-full rounded-2xl p-6'):
+                with scroll_card('p-6'):
                     with ui.row().classes('w-full items-center justify-between'):
                         ui.label('상담 타임라인').classes('text-xl font-bold')
                         with ui.row().classes('items-center gap-2'):
@@ -402,6 +383,7 @@ class StudentView:
             self.editor_open = False
             ui.notify(str(error), type='negative')
             return
+        by_year = {e.school_year: e for e in enrollments}
         grade_options = school.grade_options
         initial = student.model_dump() if student else {}
         fields = {}
@@ -423,13 +405,6 @@ class StudentView:
                                                 value=grade if grade in grade_options else None).props('outlined').classes('flex-1 min-w-0')
                     fields['classroom'] = ui.input('*반', value=initial.get('classroom', '')).props('outlined').classes('flex-1 min-w-0')
                     fields['student_number'] = ui.input('번호', value=initial.get('student_number') or '').props('outlined').classes('flex-1 min-w-0')
-                def load_year(event):
-                    for enrollment in enrollments:
-                        if enrollment.school_year == event.value:
-                            for key in ('grade', 'classroom', 'student_number', 'status'):
-                                fields[key].value = getattr(enrollment, key)
-                            break
-                fields['school_year'].on_value_change(load_year)
                 if grade not in grade_options and is_grade_applicable(initial.get('status')):
                     ui.label(f'기존 학년은 {grade}학년입니다. 현재 학교급에 맞는 학년을 선택해야 저장할 수 있습니다.').classes('text-sm text-amber-700')
                 with ui.row().classes('w-full flex-nowrap items-start'):
@@ -438,6 +413,20 @@ class StudentView:
                     fields['risk_group'] = ui.select(list(get_args(StudentRiskGroup)), label='위험·관심군',
                                                      value=initial.get('risk_group')).props('outlined clearable').classes('flex-1 min-w-0')
                 fields['notes'] = ui.textarea('학생 메모', value=initial.get('notes', '')).props('outlined').classes('w-full')
+                current = by_year.get(fields['school_year'].value)
+                referrals = ui.select(
+                    list(get_args(ExternalReferral)), label='외부 연계', multiple=True,
+                    value=list(current.external_referrals) if current else [],
+                ).props('outlined use-chips clearable').classes('w-full')
+
+                def load_year(event):
+                    enrollment = by_year.get(event.value)
+                    referrals.value = list(enrollment.external_referrals) if enrollment else []
+                    if enrollment:
+                        for key in ('grade', 'classroom', 'student_number', 'status'):
+                            fields[key].value = getattr(enrollment, key)
+
+                fields['school_year'].on_value_change(load_year)
             error_label = ui.label().classes('text-red-700 text-sm whitespace-pre-wrap')
 
             async def save() -> None:
@@ -458,9 +447,11 @@ class StudentView:
                 error_label.text = '저장 중입니다…'
                 try:
                     if student:
-                        saved = await run.io_bound(self.students.update, student.id, value)
+                        saved = await run.io_bound(self.students.update, student.id, value,
+                                                   external_referrals=list(referrals.value or []))
                     else:
-                        saved = await run.io_bound(self.students.create, value)
+                        saved = await run.io_bound(self.students.create, value,
+                                                   external_referrals=list(referrals.value or []))
                 except DatabaseError as error:
                     error_label.text = str(error)
                 else:

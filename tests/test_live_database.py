@@ -32,6 +32,7 @@ class LiveDatabaseTests(unittest.TestCase):
         db = self.open(create=True)
         student = StudentRepository(db).create(StudentInput(name='가람', grade=2, classroom='나', notes='기존 메모'))
         with db.session(write=True) as con:
+            con.execute('ALTER TABLE student_enrollments DROP COLUMN external_referrals')
             con.execute('ALTER TABLE students DROP COLUMN risk_group')
             con.execute('PRAGMA user_version=9')
         with self.assertRaises(DatabaseError), db.session():

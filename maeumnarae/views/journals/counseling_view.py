@@ -3,6 +3,7 @@
 from collections.abc import Awaitable, Callable
 from datetime import date, datetime
 
+from maeumnarae.views.shared.scroll_card import scroll_card, shadow_scroll
 from maeumnarae.core.dates import KST
 from maeumnarae.views.journals.journal_card import journal_card
 from maeumnarae.views.journals.journal_list import JournalList
@@ -134,10 +135,12 @@ class CounselingView:
         with ui.column().classes('w-full gap-5 p-4 md:p-8'):
             self.student_heading = ui.label('학생 관리에서 상담 대상 학생을 선택해 주세요.').classes('text-xl font-bold')
             with ui.element('div').classes('w-full grid grid-cols-1 lg:grid-cols-[3fr_7fr] items-start gap-6'):
-                with ui.card().classes('w-full min-w-0 rounded-2xl p-5'):
+                with scroll_card():
                     with ui.row().classes('w-full items-center justify-between'):
                         ui.label('상담 사례 목록').classes('text-lg font-bold')
-                        with ui.row().classes('items-center gap-2'):
+                        with ui.row().classes('items-center flex-nowrap gap-2'):
+                            delete_button(self.students.database, 'case', lambda: self.selected_case,
+                                          self.after_case_deleted, blocked=lambda: self.editor_open, icon_only=True)
                             self.add_case = ui.button('새 상담 사례', icon='create_new_folder',
                                                       on_click=lambda: self.open_case_editor(report_field='intake_html'))
                             self.add_case.disable()
@@ -150,8 +153,8 @@ class CounselingView:
                         self.add = ui.button('새 상담 일지', icon='edit_note', on_click=lambda: self.open_editor())
                         self.add.disable()
                     self.logs.build()
-                with ui.card().classes('w-full min-w-0 rounded-2xl p-5'):
-                    with ui.row().classes('w-full items-center'):
+                with ui.card().classes('counseling-editor-card w-full min-w-0 rounded-2xl p-0 gap-0'):
+                    with ui.row().classes('w-full items-center p-5'):
                         self.intake_interview = ui.button('접수 면접', icon='assignment_ind',
                                                         on_click=lambda: self.open_case_editor(self.selected_case, 'intake_html')).props('outline')
                         self.intake_interview.disable()
@@ -161,11 +164,9 @@ class CounselingView:
                         self.closing_report = ui.button('종결 보고서', icon='task_alt',
                                                       on_click=lambda: self.open_case_editor(self.selected_case, 'closing_html')).props('outline')
                         self.closing_report.disable()
-                        ui.space()
-                        delete_button(self.students.database, 'case', lambda: self.selected_case,
-                                      self.after_case_deleted, blocked=lambda: self.editor_open)
                     ui.separator()
-                    self.editor_container = ui.column().classes('w-full min-w-0 gap-4')
+                    with ui.element('div').classes('scroll-frame grid w-full min-w-0'), shadow_scroll().classes('p-5'):
+                        self.editor_container = ui.column().classes('w-full min-w-0 gap-4')
                     self.clear_editor()
 
     async def select_student(self, student_id: int | None) -> None:

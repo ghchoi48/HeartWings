@@ -32,6 +32,8 @@ class StudentListTest(IsolatedAsyncioTestCase):
         cls.db.initialize()
         cls.repo = StudentRepository(cls.db)
         inputs = [StudentInput(name=f'학생{i // 2:04}', grade=1, classroom='가') for i in range(996)]
+        for index, group in enumerate(('위험군', '고위험군', '관심군(일반)', '관심군(우선)')):
+            inputs[index] = inputs[index].model_copy(update={'risk_group': group})
         inputs.extend(StudentInput(name='이전학생', status=status)
                       for status in ('전학', '자퇴', '조기졸업', '졸업'))
         inputs.append(StudentInput(name='가람', nickname='별빛', gender='여', grade=2, classroom='나',
@@ -87,6 +89,57 @@ class StudentListTest(IsolatedAsyncioTestCase):
         await listing._select_student(SimpleNamespace(args=row['id']))
         self.assertEqual(view.selected, self.target)
 
+    async def test_student_management_risk_filter(self):
+        view = StudentView(self.repo, CounselingRepository(self.db))
+        with self.client.content, patch.object(ui, 'timer'):
+            view.build()
+        self.assertTrue(any(isinstance(e, ui.checkbox) and e.text == '위험관리군'
+                            for e in self.client.elements.values()))
+        listing = view.student_list
+        listing.table.filter = '학생0001'
+        listing.table.pagination['page'] = 2
+        await listing._change_risk_group_filter(SimpleNamespace(value=True))
+        self.assertEqual(len(listing.table.rows), 4)
+        self.assertEqual(listing.table.pagination['page'], 1)
+        await listing._change_risk_group_filter(SimpleNamespace(value=False))
+        self.assertEqual(len(listing.table.rows), 1001)
+        self.assertEqual(listing.table.filter, '학생0001')
+
+    async def test_external_referrals_by_school_year(self):
+        folder = self.enterContext(TemporaryDirectory())
+        db = Database('test', Path(folder) / 'referrals.db')
+        db.initialize()
+        repo = StudentRepository(db)
+        first = StudentInput(name='가람', school_year=2025, grade=1, classroom='가')
+        student = repo.create(first, external_referrals=['병의원', '민간상담센터'])
+        second = first.model_copy(update={'school_year': 2026, 'grade': 2})
+        repo.update(student.id, second, external_referrals=['해바라기센터'])
+        repo.update(student.id, second)
+        view = StudentView(repo, CounselingRepository(db))
+        with self.client.content, patch.object(ui, 'timer'):
+            view.build()
+            await view.load_profile(student.id)
+            chips = [e.text for e in self.client.elements.values() if isinstance(e, ui.chip)]
+            self.assertEqual(chips, ['해바라기센터', '병의원', '민간상담센터'])
+            async def open_editor():
+                with self.client.content:
+                    await view.open_editor(view.selected)
+
+            editor = asyncio.create_task(open_editor())
+            await asyncio.sleep(0)
+            elements = self.client.elements.values()
+            year = next(e for e in elements if isinstance(e, ui.number) and e.label == '*학년도')
+            referrals = next(e for e in elements if isinstance(e, ui.select) and e.label == '외부 연계')
+            self.assertEqual(referrals.value, ['해바라기센터'])
+            year.value = 2027
+            self.assertEqual(referrals.value, [])
+            year.value = 2025
+            self.assertEqual(referrals.value, ['병의원', '민간상담센터'])
+            next(e for e in elements if isinstance(e, ui.dialog)).submit(None)
+            await editor
+        repo.update(student.id, first, external_referrals=[])
+        self.assertEqual([e.external_referrals for e in repo.enrollments(student.id)], [('해바라기센터',), ()])
+
     async def test_profile_badge_after_upgrade_edit_and_clear(self):
         folder = self.enterContext(TemporaryDirectory())
         db = Database('test', Path(folder) / 'profile.db')
@@ -95,6 +148,7 @@ class StudentListTest(IsolatedAsyncioTestCase):
         original = StudentInput(name='가람', nickname='별빛', gender='여', grade=2, classroom='나')
         student_id = repo.create(original).id
         with db.session(write=True) as con:
+            con.execute('ALTER TABLE student_enrollments DROP COLUMN external_referrals')
             con.execute('ALTER TABLE students DROP COLUMN risk_group')
             con.execute('PRAGMA user_version=9')
         db.initialize()

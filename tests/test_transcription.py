@@ -44,14 +44,19 @@ class PreferenceTests(TestCase):
         self.addCleanup(client.delete)
         with client.content, patch.object(ui, 'notify'):
             ai_settings_view._acceleration_control()
-            radio, = [e for e in client.elements.values() if isinstance(e, ui.radio)]
-            self.assertEqual(radio.value, 'auto')
-            self.assertEqual(radio.options, stt.ACCELERATION_CHOICES)
-            radio.value = 'cpu'
+            selector, = [e for e in client.elements.values() if isinstance(e, ui.select)]
+            self.assertIsNone(selector.label)
+            self.assertTrue(any(isinstance(e, ui.label) and e.text == '음성 인식 가속'
+                                for e in selector.parent_slot.children))
+            self.assertTrue(selector.props['outlined'])
+            self.assertEqual(selector.value, 'auto')
+            self.assertEqual(selector.props['aria-label'], '음성 인식 가속')
+            self.assertEqual(selector.options, stt.ACCELERATION_CHOICES)
+            selector.value = 'cpu'
             self.assertEqual(stt.selected_acceleration(), 'cpu')
             with patch.object(Path, 'replace', side_effect=PermissionError):
-                radio.value = 'auto'
-            self.assertEqual(radio.value, 'cpu')
+                selector.value = 'auto'
+            self.assertEqual(selector.value, 'cpu')
             self.assertEqual(stt.selected_acceleration(), 'cpu')
             self.assertEqual([p.name for p in self.directory.iterdir()], ['acceleration.txt'])
 

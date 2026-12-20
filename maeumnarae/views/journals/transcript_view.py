@@ -14,6 +14,7 @@ from fastapi import Request
 from nicegui import app, ui, run
 from starlette.responses import Response, StreamingResponse
 
+from maeumnarae.views.shared.scroll_card import scroll_card, shadow_scroll
 from maeumnarae.core.dates import KST
 from maeumnarae.views.shared.table_selection import bind_current_row
 from maeumnarae.core.database import DatabaseError
@@ -114,7 +115,7 @@ class TranscriptView:
             # 목록과 본문이 세로로 쌓여도 고정된 화자 역할 아래에 발화가 보이도록 한다.
             with ui.element('div').classes('w-full grid grid-cols-1 lg:grid-cols-[2fr_3fr] items-start gap-6 '
                                            'max-lg:grid-rows-[minmax(8rem,1fr)_minmax(20rem,1fr)]'):
-                self.list_card = ui.card().classes('w-full min-w-0 rounded-2xl p-5')
+                self.list_card = scroll_card()
                 self.details = ui.card().classes('transcript-content-card w-full min-w-0 rounded-2xl p-0')
                 self.show_empty_details()
 
@@ -326,7 +327,7 @@ class TranscriptView:
                     if not (self.draft and self.inline and self.draft.id == row['id']):
                         await self.open(owner, row['created_at'], key=row['id'], inline=True, journal_kind=kind)
                     if self.draft and self.inline and self.draft.id == row['id']:
-                        self.show_page()
+                        await self.show_page()
             except DatabaseError as error:
                 ui.notify(str(error), type='negative')
 
@@ -1038,8 +1039,8 @@ class TranscriptView:
                 summary = ui.row().classes('flex-1 items-center gap-x-3 gap-y-1 text-sm')
                 edit_roles_button = ui.button('역할 편집', icon='edit', on_click=edit_roles).props('flat dense no-caps')
                 show_roles()
-            with ui.element('div').classes('transcript-body relative grid w-full min-h-24'):
-                with ui.element('div').classes('transcript-content-scroll overflow-y-auto px-6 pb-6'):
+            with ui.element('div').classes('scroll-frame grid w-full min-h-24'):
+                with shadow_scroll().classes('transcript-content-scroll px-6 pb-6'):
                     window = TranscriptWindow(draft.segments, build_message, remove_message)
                     empty_button = ui.button(icon='add', on_click=lambda: insert_message(0, next(iter(draft.roles), '1'))).props(
                         'flat dense no-caps size=sm aria-label="말풍선 추가"').classes('transcript-insert transcript-insert-empty')

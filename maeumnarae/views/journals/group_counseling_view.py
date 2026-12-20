@@ -4,6 +4,7 @@ from datetime import date, datetime
 from copy import deepcopy
 from collections.abc import Awaitable, Callable
 
+from maeumnarae.views.shared.scroll_card import scroll_card
 from maeumnarae.core.dates import KST
 from maeumnarae.views.shared.confirm_dialog import confirm_discard
 from maeumnarae.views.shared.table_selection import bind_current_row
@@ -52,7 +53,7 @@ class GroupCounselingView:
         with ui.column().classes('w-full gap-5 p-4 md:p-8'):
             ui.label('집단 상담').classes('text-3xl font-bold text-slate-800')
             with ui.element('div').classes('w-full grid grid-cols-1 lg:grid-cols-[3fr_7fr] items-start gap-6'):
-                with ui.card().classes('w-full min-w-0 rounded-2xl p-5'):
+                with scroll_card():
                     with ui.row().classes('w-full items-center justify-between'):
                         ui.label('집단 상담 목록').classes('text-xl font-bold')
                         ui.button('집단 추가', icon='group_add', on_click=lambda: self.open_editor())
@@ -66,7 +67,7 @@ class GroupCounselingView:
                     self.table.on('rowClick', self.row_clicked, js_handler='(event, row) => emit(row.id)')
                     bind_current_row(self.table, self)
                     self.list_message = ui.label().classes('text-sm text-red-700')
-                with ui.card().classes('w-full min-w-0 rounded-2xl p-5 gap-4'):
+                with scroll_card('p-5 gap-4'):
                     with ui.row().classes('w-full items-center justify-between'):
                         ui.label('집단 상담 상세 정보').classes('text-xl font-bold')
                         with ui.row().classes('items-center gap-2'):

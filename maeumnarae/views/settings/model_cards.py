@@ -23,7 +23,8 @@ def acceleration_control(title, choices, current, save, success):
 
     with ui.column().classes('w-full gap-2'):
         ui.label(title).classes('font-semibold text-slate-700')
-        ui.radio(choices, value=current, on_change=change).props(f'inline aria-label="{title}"').classes('w-full')
+        ui.select(choices, value=current, on_change=change).props(
+            f'outlined aria-label="{title}"').classes('w-full')
         yield
 
 

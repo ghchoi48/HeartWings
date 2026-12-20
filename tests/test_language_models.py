@@ -523,17 +523,22 @@ class EditorTests(IsolatedAsyncioTestCase):
             self.assertIn(models.FAST.name, labels)
             self.assertIn(models.QUALITY.name, labels)
 
-    async def test_language_acceleration_radio_persists_and_recovers_on_save_error(self):
+    async def test_language_acceleration_select_persists_and_recovers_on_save_error(self):
         folder = Path(self.enterContext(TemporaryDirectory()))
         with self.client.content, patch.object(models, 'model_directory', return_value=folder):
             build_language_settings()
-            radio = next(e for e in self.client.elements.values() if isinstance(e, ui.radio))
-            self.assertEqual(radio.value, 'auto')
-            radio.set_value('gpu')
+            selector = next(e for e in self.client.elements.values() if isinstance(e, ui.select)
+                            and e.props.get('aria-label') == '언어 모델 가속')
+            self.assertIsNone(selector.label)
+            self.assertTrue(any(isinstance(e, ui.label) and e.text == '언어 모델 가속'
+                                for e in selector.parent_slot.children))
+            self.assertTrue(selector.props['outlined'])
+            self.assertEqual(selector.value, 'auto')
+            selector.set_value('gpu')
             self.assertEqual(models.selected_acceleration(), 'gpu')
             with patch.object(models, 'save_preference', side_effect=OSError):
-                radio.set_value('cpu')
-            self.assertEqual(radio.value, 'gpu')
+                selector.set_value('cpu')
+            self.assertEqual(selector.value, 'gpu')
             self.assertEqual(models.selected_acceleration(), 'gpu')
 
     async def test_thinking_switch_persists_for_new_requests(self):

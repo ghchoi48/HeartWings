@@ -14,7 +14,8 @@ from maeumnarae.core import key_manager
 from maeumnarae.core.models import SchoolSettings
 from maeumnarae.core.search_index import register_search_functions
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
+REFERRALS_COLUMN = "external_referrals TEXT NOT NULL DEFAULT '[]'"
 RISK_GROUP_COLUMN = "risk_group TEXT CHECK(risk_group IN ('위험군','고위험군','관심군(일반)','관심군(우선)'))"
 TRANSCRIPT_SCHEMA = (
     """CREATE TABLE transcripts (
@@ -309,7 +310,7 @@ SCHEMA = (
         gender TEXT CHECK(gender IN ('남', '여', '기타')),
         {RISK_GROUP_COLUMN}
     )""",
-    """CREATE TABLE student_enrollments (
+    f"""CREATE TABLE student_enrollments (
         student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
         school_year INTEGER NOT NULL CHECK(school_year BETWEEN 1900 AND 9999),
         grade INTEGER CHECK((status IN ('졸업','조기졸업','자퇴','전학') AND grade IS NULL) OR
@@ -320,6 +321,7 @@ SCHEMA = (
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         author TEXT NOT NULL DEFAULT '',
+        {REFERRALS_COLUMN},
         PRIMARY KEY(student_id, school_year),
         UNIQUE(school_year, grade, classroom, student_number)
     )""",
@@ -863,8 +865,10 @@ class Database:
                 prepare_version(connection, version)
             if 1 <= version < 10:
                 connection.execute(f'ALTER TABLE students ADD COLUMN {RISK_GROUP_COLUMN}')
-            if version in (9, SCHEMA_VERSION):
-                if version == 9:
+            if 1 <= version < 11:
+                connection.execute(f'ALTER TABLE student_enrollments ADD COLUMN {REFERRALS_COLUMN}')
+            if version in (9, 10, SCHEMA_VERSION):
+                if version < SCHEMA_VERSION:
                     connection.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')
                 connection.execute(SCHOOL_CALENDAR_SCHEMA)
                 return

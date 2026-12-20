@@ -2,6 +2,7 @@
 from datetime import datetime
 
 from nicegui import run, ui
+from maeumnarae.views.shared.scroll_card import scroll_card
 from maeumnarae.core.dates import KST
 from maeumnarae.views.shared.confirm_dialog import confirm_discard
 from maeumnarae.views.shared.table_selection import bind_current_row
@@ -50,6 +51,12 @@ class EducationEventView:
         return await confirm_discard()
 
     def clear_editor(self):
+        self.selection_request += 1
+        self.selected = None
+        self._clear_fields()
+        self.detail_message.text = '왼쪽 목록에서 교육/행사를 선택해 주세요.'
+
+    def _clear_fields(self):
         self.editor_fields = {}
         self.editor_original = {}
         self.editor_attachments = None
@@ -59,7 +66,7 @@ class EducationEventView:
         with ui.column().classes('w-full gap-5 p-4 md:p-8'):
             ui.label('교육/행사').classes('text-3xl font-bold text-slate-800')
             with ui.element('div').classes('w-full grid grid-cols-1 lg:grid-cols-[2fr_3fr] items-start gap-6'):
-                with ui.card().classes('w-full min-w-0 rounded-2xl p-5'):
+                with scroll_card():
                     with ui.row().classes('w-full items-center justify-between'):
                         ui.label('교육/행사 목록').classes('text-xl font-bold')
                         with ui.row().classes('items-center gap-2'):
@@ -93,7 +100,7 @@ class EducationEventView:
                     self.table.on('delete_event', self.delete_event)
                     self.table.on('print_event', self.print_event)
                     self.list_message = ui.label().classes('text-sm text-red-700')
-                with ui.card().classes('w-full min-w-0 rounded-2xl p-6 gap-4'):
+                with scroll_card('p-6 gap-4'):
                     ui.label('교육/행사 일지').classes('text-xl font-bold')
                     ui.separator()
                     self.detail_message = ui.label('왼쪽 목록에서 교육/행사를 선택해 주세요.').classes('text-slate-500')
@@ -140,7 +147,7 @@ class EducationEventView:
         if request != self.selection_request:
             return
         self.selected = entry
-        self.clear_editor()
+        self._clear_fields()
         self.detail_message.text = '' if entry else '왼쪽 목록에서 교육/행사를 선택해 주세요.'
         if entry is not None:
             self.build_editor(entry)
@@ -175,10 +182,7 @@ class EducationEventView:
                 return
             await run.io_bound(DeletionRepository(self.repository.database).delete, 'education', entry.id)
             if self.selected and self.selected.id == entry.id:
-                self.selection_request += 1
-                self.selected = None
                 self.clear_editor()
-                self.detail_message.text = '왼쪽 목록에서 교육/행사를 선택해 주세요.'
             await self.reload()
             ui.notify('교육/행사를 삭제했습니다.', type='positive')
         except DatabaseError as error:
@@ -193,7 +197,7 @@ class EducationEventView:
             return
         self.selection_request += 1
         self.selected = entry
-        self.clear_editor()
+        self._clear_fields()
         self.detail_message.text = ''
         self.build_editor(entry)
 

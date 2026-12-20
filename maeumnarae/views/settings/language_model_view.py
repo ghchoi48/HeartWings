@@ -127,10 +127,12 @@ def build_language_settings():
             ui.label('GPU를 직접 선택하면 가속에 실패했을 때 알려 드립니다. 음성 인식 가속 설정은 그대로 유지됩니다.'
                      ).classes('text-sm text-slate-500')
         with ui.column().classes('w-full gap-2'):
-            ui.switch('추론 모드', value=models.thinking_enabled(), on_change=change_thinking).classes(
-                'font-semibold text-slate-700')
-            ui.label('다음 채팅과 일지 초안부터 적용됩니다. 켜면 답변을 준비하는 시간이 길어질 수 있습니다.'
-                     ).classes('text-sm text-slate-600')
+            with ui.row().classes('w-full items-center gap-x-3 gap-y-2'):
+                ui.switch('추론 모드', value=models.thinking_enabled(), on_change=change_thinking).classes(
+                    'shrink-0 rounded-lg border app-primary-border pl-1 pr-3 font-semibold text-slate-700')
+                ui.label('답변 전에 내용을 단계별로 검토해 시간이 더 걸릴 수 있습니다.'
+                         ).classes('flex-auto basis-56 text-sm text-slate-600 break-keep')
+            ui.label('다음 채팅과 일지 초안부터 적용됩니다.').classes('text-sm text-slate-600')
             ui.label('본문과 축어록은 외부로 보내지 않습니다.').classes('text-sm text-slate-500')
 
         @ui.refreshable

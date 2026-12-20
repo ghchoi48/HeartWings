@@ -1,6 +1,7 @@
 """왼쪽 학생 목록과 오른쪽 학생별 심리검사 일지 목록."""
 from datetime import datetime
 
+from maeumnarae.views.shared.scroll_card import scroll_card
 from maeumnarae.core.dates import KST
 from maeumnarae.views.shared.confirm_dialog import confirm_discard
 from maeumnarae.views.shared.table_selection import bind_current_row
@@ -82,7 +83,7 @@ class PsychologicalTestView:
                     self.student_list = StudentList(self.students, on_select=self.select_student)
                     self.student_list.build()
                     bind_current_row(self.student_list.table, self)
-                with ui.card().classes('w-full min-w-0 rounded-2xl p-5'):
+                with scroll_card():
                     self.student_heading = ui.label('검사 대상 학생을 선택해 주세요.').classes('text-xl font-bold')
                     self.student_heading.set_visibility(not embedded)
                     if not embedded:
@@ -94,7 +95,7 @@ class PsychologicalTestView:
                     self.logs.build()
                     self.logs.message.text = '학생 관리에서 상담 대상 학생을 선택해 주세요.'
 
-                with ui.card().classes('w-full min-w-0 rounded-2xl p-5'):
+                with scroll_card():
                     self.editor_container = ui.column().classes('w-full min-w-0 gap-4')
                     self.clear_editor()
 

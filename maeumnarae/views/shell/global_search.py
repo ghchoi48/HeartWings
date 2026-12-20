@@ -300,10 +300,10 @@ class GlobalSearch(SearchResults):
         }''')
         self.dialog.on_value_change(lambda e: self.clear() if not e.value else None)
 
-    def show_page(self, query):
+    async def show_page(self, query):
         if self.current(self.ticket):
             self.dialog.close()
-            self.open_page(query, self.scopes)
+            await self.open_page(query, self.scopes)
 
     def before_open(self):
         self.dialog.close()
