@@ -68,7 +68,7 @@ class StudentView:
             .student-timeline .q-timeline__subtitle { display: none; }
             .student-timeline .q-timeline__title { margin: 0; }
             .student-timeline .nicegui-timeline-entry .q-timeline__content {
-                gap: 4px;
+                gap: 8px;
                 padding-bottom: 32px;
             }
         ''')
