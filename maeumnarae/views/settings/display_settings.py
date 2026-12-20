@@ -72,9 +72,10 @@ class DisplaySettings:
             .q-field, .q-btn, .q-table, .q-table th, .q-table tbody td { font-size: .875rem; }
             .q-table tbody tr.selected > td::after { background-color: rgba(128, 128, 128, .14); }
             body.body--dark .q-table tbody tr.selected > td::after { background-color: rgba(200, 200, 200, .14); }
+            body.body--dark .q-drawer:has(> .app-sidebar) { background-color: var(--app-surface); }
             @layer overrides {
-            body.body--dark { background: #0f172a; color: #e2e8f0; }
-            body.body--dark .bg-white { background-color: #1e293b !important; }
+            body.body--dark { --app-surface: #1e293b; background: #0f172a; color: #e2e8f0; }
+            body.body--dark .bg-white { background-color: var(--app-surface) !important; }
             body.body--dark .bg-slate-50 { background-color: #0f172a !important; }
             body.body--dark .bg-slate-100 { background-color: #334155 !important; }
             body.body--dark .text-slate-800, body.body--dark .text-slate-700 { color: #e2e8f0 !important; }

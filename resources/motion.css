@@ -94,7 +94,7 @@
             transition: transform 300ms var(--spring-smooth);
         }
         body.body--dark .q-page {
-            box-shadow: -1px 0 rgb(255 255 255 / 28%), -9px 0 var(--q-dark);
+            box-shadow: -1px 0 rgb(255 255 255 / 28%), -9px 0 var(--app-surface);
         }
         .sidebar-collapsed .q-page {
             --sidebar-shift: calc(var(--sidebar-width) - var(--sidebar-compact));
