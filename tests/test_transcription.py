@@ -130,6 +130,45 @@ class LegacyModelTests(IsolatedAsyncioTestCase):
             self.assertEqual(stt.selected_model(stt.installed_models(self.folder)), 'sensevoice')
             self.assertEqual(stt.selected_model(require_installed=True), 'sensevoice')
 
+    async def test_stop_installation_from_voice_model_card(self):
+        client = Client(ui.page('/test-stop-voice-install'))
+        self.addCleanup(client.delete)
+        self.enterContext(patch.object(ai_settings_view, 'COHERE_UNAVAILABLE', ''))
+        self.enterContext(patch('nicegui.core.loop', asyncio.get_running_loop()))
+        timer = self.enterContext(patch.object(ui, 'timer'))
+        select = self.enterContext(patch.object(ai_settings_view, 'select_model'))
+
+        def download(*args, cancelled, **kwargs):
+            if cancelled.wait(3):
+                raise InterruptedError
+            raise TimeoutError
+
+        self.enterContext(patch('maeumnarae.services.system.model_files.download_verified', side_effect=download))
+
+        def buttons(text):
+            return [e for e in client.elements.values() if isinstance(e, ui.button) and e.text == text]
+
+        with client.content:
+            ai_settings_view.build_ai_settings()
+            await timer.call_args.args[1]()
+            await asyncio.sleep(0)
+            for text in ('설치하고 사용', '설치 중지'):
+                async with asyncio.timeout(2):
+                    while not buttons(text):
+                        await asyncio.sleep(.01)
+                button = buttons(text)[0]
+                if text == '설치 중지':
+                    self.assertEqual(len(buttons(text)), 1)
+                    self.assertIn(button, list(buttons('설치중(00%)')[0].parent_slot.parent.descendants()))
+                UserInteraction(SimpleNamespace(client=client), {button}, text).click()
+            async with asyncio.timeout(2):
+                while not any(isinstance(e, ui.label) and e.text == '설치를 중지했습니다.'
+                              for e in client.elements.values()):
+                    await asyncio.sleep(.01)
+            self.assertFalse(buttons('설치 중지'))
+            self.assertEqual(len(buttons('설치하고 사용')), 2)
+            select.assert_not_called()
+
     async def test_settings_hide_missing_models_and_remove_selected_model_immediately(self):
         self.seed('whisper-turbo')
         stt.select_model(stt.COHERE_NANO)

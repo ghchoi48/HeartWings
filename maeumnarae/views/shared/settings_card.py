@@ -25,7 +25,8 @@ def action_card(title, icon, description, on_click):
 
 @contextmanager
 def settings_card(title: str, icon: str, description: str,
-                  badge: str | None = None, *, collapsible: bool = False) -> Iterator[None]:
+                  badge: str | None = None, *, collapsible: bool = False,
+                  show_separator: bool = True) -> Iterator[None]:
     if collapsible:
         with ui.card().classes(_CARD_SHELL):
             with ui.expansion(title, icon=icon, caption=description).classes('w-full').props(
@@ -34,7 +35,8 @@ def settings_card(title: str, icon: str, description: str,
                 with ui.column().classes('w-full min-w-0 gap-5 px-6 pb-6'):
                     if badge:
                         ui.label(badge).classes('text-xs text-slate-500')
-                    ui.separator()
+                    if show_separator:
+                        ui.separator()
                     yield expansion
         return
     with ui.card().classes(
@@ -52,7 +54,8 @@ def settings_card(title: str, icon: str, description: str,
                     'rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-500'
                 )
         ui.label(description).classes('text-sm text-slate-500')
-        ui.separator()
+        if show_separator:
+            ui.separator()
         with ui.column().classes('w-full gap-5'):
             yield
 

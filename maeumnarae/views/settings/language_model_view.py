@@ -25,9 +25,10 @@ _DETAILS = {
 def build_language_settings():
     active = models.selected_model()
     ready = {}
+    cards = None
     checked = checking = False
     busy = failed = None
-    cancelled = Event()
+    cancelled = None
 
     def refresh():
         if status.is_deleted:
@@ -36,15 +37,16 @@ def build_language_settings():
         chat.set_model(active, ready.get(active, False), checking or bool(busy))
 
     def report(stage, fraction):
+        if cancelled is None:
+            return
         if status.is_deleted:
             cancelled.set()
         elif busy:
-            progress.value = fraction
+            cards.show_progress(fraction)
             status.text = stage
-            percentage.text = f'{fraction:.0%}'
 
     async def change(name, *, delete=False):
-        nonlocal active, busy, failed
+        nonlocal active, busy, failed, cancelled
         if busy or checking:
             return
         if delete and not await confirm_discard(
@@ -55,7 +57,7 @@ def build_language_settings():
             return
         busy = name
         failed = None
-        cancelled.clear()
+        cancelled = None if delete else Event()
         refresh()
         try:
             if delete:
@@ -64,7 +66,6 @@ def build_language_settings():
                 ready[name] = False
                 message = f'{name} 모델을 삭제했습니다.'
             else:
-                progress_area.set_visibility(True)
                 report('설치 파일 확인 중…', 0)
                 loop = asyncio.get_running_loop()
                 await asyncio.to_thread(models.install_and_select, name,
@@ -84,8 +85,8 @@ def build_language_settings():
                        '설치하지 못했습니다. 네트워크와 저장 공간, 폴더 권한을 확인한 뒤 다시 시도해 주세요.')
         finally:
             busy = None
+            cancelled = None
             if not status.is_deleted:
-                progress_area.set_visibility(False)
                 refresh()
         if not status.is_deleted:
             status.text = message
@@ -119,37 +120,24 @@ def build_language_settings():
         await change(name, delete=True)
 
     with settings_card('언어 모델(LLM)', 'psychology', '채팅과 일지 초안 작성에 사용할 모델을 선택합니다.',
-                       '내 컴퓨터에서 처리', collapsible=True) as model_card:
-        with acceleration_control('언어 모델 가속', models.ACCELERATION_CHOICES, models.selected_acceleration(),
-                                  models.select_acceleration, '다음 채팅과 일지 초안부터 적용됩니다.'):
-            ui.label('자동(권장)은 GPU를 먼저 사용하고, 가속할 수 없으면 CPU로 전환합니다.'
-                     ).classes('text-sm text-slate-600')
-            ui.label('GPU를 직접 선택하면 가속에 실패했을 때 알려 드립니다. 음성 인식 가속 설정은 그대로 유지됩니다.'
-                     ).classes('text-sm text-slate-500')
-        with ui.column().classes('w-full gap-2'):
-            with ui.row().classes('w-full items-center gap-x-3 gap-y-2'):
-                ui.switch('추론 모드', value=models.thinking_enabled(), on_change=change_thinking).classes(
-                    'shrink-0 rounded-lg border app-primary-border pl-1 pr-3 font-semibold text-slate-700')
-                ui.label('답변 전에 내용을 단계별로 검토해 시간이 더 걸릴 수 있습니다.'
-                         ).classes('flex-auto basis-56 text-sm text-slate-600 break-keep')
-            ui.label('다음 채팅과 일지 초안부터 적용됩니다.').classes('text-sm text-slate-600')
-            ui.label('본문과 축어록은 외부로 보내지 않습니다.').classes('text-sm text-slate-500')
+                       collapsible=True, show_separator=False) as model_card:
+        acceleration_control('언어 모델 가속', models.ACCELERATION_CHOICES, models.selected_acceleration(),
+                             models.select_acceleration, '다음 채팅과 일지 초안부터 적용됩니다.')
+        ui.switch('추론 모드', value=models.thinking_enabled(), on_change=change_thinking).classes(
+            'self-start rounded-lg border app-primary-border pl-1 pr-3 font-semibold text-slate-700')
 
         @ui.refreshable
         def choices():
+            nonlocal cards
             if not checked:
                 ui.label('언어 모델 확인 중…').classes('text-sm text-slate-600')
                 return
-            cards = ModelCards(active, ready, checking, busy, failed)
+            cards = ModelCards(active, ready, checking, busy, failed, cancelled)
             with cards.grid():
                 for name, model in models.MODELS.items():
                     subtitle, description, ram, disk = _DETAILS[name]
                     cards.card(name, name, subtitle, f'약 {model.size / 1e9:.2f}GB', description,
                                ram_gb=ram, disk_gb=disk, use=change, remove=remove)
-            ui.label('긴 축어록은 구간별로 요약한 뒤 정리합니다. 초안을 저장하기 전에 원문과 대조해 주세요.'
-                     ).classes('text-sm text-slate-500')
-            ui.label('위 사양은 여유 있는 사용을 위한 추정 권장 기준입니다. 긴 기록을 정리하거나 여러 프로그램을 함께 사용할 때는 '
-                     '더 많은 메모리가 필요할 수 있습니다.').classes('text-xs text-slate-500')
             with model_information():
                 ui.label('Qwen3는 Qwen이, Gemma 4 E2B와 E4B는 ggml-org가 배포하는 GGUF 파일을 사용합니다. '
                          '설치할 때 Apache 2.0 라이선스도 함께 받습니다.')
@@ -162,11 +150,6 @@ def build_language_settings():
                                 f'{model.source}/tree/{model.revision}', new_tab=True)
 
         choices()
-        with ui.column().classes('w-full gap-2') as progress_area:
-            percentage = ui.label('0%').classes('text-xs text-slate-500 self-end')
-            progress = ui.linear_progress(value=0).classes('w-full')
-            ui.button('설치 중지', on_click=cancelled.set).props('flat').classes('self-end')
-        progress_area.set_visibility(False)
         status = ui.label().classes('text-sm text-slate-600').props('role=status aria-live=polite')
     chat = _Chat()
     chat.set_model(active, False, True)

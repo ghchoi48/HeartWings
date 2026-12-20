@@ -473,7 +473,15 @@ class EditorTests(IsolatedAsyncioTestCase):
     async def test_gemma_card_retries_install_and_updates_selection(self):
         folder = Path(self.enterContext(TemporaryDirectory()))
         self.enterContext(patch.object(models, 'model_directory', return_value=folder))
-        install = self.enterContext(patch.object(models, 'install_and_select', side_effect=[OSError(), None]))
+        finish = Event()
+
+        def install_model(name, report, cancelled):
+            if install.call_count == 1:
+                raise OSError()
+            report('다운로드 중', .07)
+            finish.wait(5)
+
+        install = self.enterContext(patch.object(models, 'install_and_select', side_effect=install_model))
 
         async def gemma_button(text):
             async with asyncio.timeout(2):
@@ -495,8 +503,20 @@ class EditorTests(IsolatedAsyncioTestCase):
                 self.assertFalse(any(isinstance(e, ui.button) and e.text == '모델 삭제'
                                      for e in button.parent_slot.parent.descendants()))
                 UserInteraction(SimpleNamespace(client=self.client), {button}, action).click()
+            try:
+                installing = await gemma_button('설치중(07%)')
+                stop = await gemma_button('설치 중지')
+                self.assertTrue(stop.enabled)
+                self.assertIn(stop, list(installing.parent_slot.parent.descendants()))
+                self.assertFalse(installing.enabled)
+                self.assertTrue(any(isinstance(e, ui.spinner) for e in installing.descendants()))
+                self.assertFalse(any(isinstance(e, ui.linear_progress) for e in self.client.elements.values()))
+            finally:
+                finish.set()
             self.assertFalse((await gemma_button('사용 중')).enabled)
             self.assertTrue((await gemma_button('모델 삭제')).enabled)
+            self.assertFalse(any(isinstance(e, ui.button) and e.text == '설치 중지'
+                                 for e in self.client.elements.values()))
             self.assertEqual([call.args[0] for call in install.call_args_list], [models.GEMMA.name] * 2)
             self.assertIn('app-primary-soft', (await gemma_button('사용 중')).parent_slot.parent.classes)
 

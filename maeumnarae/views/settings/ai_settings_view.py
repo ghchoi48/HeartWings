@@ -1,6 +1,7 @@
 """로컬 음성·언어 모델 관리와 채팅."""
 
 import asyncio
+from threading import Event
 
 from nicegui import ui
 
@@ -31,44 +32,41 @@ _MODEL_RECOMMENDATIONS = {
 
 
 def _acceleration_control() -> None:
-    with acceleration_control('음성 인식 가속', ACCELERATION_CHOICES, selected_acceleration(),
-                              select_acceleration, '다음 녹음 변환부터 적용됩니다.'):
-        backends = ' → '.join(GPU_BACKENDS.values())
-        if backends:
-            ui.label(f'자동(권장)은 GPU 가속({backends})을 먼저 시도하고, 사용할 수 없으면 CPU로 전환합니다.'
-                    ).classes('text-sm text-slate-600')
-            ui.label('GPU를 직접 선택하면 가속에 실패했을 때 알려 드립니다. 변환이 느리면 CPU를 선택해 보세요.'
-                    ).classes('text-sm text-slate-500')
+    acceleration_control('음성 인식 가속', ACCELERATION_CHOICES, selected_acceleration(),
+                         select_acceleration, '다음 녹음 변환부터 적용됩니다.')
 
 
 def build_ai_settings() -> None:
     active = None
     ready = {}
+    cards = None
     checking = True
     busy = None
+    cancelled = None
     failed = None
 
     def show_progress(stage, fraction):
         if not status.is_deleted:
             status.text = stage
-            progress.value = fraction
-            percentage.text = f'{fraction:.0%}'
+            cards.show_progress(fraction)
 
     async def use_model(model, *, repair=False):
-        nonlocal active, busy, failed
+        nonlocal active, busy, failed, cancelled
         if busy or checking:
             return
         busy = model
+        cancelled = None if model in LEGACY_MODELS else Event()
         failed = None
         models.refresh()
-        progress_area.set_visibility(True)
         show_progress('설치 파일 확인 중…', 0)
         loop = asyncio.get_running_loop()
         try:
             if model not in LEGACY_MODELS:
                 await asyncio.to_thread(
                     install_models, model_directory(),
-                    lambda stage, fraction: loop.call_soon_threadsafe(show_progress, stage, fraction), model)
+                    lambda stage, fraction: loop.call_soon_threadsafe(show_progress, stage, fraction), model, cancelled)
+                if cancelled.is_set():
+                    raise InterruptedError
                 ready[model] = True
             if not repair:
                 await asyncio.to_thread(select_model, model)
@@ -76,6 +74,9 @@ def build_ai_settings() -> None:
             if not status.is_deleted:
                 status.text = ('설치 파일 확인·복구가 완료되었습니다.' if repair else
                                f'{MODEL_CHOICES[model]} 사용 준비 완료. 다음 녹음 변환부터 적용됩니다.')
+        except InterruptedError:
+            if not status.is_deleted:
+                status.text = '설치를 중지했습니다.'
         except Exception as error:
             failed = model
             if model in LEGACY_MODELS and isinstance(error, ValueError):
@@ -86,8 +87,8 @@ def build_ai_settings() -> None:
                 status.text = '완료하지 못했습니다. 네트워크, 저장 공간과 폴더 권한을 확인한 후 다시 시도해 주세요.'
         finally:
             busy = None
+            cancelled = None
             if not status.is_deleted:
-                progress_area.set_visibility(False)
                 models.refresh()
 
     async def remove_model(model):
@@ -147,12 +148,13 @@ def build_ai_settings() -> None:
                 models.refresh()
 
     with settings_card('음성 모델', 'graphic_eq',
-                       '녹음을 텍스트로 변환하고 화자를 구분합니다.', '내 컴퓨터에서 처리', collapsible=True):
+                       '녹음을 텍스트로 변환하고 화자를 구분합니다.', collapsible=True, show_separator=False):
         _acceleration_control()
 
         @ui.refreshable
         def models():
-            cards = ModelCards(active, ready, checking, busy, failed)
+            nonlocal cards
+            cards = ModelCards(active, ready, checking, busy, failed, cancelled)
             with cards.grid():
                 for model, (subtitle, size, description) in _MODEL_DETAILS.items():
                     if model in LEGACY_MODELS and not ready.get(model):
@@ -161,10 +163,6 @@ def build_ai_settings() -> None:
                     cards.card(model, MODEL_CHOICES[model], subtitle, size, description,
                                ram_gb=ram, disk_gb=disk, use=use_model, remove=remove_model,
                                unavailable=COHERE_UNAVAILABLE if model in COHERE_REVISIONS else '')
-            ui.label('사용자의 컴퓨터 성능, 음성 모델의 성능에 따라 녹음 파일의 텍스트 변환 기능의 품질이 달라질 수 있습니다.'
-                    ).classes('text-sm text-slate-500')
-            ui.label('위 사양은 여유 있는 사용을 위한 추정 권장 기준입니다. 긴 녹음이나 여러 프로그램을 함께 사용할 때는 '
-                     '더 많은 메모리가 필요할 수 있습니다. 속도와 받아쓰기 품질은 컴퓨터 성능, 소음, 말하는 방식에 따라 달라집니다.').classes('text-xs text-slate-500')
             with model_information():
                 ui.label('화자 분리 모델 약 34MB는 처음 한 번만 설치하며 모든 음성 모델이 함께 사용합니다.')
                 ui.label('가속 설정은 모든 모델에 적용됩니다. 화자 분리와 일부 음성 인식 연산은 CPU에서 처리합니다.')
@@ -199,10 +197,6 @@ def build_ai_settings() -> None:
                                 f'https://huggingface.co/sakurasui/{model}-sherpa-onnx-int8/tree/{revision}', new_tab=True)
 
         models()
-        with ui.column().classes('w-full gap-2') as progress_area:
-            percentage = ui.label('0%').classes('text-xs text-slate-500 self-end')
-            progress = ui.linear_progress(value=0).classes('w-full')
-        progress_area.set_visibility(False)
         status = ui.label().classes('text-sm text-slate-600').props('role=status aria-live=polite')
         ui.timer(0.1, check_installation, once=True)
 

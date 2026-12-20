@@ -2,11 +2,11 @@
 
 from contextlib import contextmanager
 from dataclasses import dataclass
+from threading import Event
 
 from nicegui import ui
 
 
-@contextmanager
 def acceleration_control(title, choices, current, save, success):
     def change(event):
         nonlocal current
@@ -25,7 +25,6 @@ def acceleration_control(title, choices, current, save, success):
         ui.label(title).classes('font-semibold text-slate-700')
         ui.select(choices, value=current, on_change=change).props(
             f'outlined aria-label="{title}"').classes('w-full')
-        yield
 
 
 @dataclass
@@ -35,6 +34,13 @@ class ModelCards:
     checking: bool
     busy: str | None
     failed: str | None
+    cancelled: Event | None = None
+    busy_button: ui.button | None = None
+
+    def show_progress(self, fraction):
+        if self.busy_button is not None:
+            action = '확인중' if self.ready.get(self.busy) else '설치중'
+            self.busy_button.text = f'{action}({fraction:03.0%})'
 
     @property
     def selected(self):
@@ -46,8 +52,6 @@ class ModelCards:
             'grid-template-columns: repeat(auto-fit, minmax(min(100%, 30rem), 1fr))'
         ):
             yield
-        ui.label('메모리(RAM)는 프로그램을 실행하는 작업 공간으로, 파일을 저장하는 공간과 다릅니다. '
-                 '모든 모델은 별도의 고성능 그래픽카드 없이도 사용할 수 있습니다.').classes('text-sm text-slate-500')
 
     def card(self, model, title, subtitle, size, description, *, ram_gb, disk_gb, use, remove, unavailable=''):
         selected = self.selected == model
@@ -63,7 +67,15 @@ class ModelCards:
                 ui.label(title).classes('text-lg font-bold text-slate-800')
                 ui.label(subtitle).classes('text-xs text-slate-500')
 
-                if installed:
+                if self.busy == model and self.cancelled is not None:
+                    def stop(event):
+                        self.cancelled.set()
+                        event.sender.disable()
+                        event.sender.text = '중지 중…'
+
+                    ui.button('설치 중지', icon='stop', color='negative', on_click=stop).props(
+                        'flat dense').classes('ml-auto shrink-0')
+                elif installed:
                     async def delete():
                         await remove(model)
 
@@ -97,7 +109,9 @@ class ModelCards:
                 button.classes('font-semibold')
             button.set_enabled(idle and (self.failed == model or not (selected and installed)))
             if self.busy == model:
-                button.props('loading')
+                self.busy_button = button
+                with button:
+                    ui.spinner(size='1.2em', color=None).classes('order-first mr-2')
 
 
 @contextmanager

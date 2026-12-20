@@ -183,7 +183,7 @@ def installed_models(directory):
     return {model: speakers_ready and verified(files) for model, files in MODEL_FILES.items()}
 
 
-def install_models(directory, progress=None, model=DEFAULT_MODEL):
+def install_models(directory, progress=None, model=DEFAULT_MODEL, cancelled=None):
     if model in LEGACY_MODELS:
         raise ValueError('기존에 설치한 모델만 사용할 수 있습니다.')
     files = _bundle(model)
@@ -191,7 +191,7 @@ def install_models(directory, progress=None, model=DEFAULT_MODEL):
         return '화자 분리 모델 다운로드 중…' if name in SPEAKER_FILES else '음성 인식 모델 다운로드 중…'
 
     with download_client(timeout=60, context=ssl_context()) as client:
-        install_files(client, directory, files, stage_for, progress)
+        install_files(client, directory, files, stage_for, progress, cancelled)
 
 
 def decode(content):
