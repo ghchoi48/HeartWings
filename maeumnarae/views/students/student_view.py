@@ -5,6 +5,7 @@ from typing import get_args
 
 from nicegui import run, ui
 
+from maeumnarae.views.shared.profile_fields import profile_fields
 from maeumnarae.views.shared.scroll_card import scroll_card
 from maeumnarae.core.dates import KST, current_school_year
 from maeumnarae.views.shared.table_selection import bind_current_row
@@ -42,14 +43,6 @@ def student_form_input(values: dict) -> StudentInput:
     if data.get('status', '재학') != '재학':
         data.update(classroom='', student_number=None)
     return StudentInput(**data)
-
-
-def _profile_fields(*fields: tuple[str, object]) -> None:
-    with ui.element('div').classes('w-full grid grid-cols-2 gap-3'):
-        for title, value in fields:
-            with ui.column().classes('min-w-0 rounded-lg bg-slate-50 gap-1 p-3'):
-                ui.label(title).classes('text-sm text-slate-600')
-                ui.label(str(value or '미입력')).classes('w-full break-words' if value else 'text-slate-500')
 
 
 class StudentView:
@@ -152,7 +145,7 @@ class StudentView:
                                             for referral in enrollment.external_referrals:
                                                 ui.chip(referral, color='app-primary-soft', text_color='primary').props('dense').classes('m-0')
                         ui.separator()
-                        _profile_fields(('별명', student.nickname), ('성별', student.gender),
+                        profile_fields(('별명', student.nickname), ('성별', student.gender),
                                        ('생년월일', student.birth_date), ('학생 연락처', student.student_contact))
                         with ui.column().classes('w-full rounded-lg bg-slate-50 p-3 gap-2'):
                             ui.label('학생 메모').classes('text-sm text-slate-600')
@@ -164,7 +157,7 @@ class StudentView:
                         with ui.row().classes('w-full items-center justify-between'):
                             ui.label('가족 정보').classes('text-xl font-bold')
                             ui.button('가족 정보 수정', icon='edit', on_click=lambda: self.open_family_editor(student)).props('outline')
-                        _profile_fields(('가족 유형', student.family_type), ('가족 복지 유형', student.family_welfare_type))
+                        profile_fields(('가족 유형', student.family_type), ('가족 복지 유형', student.family_welfare_type))
                         if student.family_members:
                             ui.table(columns=[
                                 {'name': key, 'label': label, 'field': key, 'align': 'left'}

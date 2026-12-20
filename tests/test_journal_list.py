@@ -1359,12 +1359,24 @@ class JournalListTest(IsolatedAsyncioTestCase):
         self.entry.student_id = view.selected.id
         self.entry.content = '검사 결과'
         self.entry.content_format = 'text'
+        hint = '새 심리검사 일지를 작성하거나 일지를 선택해 주세요.'
+
+        def editor_labels():
+            return [e.text for e in view.editor_container.descendants() if isinstance(e, ui.label)]
+
+        self.assertIn(hint, editor_labels())
         with patch('maeumnarae.views.journals.psychological_test_view.default_duration_minutes', return_value=60):
             for entry in (None, self.entry):
                 await view.open_editor(entry)
+                self.assertNotIn(hint, editor_labels())
+                self.assertNotIn('새 심리검사 일지', editor_labels())
+                self.assertNotIn('심리검사 일지 수정', editor_labels())
+                self.assertNotIn(view.selected.name, editor_labels())
                 editor = next(e for e in self.client.elements.values() if isinstance(e, ui.editor))
                 self.assertIn('draft', editor.slots)
                 self.assertEqual(view.editor_attachments.repository.record_id, entry.id if entry else None)
+        view.clear_editor()
+        self.assertIn(hint, editor_labels())
 
     async def test_views_page_and_refresh(self):
         for kind in (CounselingView, SpecialEducationView, GroupCounselingView,

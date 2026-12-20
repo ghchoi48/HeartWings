@@ -405,7 +405,7 @@ class CounselingView:
         self.journal_selection.select(entry.id if entry else None)
         self.editor_container.clear()
         with self.editor_container:
-            _, fields, message, save_button = self.build_editor(student, entry)
+            _, fields, message, save_button = self.build_editor(entry)
         self.editor_fields = fields
         self.editor_attachments = save_button.attachments
         self.editor_original = {key: field.value for key, field in fields.items()}
@@ -481,7 +481,7 @@ class CounselingView:
         if request == self.student_request:
             await self.open_editor(entry_id)
 
-    def build_editor(self, student: Student, entry: Counseling | None):
+    def build_editor(self, entry: Counseling | None):
         """상담 입력 필드와 WYSIWYG 에디터를 구성한다."""
         initial = entry.model_dump() if entry else dict(title='', category='개인상담', status='scheduled',
             duration_minutes=default_duration_minutes(self.counseling.database, fallback=50), content_markdown='', follow_up='', starts_at=datetime.now(KST).replace(second=0, microsecond=0))
@@ -492,8 +492,7 @@ class CounselingView:
         if target not in TARGET_CATEGORIES:
             target = None
         with ui.column().classes('w-full min-w-0 gap-4') as panel:
-            ui.label('상담 일지 수정' if entry else '새 상담 일지 작성').classes('text-2xl font-bold')
-            ui.label(f'{student.name} · {student.enrollment_label} · 학번 {student.student_number or "미입력"}').classes('text-slate-500')
+            ui.label('개인상담 일지').classes('text-lg font-bold')
             fields['category'] = ui.input('상담 유형', value=TARGET_CATEGORIES.get(target, initial['category']))
             fields['category'].set_visibility(False)
             with ui.grid(columns=4).classes('w-full gap-4 items-start'):

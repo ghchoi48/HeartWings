@@ -102,8 +102,7 @@ class EducationEventView:
                     self.list_message = ui.label().classes('text-sm text-red-700')
                 with scroll_card('p-6 gap-4'):
                     ui.label('교육/행사 일지').classes('text-xl font-bold')
-                    ui.separator()
-                    self.detail_message = ui.label('왼쪽 목록에서 교육/행사를 선택해 주세요.').classes('text-slate-500')
+                    self.detail_message = ui.label('왼쪽 목록에서 교육/행사를 선택해 주세요.').classes('text-slate-500 empty:hidden')
                     self.details = ui.column().classes('w-full gap-4')
         ui.timer(0.01, self.reload, once=True)
 
@@ -207,7 +206,6 @@ class EducationEventView:
         initial = entry.model_dump() if entry else dict(title='', category='교육',
             event_date=now.date(), event_time=now.strftime('%H:%M'), duration_minutes=default_duration_minutes(self.repository.database, fallback=60), location='', audience='', facilitator='', content='')
         with self.details:
-            ui.label('교육/행사 수정' if entry else '새 교육/행사 등록').classes('text-2xl font-bold')
             fields = {}
             with ui.grid().classes('w-full gap-4').style('grid-template-columns: minmax(0, 1fr) minmax(0, 3fr)'):
                 fields['category'] = ui.select(['교육', '행사', '단체심리검사'], label='구분', value=initial['category']).props('outlined').classes('w-full min-w-0')

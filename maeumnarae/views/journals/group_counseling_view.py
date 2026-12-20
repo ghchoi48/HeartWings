@@ -4,6 +4,7 @@ from datetime import date, datetime
 from copy import deepcopy
 from collections.abc import Awaitable, Callable
 
+from maeumnarae.views.shared.profile_fields import profile_field, profile_fields, profile_text
 from maeumnarae.views.shared.scroll_card import scroll_card
 from maeumnarae.core.dates import KST
 from maeumnarae.views.shared.confirm_dialog import confirm_discard
@@ -74,8 +75,8 @@ class GroupCounselingView:
                             delete_button(self.repository.database, 'group', lambda: self.selected, self.after_group_deleted, blocked=lambda: self.editor_open).bind_visibility_from(self, 'selected', backward=lambda value: value is not None)
                             self.edit = ui.button('정보 수정', icon='edit', on_click=lambda: self.open_editor(edit_group=True))
                             self.edit.disable()
-                    self.details = ui.column().classes('w-full gap-3')
-                    self.detail_message = ui.label('왼쪽 목록에서 집단을 선택해 주세요.').classes('text-slate-500')
+                    self.details = ui.column().classes('w-full gap-3 empty:hidden')
+                    self.detail_message = ui.label('왼쪽 목록에서 집단을 선택해 주세요.').classes('text-slate-500 empty:hidden')
                     ui.separator().classes('my-2')
                     with ui.row().classes('w-full items-center justify-between'):
                         ui.label('집단 상담 일지 목록').classes('text-xl font-bold')
@@ -136,26 +137,18 @@ class GroupCounselingView:
         self.selected = group
         self.detail_message.text = ''
         with self.details:
-            ui.label(group.name).classes('text-xl font-semibold')
-            with ui.row().classes('w-full flex-nowrap items-start gap-4'):
-                for label, value in [('진행자', group.facilitator), ('운영 기간', group.period),
-                                     ('상담 영역', group.counseling_area)]:
-                    with ui.column().classes('flex-1 min-w-0 gap-1'):
-                        ui.label(label).classes('font-semibold text-slate-600')
-                        ui.label(value or '미입력').classes('whitespace-pre-wrap break-words w-full')
-            for label, value in [('상담 목표', group.purpose), ('참여 학생', group.participant_labels),
-                                 ('비고', group.notes)]:
-                with ui.column().classes('gap-1 w-full'):
-                    ui.label(f'참여 학생 ({len(group.student_ids)}명)' if label == '참여 학생' else label).classes('font-semibold text-slate-600')
-                    if label == '참여 학생':
-                        if value:
-                            with ui.row().classes('w-full flex-wrap gap-2'):
-                                for participant in value:
-                                    ui.chip(participant, icon='person', color='app-primary-soft', text_color='primary')
-                        else:
-                            ui.label('연결된 참여 학생이 없습니다.').classes('text-slate-500')
-                    else:
-                        ui.label(value or '미입력').classes('whitespace-pre-wrap break-words w-full')
+            profile_fields(('집단명', group.name), ('진행자', group.facilitator),
+                           ('운영 기간', group.period), ('상담 영역', group.counseling_area))
+            profile_text('상담 목표', group.purpose)
+            with profile_field(f'참여 학생 ({len(group.student_ids)}명)'):
+                if group.participant_labels:
+                    with ui.row().classes('w-full flex-wrap gap-2'):
+                        for participant in group.participant_labels:
+                            ui.chip(participant, icon='person', color='app-primary-soft',
+                                    text_color='primary').props('dense').classes('m-0')
+                else:
+                    ui.label('연결된 참여 학생이 없습니다.').classes('text-slate-500')
+            profile_text('비고', group.notes)
         self.edit.enable()
         self.add_log.enable()
         await self.load_logs()

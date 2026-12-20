@@ -64,15 +64,16 @@ class PsychologicalTestView:
             return True
         return await confirm_discard()
 
-    def clear_editor(self):
+    def clear_editor(self, *, show_hint=True):
         self.journal_selection.select(None)
         self.editor_request += 1
         self.editor_values = lambda: ()
         self.editor_original = ()
         self.editor_attachments = None
         self.editor_container.clear()
-        with self.editor_container:
-            ui.label('새 심리검사 일지를 작성하거나 일지를 선택해 주세요.').classes('text-slate-500')
+        if show_hint:
+            with self.editor_container:
+                ui.label('새 심리검사 일지를 작성하거나 일지를 선택해 주세요.').classes('text-slate-500')
 
     def build(self, *, embedded=False):
         with ui.column().classes('w-full gap-5 p-4 md:p-8'):
@@ -166,13 +167,12 @@ class PsychologicalTestView:
             return
         if not await self.confirm_editor_discard():
             return
-        self.clear_editor()
+        self.clear_editor(show_hint=False)
         self.journal_selection.select(entry.id if entry else None)
         request = self.editor_request
         now = datetime.now(KST)
         with self.editor_container:
-            ui.label('심리검사 일지 수정' if entry else '새 심리검사 일지').classes('text-2xl font-bold')
-            ui.label(student.name).classes('text-slate-500')
+            ui.label('심리검사 일지').classes('text-lg font-bold')
             title_text = {'value': entry.title if entry else ''}
             title_options = list(TEST_NAMES)
             if entry and entry.title not in title_options:
