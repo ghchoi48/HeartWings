@@ -7,6 +7,8 @@ from unicodedata import normalize
 
 import nh3
 
+from maeumnarae.core.case_models import ReportData, decode_json
+
 
 SCOPES = {
     'students': '학생', 'individual': '개인 상담', 'groups': '집단 상담',
@@ -38,7 +40,12 @@ SOURCES = {
                           NULLIF(r.classroom, '') || '반', NULLIF(r.student_number, '') || '번', r.status"""),
     'counseling_cases': Source('individual', '상담 사례', 'r.title',
                                """search_rich_text(r.report_html, 'html'), search_rich_text(r.intake_html, 'html'),
-                                  search_rich_text(r.closing_html, 'html')""",
+                                  search_rich_text(r.closing_html, 'html'),
+                                  (SELECT group_concat(search_report(data_json), ' ') FROM case_reports
+                                   WHERE case_id=r.id AND format='structured' AND schema_version=1),
+                                  (SELECT group_concat(search_text(goal,method,baseline,target,scale), ' ')
+                                   FROM case_goals WHERE case_id=r.id),
+                                  (SELECT group_concat(notes, ' ') FROM case_goal_reviews WHERE case_id=r.id)""",
                                parent='students', foreign_key='student_id'),
     'counseling': Source('individual', '개인 상담 일지', 'r.title', JOURNAL_BODY, JOURNAL_DETAIL, 'students', 'student_id'),
     'counseling_groups': Source('groups', '집단 상담', 'r.name', f'r.purpose, r.notes, r.participants, {GROUP_MEMBERS}',
@@ -90,7 +97,16 @@ def _rich_text(value, content_format):
     return unescape(_BLOCK_TAG.sub(' ', cleaned))
 
 
+def _report_text(encoded):
+    try:
+        data = ReportData.model_validate(decode_json(encoded))
+    except (ValueError, TypeError, RecursionError):
+        return ''
+    return ' '.join(data.texts(searchable_only=True))
+
+
 def register_search_functions(connection):
+    connection.create_function('search_report', 1, _report_text, deterministic=True)
     connection.create_function('search_text', -1, search_text, deterministic=True)
     connection.create_function('search_rich_text', 2, _rich_text, deterministic=True)
 
@@ -128,6 +144,13 @@ def _source_triggers():
         yield f'search_{table}_au', (f'AFTER UPDATE OF {columns} ON {table} BEGIN '
                                      f'{remove} AND OLD.id != NEW.id; {upsert}; END')
         yield f'search_{table}_ad', f'AFTER DELETE ON {table} BEGIN {remove}; END'
+    # 소유 사례는 변경할 수 없다. 삭제 중 이미 사라진 부모는 다시 생성하지 않는다.
+    for table, fields in (('case_reports', 'data_json'), ('case_goals', 'goal,method,baseline,target,scale'),
+                          ('case_goal_reviews', 'notes')):
+        for suffix, event, ref in (('ai', 'INSERT', 'NEW'), ('au', f'UPDATE OF {fields}', 'NEW'),
+                                   ('ad', 'DELETE', 'OLD')):
+            update = _upsert('counseling_cases', SOURCES['counseling_cases'], f'r.id={ref}.case_id')
+            yield f'search_{table}_{suffix}', f'AFTER {event} ON {table} BEGIN {update}; END'
     group = SOURCES['counseling_groups']
     for suffix, event, condition in (
         ('ai', 'INSERT', 'r.id=NEW.group_id'),

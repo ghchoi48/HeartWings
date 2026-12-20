@@ -23,10 +23,16 @@ from maeumnarae.services.data_management.partial_backup_files import stream_data
 from maeumnarae.services.data_management import independent_backup, restore_staging
 from maeumnarae.services.data_management.restore_source import open_source
 
+CASE_LABELS = {
+    'case_states': '사례 상태', 'case_reports': '보고서 정보', 'case_report_versions': '보고서 이력',
+    'case_report_drafts': '보고서 임시본', 'case_goals': '상담 목표', 'case_goal_reviews': '목표 평가',
+    'case_followups': '추수 계획', 'case_evidence': '근거 연결', 'case_templates': '사례 서식',
+}
+
 DESCRIPTIONS = {
-    'full': '사용자 개인 데이터·명부·상담 기록·첨부파일·녹음·학교 정보를 모두 교체합니다. 테마·글꼴은 유지됩니다.',
-    'personal': '일지 PDF 서식·위젯·할 일·NEIS 인증키·Google 연결·사용자 캘린더·상담교사 이름을 교체합니다. 상담 데이터·학교 정보는 유지됩니다.',
-    'counseling_school': '명부·상담 기록·첨부파일·녹음·학교 정보를 교체합니다. 일지 PDF 서식·상담교사 이름·NEIS 인증키·위젯·Google 연결·사용자 캘린더는 유지됩니다.',
+    'full': '사용자 개인 데이터·서식·명부·사례(초안·이력 포함)·상담 기록·첨부파일·녹음·학교 정보를 모두 교체합니다. 테마·글꼴은 유지됩니다.',
+    'personal': '사례 서식·일지 PDF 서식·위젯·할 일·NEIS 인증키·Google 연결·사용자 캘린더·상담교사 이름을 교체합니다. 상담 데이터·학교 정보는 유지됩니다.',
+    'counseling_school': '명부·사례(초안·이력 포함)·상담 기록·첨부파일·녹음·학교 정보를 교체합니다. 사례 서식·일지 PDF 서식·상담교사 이름·NEIS 인증키·위젯·Google 연결·사용자 캘린더는 유지됩니다.',
 }
 
 
@@ -58,6 +64,7 @@ def _summary(database, kind):
         counts = {}
         labels = {'students': '학생', 'counseling': '개인 상담', 'group_counseling_logs': '집단 상담',
                   'special_education_logs': '특별교육', 'consultations': '자문',
+                  'counseling_cases': '상담 사례', **CASE_LABELS,
                   'journal_pdf_templates': '일지 PDF 서식', 'journal_attachments': '첨부파일', 'transcripts': '녹음 축어록',
                   'transcript_audio': '녹음 조각', 'home_todos': '할 일', 'calendar_events': '일정'}
         for table, label in labels.items():
@@ -68,6 +75,19 @@ def _summary(database, kind):
             if table in selected and table in tables:
                 counts[label] = f"{connection.execute(f'SELECT COALESCE(sum(length(content)),0) FROM {table}').fetchone()[0] / 1024 / 1024:.1f} MB"
         return counts
+
+
+def _restore_description(database, kind, version):
+    description = DESCRIPTIONS[kind]
+    if version < 12:
+        selected = CASE_LABELS if kind == 'full' else partial._tables(kind)
+        with database.session() as con:
+            counts = {label: con.execute(f'SELECT count(*) FROM {table}').fetchone()[0]
+                      for table, label in CASE_LABELS.items() if table in selected}
+        removed = ', '.join(f'{label} {n}건' for label, n in counts.items() if n)
+        if removed:
+            description += f' 이 구버전 백업에는 다음 자료가 없어 복원하면 삭제됩니다. {removed}'
+    return description
 
 
 def _signature(database):
@@ -120,7 +140,9 @@ def prepare_restore(database, source_path: Path, password: str, *, expected_kind
         os.chmod(normalized, 0o600)
         operation.step('복원 내용 요약 중')
         summary = dict(metadata, size=uploaded.stat().st_size,
-                       counts=_summary(candidate, kind), description=DESCRIPTIONS[kind],
+                       counts=_summary(candidate, kind),
+                       description=(DESCRIPTIONS[kind] if target_missing else
+                                    _restore_description(database, kind, metadata['schema_version'])),
                        password=('새 마음나래 비밀번호를 설정해 주세요.' if target_missing else
                                  '현재 마음나래 비밀번호와 복구 키는 그대로 유지됩니다.'),
                        target_schema_version=SCHEMA_VERSION)

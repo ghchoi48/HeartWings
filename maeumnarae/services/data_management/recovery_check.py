@@ -44,7 +44,8 @@ def check_recovery(database, source, password, *, file_label=None, operation=Non
     try:
         path = _record_path(database)
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        write_json(path, result)
+        # 사례별 교체 범위와 건수는 점검 세션에서만 사용한다.
+        write_json(path, {key: value for key, value in result.items() if key != 'summary'})
     except OSError:
         result['record_error'] = '점검 결과를 표시했지만 기록 파일을 저장하지 못했습니다.'
     return result

@@ -1,0 +1,107 @@
+"""v12 사례 자료. 신규 DB와 기존 DB 업그레이드가 같은 DDL을 사용한다."""
+
+_CASE = 'case_id INTEGER NOT NULL REFERENCES counseling_cases(id) ON DELETE CASCADE'
+_KIND = "kind TEXT NOT NULL CHECK(kind IN ('intake','formulation','closing'))"
+_FORMAT = "format TEXT NOT NULL CHECK(format IN ('legacy_html','structured'))"
+_REVISION = 'revision INTEGER NOT NULL CHECK(revision >= 1)'
+_STAMP = f'{_REVISION}, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, author TEXT NOT NULL'
+_JOURNAL = 'counseling_id INTEGER REFERENCES counseling(id) ON DELETE SET NULL'
+
+# 현재 자유서식 본문은 counseling_cases에만 있다. 과거본과 임시본만 별도 HTML을 가진다.
+_REPORT = f"""{_CASE}, {_KIND}, {_FORMAT},
+    status TEXT CHECK(status IN ('not_started','in_progress','completed')),
+    template_id TEXT, template_version INTEGER, schema_version INTEGER, data_json TEXT"""
+_CONTENT_CHECK = """CHECK(
+    (format='legacy_html' AND template_id IS NULL AND template_version IS NULL
+     AND schema_version IS NULL AND data_json IS NULL) OR
+    (format='structured' AND template_id IS NOT NULL AND length(template_id)>0
+     AND template_version IS NOT NULL AND template_version>=1 AND schema_version IS 1
+     AND data_json IS NOT NULL AND json_valid(data_json) AND json_type(data_json)='object'))"""
+_SNAPSHOT = f"""{_REPORT}, html TEXT, {_STAMP},
+    CHECK((format='legacy_html')=(html IS NOT NULL)), {_CONTENT_CHECK}"""
+
+CASE_TABLES = {
+    'case_states': f"""
+        case_id INTEGER PRIMARY KEY REFERENCES counseling_cases(id) ON DELETE CASCADE,
+        status TEXT CHECK(status IN ('intake','active','closed','follow_up')),
+        status_changed_on TEXT, started_on TEXT, closed_on TEXT, {_STAMP},
+        CHECK((status IS NULL)=(status_changed_on IS NULL)), CHECK(started_on<=closed_on)""",
+    'case_reports': f"""
+        {_REPORT}, {_STAMP}, PRIMARY KEY(case_id,kind,format), {_CONTENT_CHECK}""",
+    'case_report_versions': f"""
+        {_SNAPSHOT}, PRIMARY KEY(case_id,kind,format,revision)""",
+    'case_report_drafts': f"""
+        session_id TEXT NOT NULL CHECK(length(session_id)>0),
+        base_revision INTEGER NOT NULL CHECK(base_revision>=0), {_SNAPSHOT},
+        PRIMARY KEY(case_id,kind,format,session_id)""",
+    'case_templates': f"""
+        template_id TEXT PRIMARY KEY NOT NULL CHECK(length(template_id)>0), {_KIND},
+        name TEXT NOT NULL CHECK(length(trim(name))>0),
+        template_version INTEGER NOT NULL CHECK(template_version>=1),
+        schema_version INTEGER NOT NULL CHECK(schema_version=1),
+        definition_json TEXT NOT NULL CHECK(json_valid(definition_json) AND json_type(definition_json)='array'),
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL, author TEXT NOT NULL""",
+    'case_goals': f"""
+        id INTEGER PRIMARY KEY AUTOINCREMENT, {_CASE}, position INTEGER NOT NULL CHECK(position>=0),
+        goal TEXT NOT NULL CHECK(length(trim(goal))>0), method TEXT NOT NULL,
+        baseline TEXT NOT NULL, target TEXT NOT NULL, scale TEXT NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('active','ended')), {_STAMP}, UNIQUE(case_id,id)""",
+    'case_goal_reviews': f"""
+        id INTEGER PRIMARY KEY AUTOINCREMENT, case_id INTEGER NOT NULL, goal_id INTEGER NOT NULL,
+        {_JOURNAL}, reviewed_on TEXT NOT NULL, score INTEGER, notes TEXT NOT NULL,
+        criteria_json TEXT NOT NULL CHECK(json_valid(criteria_json) AND json_type(criteria_json)='object'),
+        {_STAMP}, FOREIGN KEY(case_id,goal_id) REFERENCES case_goals(case_id,id) ON DELETE CASCADE""",
+    'case_followups': f"""
+        id INTEGER PRIMARY KEY AUTOINCREMENT, {_CASE}, planned_on TEXT, plan TEXT NOT NULL,
+        {_JOURNAL} UNIQUE, {_STAMP}, CHECK(length(trim(plan))>0 OR planned_on IS NOT NULL)""",
+    'case_evidence': f"""
+        id INTEGER PRIMARY KEY AUTOINCREMENT, {_CASE},
+        kind TEXT, format TEXT, counseling_id INTEGER REFERENCES counseling(id) ON DELETE CASCADE,
+        test_id INTEGER REFERENCES psychological_tests(id) ON DELETE CASCADE,
+        created_at TEXT NOT NULL, author TEXT NOT NULL,
+        CHECK((kind IS NULL)=(format IS NULL)), CHECK((counseling_id IS NULL)!=(test_id IS NULL)),
+        FOREIGN KEY(case_id,kind,format) REFERENCES case_reports(case_id,kind,format) ON DELETE CASCADE""",
+}
+
+
+def _guards():
+    # 복원과 직접 SQL도 동일한 소유 관계를 지켜야 한다.
+    for table in CASE_TABLES:
+        if table != 'case_templates':
+            yield f"""CREATE TRIGGER {table}_owner BEFORE UPDATE OF case_id ON {table}
+                WHEN OLD.case_id IS NOT NEW.case_id
+                BEGIN SELECT RAISE(ABORT, 'Case cannot change'); END"""
+    for event in ('INSERT', 'UPDATE'):
+        for table in ('case_goal_reviews', 'case_followups', 'case_evidence'):
+            yield f"""CREATE TRIGGER {table}_journal_{event.lower()} BEFORE {event} ON {table}
+                WHEN NEW.counseling_id IS NOT NULL AND NOT EXISTS (
+                    SELECT 1 FROM counseling j JOIN counseling_cases c ON c.id=j.case_id
+                    WHERE j.id=NEW.counseling_id AND c.id=NEW.case_id AND j.student_id=c.student_id)
+                BEGIN SELECT RAISE(ABORT, 'Invalid case journal'); END"""
+        yield f"""CREATE TRIGGER case_evidence_test_{event.lower()} BEFORE {event} ON case_evidence
+            WHEN NEW.test_id IS NOT NULL AND NOT EXISTS (
+                SELECT 1 FROM psychological_tests t JOIN counseling_cases c ON c.student_id=t.student_id
+                WHERE t.id=NEW.test_id AND c.id=NEW.case_id)
+            BEGIN SELECT RAISE(ABORT, 'Invalid case test'); END"""
+
+
+CASE_SCHEMA = (
+    *(f'CREATE TABLE {table} ({columns})' for table, columns in CASE_TABLES.items()),
+    'CREATE INDEX case_goals_position ON case_goals(case_id,position)',
+    'CREATE INDEX case_reviews_date ON case_goal_reviews(case_id,goal_id,reviewed_on,id)',
+    'CREATE INDEX case_reviews_journal ON case_goal_reviews(counseling_id)',
+    'CREATE INDEX case_followups_date ON case_followups(case_id,planned_on)',
+    'CREATE INDEX case_evidence_report ON case_evidence(case_id,kind,format)',
+    'CREATE INDEX case_evidence_journal ON case_evidence(counseling_id)',
+    'CREATE INDEX case_evidence_test ON case_evidence(test_id)',
+    *_guards(),
+    """CREATE TRIGGER case_linked_journal BEFORE UPDATE OF case_id,student_id ON counseling
+        WHEN (OLD.case_id IS NOT NEW.case_id OR OLD.student_id IS NOT NEW.student_id) AND (
+            EXISTS(SELECT 1 FROM case_goal_reviews WHERE counseling_id=OLD.id) OR
+            EXISTS(SELECT 1 FROM case_followups WHERE counseling_id=OLD.id) OR
+            EXISTS(SELECT 1 FROM case_evidence WHERE counseling_id=OLD.id))
+        BEGIN SELECT RAISE(ABORT, 'Linked journal cannot change case'); END""",
+    """CREATE TRIGGER case_linked_test BEFORE UPDATE OF student_id ON psychological_tests
+        WHEN OLD.student_id IS NOT NEW.student_id AND EXISTS(SELECT 1 FROM case_evidence WHERE test_id=OLD.id)
+        BEGIN SELECT RAISE(ABORT, 'Linked test cannot change student'); END""",
+)

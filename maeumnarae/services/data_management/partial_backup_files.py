@@ -5,7 +5,7 @@ import math
 import os
 from datetime import datetime
 
-from maeumnarae.core.database import Database, DatabaseError, SCHEMA_VERSION
+from maeumnarae.core.database import BACKUP_SCHEMA_VERSIONS, Database, DatabaseError, SCHEMA_VERSION
 from maeumnarae.core.upload_limits import MAX_BACKUP_BYTES
 from maeumnarae.repositories.home.home_repo import HomeRepository
 from maeumnarae.services.data_management import partial_backup as legacy
@@ -92,14 +92,15 @@ def read_rows(source, kind, operation, *, authenticated_metadata=None):
         raise DatabaseError('부분 백업 구조가 올바르지 않습니다.')
     rows = source.execute('SELECT * FROM partial_backup').fetchmany(2)
     if len(rows) != 1 or tuple(rows[0][:4]) not in {
-            (legacy.FORMAT, 3, version, kind) for version in (9, 10, SCHEMA_VERSION)}:
+            (legacy.FORMAT, 3, version, kind) for version in BACKUP_SCHEMA_VERSIONS}:
         raise DatabaseError('백업 종류 또는 버전이 맞지 않습니다.')
     metadata = dict(rows[0])
     manifest = json.loads(metadata['payload'], object_pairs_hook=legacy._unique_object)
     if isinstance(manifest, dict) and kind == 'personal':
         # 서식 기능 이전에 만든 개인 백업은 등록된 서식이 없는 상태로 복원한다.
         manifest.setdefault('journal_pdf_templates', None)
-    if (not isinstance(manifest, dict) or set(manifest) != legacy._tables(kind)
+    missing = legacy._missing_case_tables(kind, metadata['schema_version'])
+    if (not isinstance(manifest, dict) or set(manifest) != legacy._tables(kind) - missing
             or any(value is not True and not (value is None and table in legacy.OPTIONAL_SCHEMAS)
                    for table, value in manifest.items())):
         raise DatabaseError('부분 백업 테이블 목록이 올바르지 않습니다.')
@@ -146,6 +147,7 @@ def read_rows(source, kind, operation, *, authenticated_metadata=None):
                 HomeRepository._validate(json.loads(value['payload']))
             yield row
     data = {table: values(table) if present else None for table, present in manifest.items()}
+    data.update({table: [] for table in missing})
     data['school_settings'] = list(values('school_settings'))
     if len(data['school_settings']) != 1:
         raise DatabaseError('학교 설정이 없습니다.')

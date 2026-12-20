@@ -50,6 +50,7 @@ def soft_reset_database(database: Database, counselor_name: str) -> None:
         with database.session(write=True) as connection:
             connection.execute('DELETE FROM home_preferences')
             connection.execute('DELETE FROM home_todos')
+            connection.execute('DELETE FROM case_templates')
             connection.execute('''INSERT INTO home_widget_state (id, payload)
                 VALUES (1, '{"layout": [], "todos": [], "next_todo_id": 1}')
                 ON CONFLICT(id) DO UPDATE SET payload=excluded.payload''')

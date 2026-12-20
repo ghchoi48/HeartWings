@@ -3,7 +3,7 @@
 from contextlib import contextmanager
 
 from maeumnarae.core.live_database import _integrity
-from maeumnarae.core.database import Database, DatabaseError, SCHEMA_VERSION, SCHEMA
+from maeumnarae.core.database import BACKUP_SCHEMA_VERSIONS, Database, DatabaseError, SCHEMA_VERSION, SCHEMA
 from maeumnarae.core.upload_limits import MAX_BACKUP_BYTES, LEGACY_PARTIAL_BYTES
 from maeumnarae.services.data_management import backup_container as container, partial_backup as partial
 
@@ -23,7 +23,7 @@ def _identify(con, context, size):
         fmt, payload, schema, kind = rows[0]
         if (fmt != partial.FORMAT or kind not in partial.KINDS or
                 type(payload) is not int or type(schema) is not int or
-                (payload, schema) not in {(1, 5), (3, 9), (3, 10), (3, SCHEMA_VERSION),
+                (payload, schema) not in {(1, 5), *((3, i) for i in BACKUP_SCHEMA_VERSIONS),
                                           *((2, i) for i in range(6, SCHEMA_VERSION + 1))} or
                 (payload < 3 and size > LEGACY_PARTIAL_BYTES)):
             raise DatabaseError(container.INVALID)
@@ -75,6 +75,9 @@ def open_source(uploaded, credential, operation, *, recovery=False):
 
 def full_columns(version):
     columns = dict(partial.COLUMNS)
+    if version < 12:
+        for table in partial.CASE_TABLES:
+            del columns[table]
     if version < 6:
         del columns['transcripts'], columns['transcript_audio']
     elif version < 9:

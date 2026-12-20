@@ -12,9 +12,11 @@ from weakref import WeakValueDictionary
 from maeumnarae.core.dates import current_school_year
 from maeumnarae.core import key_manager
 from maeumnarae.core.models import SchoolSettings
-from maeumnarae.core.search_index import register_search_functions
+from maeumnarae.core.case_schema import CASE_SCHEMA
+from maeumnarae.core.search_index import drop_index, register_search_functions
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
+BACKUP_SCHEMA_VERSIONS = (9, 10, 11, SCHEMA_VERSION)
 REFERRALS_COLUMN = "external_referrals TEXT NOT NULL DEFAULT '[]'"
 RISK_GROUP_COLUMN = "risk_group TEXT CHECK(risk_group IN ('위험군','고위험군','관심군(일반)','관심군(우선)'))"
 TRANSCRIPT_SCHEMA = (
@@ -515,6 +517,7 @@ SCHEMA = (
             (SELECT counselor_name FROM school_settings WHERE id=1), '')
         WHERE rowid=NEW.rowid;
     END""",
+    *CASE_SCHEMA,
 )
 
 
@@ -863,15 +866,13 @@ class Database:
             version = connection.execute('PRAGMA user_version').fetchone()[0]
             if prepare_version and 1 <= version <= SCHEMA_VERSION:
                 prepare_version(connection, version)
+            if 1 <= version < 12:
+                # 기존 검색 트리거는 사례의 자식 자료를 반영하지 않는다.
+                drop_index(connection)
             if 1 <= version < 10:
                 connection.execute(f'ALTER TABLE students ADD COLUMN {RISK_GROUP_COLUMN}')
             if 1 <= version < 11:
                 connection.execute(f'ALTER TABLE student_enrollments ADD COLUMN {REFERRALS_COLUMN}')
-            if version in (9, 10, SCHEMA_VERSION):
-                if version < SCHEMA_VERSION:
-                    connection.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')
-                connection.execute(SCHOOL_CALENDAR_SCHEMA)
-                return
             if version in (6, 7, 8):
                 sequence = (connection.execute("SELECT seq FROM sqlite_sequence WHERE name='transcripts'").fetchone()
                             if version == 8 else None)
@@ -887,10 +888,7 @@ class Database:
                 connection.execute('DROP TABLE transcript_copy')
                 if sequence:
                     connection.execute("UPDATE sqlite_sequence SET seq=max(seq,?) WHERE name='transcripts'", (sequence[0],))
-                connection.execute(SCHOOL_CALENDAR_SCHEMA)
-                connection.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')
-                return
-            if version in (1, 2, 3, 4, 5):
+            elif version in (1, 2, 3, 4, 5):
                 if version == 1:
                     self._migrate_v1_to_v2(connection)
                 if version <= 2:
@@ -901,10 +899,13 @@ class Database:
                     self._migrate_v4_to_v5(connection)
                 for statement in TRANSCRIPT_SCHEMA:
                     connection.execute(statement)
+            if 1 <= version <= SCHEMA_VERSION:
                 connection.execute(SCHOOL_CALENDAR_SCHEMA)
-                if connection.execute('PRAGMA foreign_key_check').fetchone():
-                    raise DatabaseError('DB 업그레이드 중 연결 관계의 무결성 검사에 실패했습니다.')
-                connection.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')
+                if version < 12:
+                    for statement in CASE_SCHEMA:
+                        connection.execute(statement)
+                if version < SCHEMA_VERSION:
+                    connection.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')
                 return
             if version != 0 or connection.execute(
                 "SELECT 1 FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' LIMIT 1"

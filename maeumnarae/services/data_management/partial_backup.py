@@ -11,6 +11,8 @@ import sqlite3
 from tempfile import TemporaryDirectory
 from typing import Literal
 
+from maeumnarae.core.case_models import case_record
+from maeumnarae.core.case_schema import CASE_TABLES
 from maeumnarae.core.database import (Database, DatabaseError, SCHEMA, SCHEMA_VERSION,
                                      GOOGLE_CALENDAR_SCHEMA, SCHOOL_CALENDAR_SCHEMA, LEGACY_IMPORT_SCHEMAS)
 from maeumnarae.core.upload_limits import LEGACY_PARTIAL_BYTES as MAX_BACKUP_BYTES
@@ -22,7 +24,7 @@ from maeumnarae.services.data_management.backup_names import backup_filename
 KINDS = {'personal': '사용자 개인 데이터', 'counseling_school': '상담 데이터 및 학교 정보'}
 PartialBackupKind = Literal['personal', 'counseling_school']
 PERSONAL = {'home_preferences', 'home_todos', 'home_widget_state', 'google_calendar_subscriptions',
-            'journal_pdf_templates'}
+            'journal_pdf_templates', 'case_templates'}
 PERSONAL_SETTINGS = {'counselor_name', 'neis_api_key'}
 ONBOARDING = 'CREATE TABLE onboarding_state (id INTEGER PRIMARY KEY CHECK(id=1), step TEXT NOT NULL)'
 OPTIONAL_SCHEMAS = {'onboarding_state': ONBOARDING,
@@ -71,6 +73,11 @@ def _check_kind(kind):
 def _tables(kind):
     return (PERSONAL if kind == 'personal' else set(COLUMNS) - PERSONAL) | {
         'school_settings', 'calendars', 'calendar_events'}
+
+
+def _missing_case_tables(kind, version):
+    """v11까지는 선택 영역의 사례 확장 자료가 모두 비어 있었다."""
+    return _tables(kind).intersection(CASE_TABLES) if version < 12 else set()
 
 
 def _columns(table, kind):
@@ -186,6 +193,11 @@ def _insert(connection, table, values):
     if any(value is not None and type(value) is not expected[TYPES[table][column]]
            for column, value in values.items()):
         raise DatabaseError('백업에 잘못된 형식의 자료가 있습니다. 다른 파일을 선택해 주세요.')
+    if table in CASE_TABLES:
+        try:
+            case_record(table, values)
+        except (ValueError, TypeError, RecursionError):
+            raise DatabaseError('백업의 상담 사례 자료를 확인할 수 없습니다.') from None
     if table == 'journal_pdf_templates':
         try:
             validate_file(values['kind'], values['filename'], values['content'])
@@ -296,6 +308,10 @@ def read_legacy_partial(source, kind):
         if has_audio != (('table', 'transcript_audio') in objects):
             raise DatabaseError('녹음 백업 구조가 올바르지 않습니다.')
         data = json.loads(rows[0][5], object_pairs_hook=_unique_object)
+        missing = _missing_case_tables(kind, rows[0][2])
+        if not isinstance(data, dict) or missing.intersection(data):
+            raise DatabaseError('부분 백업 테이블 목록이 올바르지 않습니다.')
+        data.update({table: [] for table in missing})
         if rows[0][2] < 11 and kind == 'counseling_school':
             for enrollment in data['student_enrollments']:
                 enrollment.append('[]')

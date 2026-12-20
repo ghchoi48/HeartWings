@@ -1,0 +1,718 @@
+"""사례 저장·마이그레이션 회귀 검사. 임시 SQLCipher DB와 합성 자료만 사용한다."""
+
+import hashlib
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import patch
+
+from maeumnarae.core import database as schema, live_database as live
+from maeumnarae.core.case_models import (
+    CaseEvidenceInput, CaseGoalInput, CaseReportInput, CaseStateInput, CaseTemplateInput,
+    FollowupInput, GoalReviewInput, ReportData, ReportField,
+)
+from maeumnarae.core.case_schema import CASE_SCHEMA, CASE_TABLES
+from maeumnarae.core.database import ConflictError, Database, DatabaseError, NotFoundError
+from maeumnarae.core.dates import current_school_year
+from maeumnarae.core.models import CounselingCaseInput, CounselingInput, StudentInput
+from maeumnarae.core.search_index import index_exists
+from maeumnarae.repositories.journals.case_data_repo import CaseDataRepository
+from maeumnarae.repositories.journals.case_repo import CaseRepository
+from maeumnarae.repositories.journals.case_report_repo import CaseReportRepository, CaseTemplateRepository
+from maeumnarae.repositories.journals.counseling_repo import CounselingRepository
+from maeumnarae.repositories.search_repo import SearchRepository
+from maeumnarae.repositories.shared.deletion_repo import DeletionRepository
+from maeumnarae.repositories.students.student_repo import StudentRepository
+from maeumnarae.services.data_management import backup_files as files, independent_backup, partial_backup
+from maeumnarae.services.data_management.database_maintenance import reset_counseling_data, reset_database, soft_reset_database
+from maeumnarae.services.data_management.recovery_check import check_recovery, last_recovery_check
+from maeumnarae.services.data_management.restore_source import full_columns
+
+PASSWORD = 'synthetic test password'
+LEGACY_TABLES = ('students', 'student_enrollments', 'counseling_cases', 'counseling',
+                 'psychological_tests', 'journal_attachments', 'transcripts', 'transcript_audio')
+
+
+def seed(db):
+    with db.session(write=True) as con:
+        con.execute("UPDATE school_settings SET counselor_name='최초작성자'")
+    for name in ('가상학생가', '가상학생나'):
+        StudentRepository(db).create(StudentInput(name=name, grade=1, classroom='가'))
+    cases = CaseRepository(db)
+    cases.save(CounselingCaseInput(student_id=1, title='동명', intake_html='  <b>접수원문</b> ',
+                                   report_html='<p>개념원문 &amp; 그대로</p>\n', closing_html=' 종결원문  '))
+    for student in (1, 2):
+        cases.save(CounselingCaseInput(student_id=student, title='동명'))
+    for case, student in enumerate((1, 1, 2), 1):
+        CounselingRepository(db).create(CounselingInput(
+            student_id=student, case_id=case, title='회기', starts_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+            private_note_html='비밀표식', status='completed'))
+    with db.session(write=True) as con:
+        con.execute("""INSERT INTO psychological_tests(student_id,title,test_date,created_at,updated_at)
+                       SELECT id,'검사','2026-01-01',created_at,updated_at FROM students ORDER BY id""")
+        con.execute("""INSERT INTO journal_attachments(counseling_id,filename,content,created_at)
+                       SELECT id,'a.txt',?,created_at FROM counseling WHERE id=1""", (b'attachment',))
+        con.execute("INSERT INTO transcripts(counseling_id,filename,roles,segments) VALUES(1,'a.wav','{}','[]')")
+        con.execute('INSERT INTO transcript_audio VALUES(1,0,?)', (b'audio',))
+        con.execute("UPDATE school_settings SET counselor_name='다음작성자'")
+
+
+def snapshot(db, tables=LEGACY_TABLES):
+    with db.session() as con:
+        return {table: [tuple(row) for row in con.execute(f'SELECT * FROM "{table}" ORDER BY rowid')]
+                for table in tables}
+
+
+class DatabaseTest(TestCase):
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+
+    def open(self, name='source', *, create=True, legacy=False):
+        db = live.open_live_database(PASSWORD, self.root / name / 'test.db', create=create, legacy=legacy)
+        self.addCleanup(db.lock)
+        return db
+
+    def v11(self, *, legacy=True):
+        # dc6e27a의 65개 DDL은 그대로 유지한다. 학년도 기본값만 검사 시점에 맞춰 정규화한다.
+        ddl = schema.SCHEMA[:65]
+        normalized = repr(ddl).replace(f'school_year INTEGER NOT NULL DEFAULT {current_school_year()}',
+                                       'school_year INTEGER NOT NULL DEFAULT 2026')
+        self.assertEqual(hashlib.sha256(normalized.encode()).hexdigest(),
+                         'e8fff89f2747ebab497aa80eb4c50bad1cb7251f3e7c58c1b055d8af7b162e7e')
+        with patch.multiple(schema, SCHEMA=ddl, SCHEMA_VERSION=11), patch.object(live, 'SCHEMA_VERSION', 11):
+            db = self.open('v11', legacy=legacy)
+            seed(db)
+            return db, snapshot(db)
+
+    def integrity(self, db):
+        with db.session() as con:
+            self.assertEqual(con.execute('PRAGMA user_version').fetchone()[0], 12)
+            self.assertFalse(con.execute('PRAGMA foreign_key_check').fetchall())
+            self.assertTrue(set(CASE_TABLES) <= partial_backup._check_schema(con))
+
+
+class MigrationTests(DatabaseTest):
+    def test_preserve_cases_and_links(self):
+        db = self.open()
+        seed(db)
+        before = snapshot(db)
+        search = SearchRepository(db)
+        self.assertEqual([hit.record_id for hit in search.search('종결원문')], [1])
+        self.assertFalse(search.search('비밀표식'))
+        db.initialize()
+        db.initialize()
+        self.assertEqual(snapshot(db), before)
+        self.assertEqual(CaseRepository(db).list(1)[1].author, '최초작성자')
+        self.integrity(db)
+        self.assertFalse(any(snapshot(db, CASE_TABLES).values()))
+
+    def test_reject_future_version(self):
+        db = self.open(legacy=True)
+        with db.session(write=True) as con:
+            con.execute('PRAGMA user_version=13')
+        with self.assertRaises(DatabaseError):
+            db.initialize()
+        with db.session() as con:
+            self.assertEqual(con.execute('PRAGMA user_version').fetchone()[0], 13)
+
+    def test_v11_legacy_and_keyslots(self):
+        for legacy in (True, False):
+            with self.subTest(legacy=legacy), TemporaryDirectory(dir=self.root) as folder:
+                self.root = Path(folder)
+                db, before = self.v11(legacy=legacy)
+                binding = db._binding
+                db.lock()
+                db = self.open('v11', legacy=legacy, create=False)
+                self.assertEqual(binding, db._binding)
+                self.integrity(db)
+                self.assertEqual(snapshot(db), before)
+                self.assertFalse(any(snapshot(db, CASE_TABLES).values()))
+                with db.session() as con:
+                    self.assertFalse(index_exists(con))
+                self.assertEqual(len(SearchRepository(db).search('개념원문')), 1)
+                db.initialize()
+                self.assertEqual(snapshot(db), before)
+                with db.session() as con:
+                    self.assertTrue(index_exists(con))
+                db.lock()
+                self.root = self.root.parent
+
+    def test_rollback_reopens_original_and_retries(self):
+        db, before = self.v11()
+        with db.session(write=True) as con:
+            con.execute('CREATE TABLE search_documents(id INTEGER PRIMARY KEY)')
+            con.execute("INSERT INTO search_documents VALUES(42)")
+        with patch.object(schema, 'CASE_SCHEMA', (*CASE_SCHEMA, 'CREATE TABLE case_states (bad TEXT)')):
+            with self.assertRaises(DatabaseError):
+                db.initialize()
+        db.lock()
+        db = Database(PASSWORD, db.path)
+        self.addCleanup(db.lock)
+        self.assertEqual(snapshot(db), before)
+        with db.session() as con:
+            self.assertEqual(con.execute('PRAGMA user_version').fetchone()[0], 11)
+            self.assertEqual(con.execute('SELECT id FROM search_documents').fetchone()[0], 42)
+            self.assertFalse(set(CASE_TABLES).intersection(r[0] for r in con.execute('SELECT name FROM sqlite_master')))
+        db.initialize()
+        self.integrity(db)
+        self.assertEqual(snapshot(db), before)
+
+    def test_historical_versions_and_full_restore(self):
+        # 초기 버전은 지원했던 열과 순서로 모사한다. 마지막 출시본은 위의 DDL 검사로 분리한다.
+        source = self.open()
+        seed(source)
+        before = snapshot(source)
+        with source.session() as incoming:
+            for version in range(1, 11):
+                with self.subTest(version=version):
+                    db = Database(PASSWORD, self.root / f'old-{version}.db')
+                    self.addCleanup(db.lock)
+                    with db.session(write=True) as con:
+                        for table, columns in full_columns(version).items():
+                            if table in partial_backup.OPTIONAL_SCHEMAS:
+                                continue
+                            fields = ','.join(f'"{c}"' for c in columns)
+                            ddl = fields
+                            if table == 'transcripts' and version >= 8:
+                                ddl = ddl.replace('"id"', '"id" INTEGER PRIMARY KEY AUTOINCREMENT')
+                            if table in ('students', 'counseling_cases', 'counseling', 'consultations',
+                                         'special_education_logs', 'group_counseling_logs', 'psychological_tests'):
+                                ddl = ddl.replace('"id"', '"id" INTEGER PRIMARY KEY')
+                            con.execute(f'CREATE TABLE "{table}" ({ddl})')
+                            con.executemany(f'INSERT INTO "{table}" VALUES ({",".join("?" for _ in columns)})',
+                                            incoming.execute(f'SELECT {fields} FROM "{table}"'))
+                        con.execute(f'PRAGMA user_version={version}')
+                    plan = files.prepare_restore(source, db.path, PASSWORD)
+                    try:
+                        self.integrity(plan.candidate)
+                        self.assertEqual(snapshot(plan.candidate, ['counseling_cases'])['counseling_cases'],
+                                         before['counseling_cases'])
+                    finally:
+                        plan.close()
+                    db.initialize()
+                    self.integrity(db)
+                    self.assertEqual(snapshot(db, ['counseling_cases'])['counseling_cases'], before['counseling_cases'])
+                    db.lock()
+
+
+DEFINITION = (ReportField(id='memo', label='상담 기록', searchable=True),
+              ReportField(id='hidden', label='정의표식'))
+
+
+def report(text='현재표식', kind='closing'):
+    return CaseReportInput(kind=kind, format='structured', status='in_progress',
+                           template_id='sample', template_version=1, schema_version=1,
+                           data=ReportData(definition=DEFINITION, values={'memo': [text, '  공백\n'],
+                                                                         'hidden': '제외표식'}))
+
+
+def populate(db, marker):
+    case = CaseRepository(db).list(1)[1]
+    repo = CaseDataRepository(db, case)
+    reports = CaseReportRepository(db, case)
+    CaseTemplateRepository(db).save(CaseTemplateInput(template_id='sample', name=marker, kind='closing',
+                                                      definition=DEFINITION))
+    repo.save_state(CaseStateInput(status='active', status_changed_on='2026-01-01'))
+    goal = repo.save_goal(CaseGoalInput(goal=marker + '목표', method='관찰', baseline='한 번', target='두 번'))
+    repo.save_review(GoalReviewInput(goal_id=goal.id, reviewed_on='2026-01-02', score=0,
+                                     counseling_id=1, notes=marker + '평가'))
+    repo.save_followup(FollowupInput(plan=marker + '계획', counseling_id=1))
+    first = reports.save(report('과거표식'))
+    reports.save(report(marker), revision=first.revision)
+    reports.save_draft(report('임시표식'), 'session', base_revision=2)
+    repo.link(CaseEvidenceInput(kind='closing', format='structured', counseling_id=1))
+    repo.link(CaseEvidenceInput(test_id=1))
+    return repo, reports
+
+
+class RepositoryTests(DatabaseTest):
+    def setUp(self):
+        super().setUp()
+        self.db = self.open()
+        seed(self.db)
+        self.case = CaseRepository(self.db).list(1)[1]
+        self.repo = CaseDataRepository(self.db, self.case)
+        self.reports = CaseReportRepository(self.db, self.case)
+        self.delete = DeletionRepository(self.db).delete
+
+    def test_state_crud_conflict_and_no_inference(self):
+        before = snapshot(self.db)
+        self.assertIsNone(self.repo.state())
+        with self.assertRaises(ValueError):
+            CaseStateInput(started_on='2026-01-02', closed_on='2026-01-01')
+        with self.assertRaises(ValueError):
+            CaseStateInput(status='closed')
+        state = self.repo.save_state(CaseStateInput(started_on='2026-01-01'))
+        self.assertIsNone(state.status)
+        self.assertEqual(state, self.repo.state())
+        closed = CaseStateInput(status='closed', status_changed_on='2026-01-03',
+                                started_on='2026-01-01', closed_on='2026-01-02')
+        self.repo.save_state(closed, revision=state.revision)
+        with self.assertRaises(ConflictError):
+            self.repo.save_state(state, revision=state.revision)
+        self.assertEqual(self.repo.state().status, 'closed')
+        self.assertEqual(snapshot(self.db), before)
+        self.repo.delete_state(2)
+        self.assertIsNone(self.repo.state())
+
+    def test_report_sources_history_and_legacy_edit(self):
+        before = snapshot(self.db)
+        for kind, field in (('intake', 'intake_html'), ('formulation', 'report_html'), ('closing', 'closing_html')):
+            original = self.reports.get(kind, 'legacy_html')
+            self.assertEqual(original.html, getattr(self.case, field))
+            self.assertIsNone(original.status)
+            self.assertIsNone(self.reports.get(kind, 'structured'))
+            self.reports.save(original.model_copy(update={'status': 'completed'}), revision=1)
+            first = self.reports.save(report(kind=kind))
+            self.assertEqual(first.data.values['memo'][1], '  공백\n')
+            second = self.reports.save(report('수정본', kind), revision=1)
+            with self.assertRaises(ConflictError):
+                self.reports.save(first, revision=1)
+            self.assertEqual(self.reports.get(kind, 'structured'), second)
+            self.assertEqual(self.reports.history(kind, 'structured'), [first])
+        self.assertEqual(snapshot(self.db), before)
+        self.assertIsNone(self.repo.state())
+        cases = CaseRepository(self.db)
+        updated = cases.save(self.case.model_copy(update={'title': '제목'}), 1)
+        self.assertEqual(len(self.reports.history('formulation', 'legacy_html')), 1)
+        cases.save(updated.model_copy(update={'report_html': ' 새 본문 '}), 1)
+        history = self.reports.history('formulation', 'legacy_html')
+        self.assertEqual([row.html for row in history], [self.case.report_html] * 2)
+        self.assertEqual(self.reports.get('formulation', 'legacy_html').html, ' 새 본문 ')
+        self.assertEqual(self.reports.get('closing', 'legacy_html').html, self.case.closing_html)
+        self.assertEqual(self.reports.get('formulation', 'structured').revision, 2)
+        self.reports.delete_structured('formulation', 2)
+        self.assertIsNone(self.reports.get('formulation', 'structured'))
+        self.assertEqual(self.reports.save(report(kind='formulation')).revision, 3)
+        self.assertEqual(len(self.reports.history('formulation', 'structured')), 2)
+
+    def test_draft_sessions_and_transactional_save(self):
+        repo = self.reports
+        first = repo.save_draft(report(), 'a', base_revision=0)
+        other = repo.save_draft(report('다른초안'), 'b', base_revision=0)
+        second = repo.save_draft(report('수정초안'), 'a', base_revision=0, revision=first.revision)
+        with self.assertRaises(ConflictError):
+            repo.save(report(), draft=first)
+        self.assertIsNone(repo.get('closing', 'structured'))
+        repo.save(report(), draft=second)
+        self.assertEqual(repo.drafts('closing', 'structured'), [other])
+        with self.assertRaises(ConflictError):
+            repo.save(report(), draft=other, revision=1)
+        repo.discard('closing', 'structured', 'b', 1)
+        self.assertFalse(repo.drafts('closing', 'structured'))
+        original = repo.get('intake', 'legacy_html')
+        draft = repo.save_draft(original.model_copy(update={'html': '임시'}), 'a', base_revision=1)
+        self.assertEqual(draft.html, '임시')
+        self.assertEqual(repo.get('intake', 'legacy_html'), original)
+
+    def test_template_and_json_validation(self):
+        repo = CaseTemplateRepository(self.db)
+        t = repo.save(CaseTemplateInput(template_id='sample', name='기본', kind='closing', definition=DEFINITION))
+        stored = self.reports.save(report())
+        repo.save(t.model_copy(update={'name': '수정', 'definition': ()}), version=t.template_version)
+        self.assertEqual(repo.list()[0].template_version, 2)
+        with self.assertRaises(ConflictError):
+            repo.delete('sample', 1)
+        repo.delete('sample', 2)
+        self.assertEqual(repo.list(), [])
+        self.assertEqual(self.reports.get('closing', 'structured'), stored)
+        for changes in ({'schema_version': 2}, {'html': '중복 원본'}, {'template_version': 0},
+                        {'format': 'legacy_html'}, {'data': {'definition': [], 'values': {'a': 'x'}}}):
+            with self.subTest(fields=list(changes)), self.assertRaises(ValueError):
+                CaseReportInput.model_validate({**report().model_dump(), **changes})
+        with self.assertRaises(ValueError):
+            ReportData(definition=DEFINITION * 2, values={})
+        with self.assertRaises(ValueError):
+            ReportData(definition=DEFINITION, values={'memo': ['가' * 100001, '나' * 100000]})
+
+    def test_goals_reviews_and_plans(self):
+        repo = self.repo
+        g = repo.save_goal(CaseGoalInput(goal='첫 목표', scale='회'))
+        review = GoalReviewInput(goal_id=g.id, reviewed_on='2026-01-02')
+        unmeasured = repo.save_review(review)
+        zero = repo.save_review(review.model_copy(update={'score': 0}))
+        self.assertEqual([r.score for r in repo.reviews(g.id)], [0, None])
+        repo.save_goal(CaseGoalInput(goal='새 목표', scale='일'), g.id, revision=1)
+        self.assertEqual(repo.goals()[0].scale, '일')
+        edited = repo.save_review(review.model_copy(update={'notes': '진행'}), zero.id, revision=1)
+        self.assertEqual(edited.criteria.scale, '회')
+        with self.assertRaises(ConflictError):
+            repo.delete_goal(g.id, 2)
+        repo.delete_review(zero.id, 2)
+        repo.delete_review(unmeasured.id, 1)
+        repo.delete_goal(g.id, 2)
+        self.assertFalse(repo.goals())
+        plan = repo.save_followup(FollowupInput(plan='확인'))
+        repo.save_followup(FollowupInput(planned_on='2026-05-01'), plan.id, revision=1)
+        self.assertEqual(repo.followups()[0].revision, 2)
+        repo.delete_followup(plan.id, 2)
+        self.assertFalse(repo.followups())
+        evidence = repo.link(CaseEvidenceInput(counseling_id=1))
+        repo.unlink(evidence.id)
+        self.assertFalse(repo.evidence())
+        self.assertEqual(len(snapshot(self.db)['counseling']), 3)
+
+    def test_wrong_student_case_and_reused_id(self):
+        wrong = self.case.model_copy(update={'student_id': 2})
+        with self.assertRaises(NotFoundError):
+            CaseReportRepository(self.db, wrong).get('intake', 'legacy_html')
+        with self.assertRaises(NotFoundError):
+            CaseDataRepository(self.db, wrong).save_state(CaseStateInput())
+        other = CaseDataRepository(self.db, CaseRepository(self.db).list(1)[0])
+        goal = other.save_goal(CaseGoalInput(goal='다른 사례'))
+        with self.assertRaises(ConflictError):
+            self.repo.save_goal(CaseGoalInput(goal='변경'), goal.id, revision=1)
+        with self.assertRaises(NotFoundError):
+            self.repo.save_review(GoalReviewInput(goal_id=goal.id, reviewed_on='2026-01-01'))
+        with self.assertRaises(NotFoundError):
+            self.repo.link(CaseEvidenceInput(test_id=2))
+        for journal in (2, 3):
+            with self.assertRaises(NotFoundError):
+                self.repo.link(CaseEvidenceInput(counseling_id=journal))
+            with self.assertRaises(NotFoundError):
+                self.repo.save_followup(FollowupInput(plan='확인', counseling_id=journal))
+        last = CaseRepository(self.db).list(2)[0]
+        stale = CaseDataRepository(self.db, last)
+        self.delete('case', last.id)
+        new = CaseRepository(self.db).save(CounselingCaseInput(student_id=2, title='동명'))
+        self.assertEqual(new.id, last.id)
+        with self.assertRaises(NotFoundError):
+            stale.save_goal(CaseGoalInput(goal='늦은 응답'))
+
+    def test_evidence_on_unmodified_legacy_report(self):
+        before = snapshot(self.db)
+        self.repo.link(CaseEvidenceInput(kind='intake', format='legacy_html', test_id=1))
+        self.assertEqual(self.reports.get('intake', 'legacy_html').html, self.case.intake_html)
+        self.assertFalse(self.reports.history('intake', 'legacy_html'))
+        self.assertEqual(snapshot(self.db), before)
+        with self.assertRaises(NotFoundError):
+            self.repo.link(CaseEvidenceInput(kind='closing', format='structured', test_id=1))
+        other = CaseReportRepository(self.db, CaseRepository(self.db).list(1)[0])
+        with self.assertRaises(NotFoundError):
+            self.reports.save(other.save(report()))
+        with self.assertRaises(NotFoundError):
+            self.reports.save_draft(other.get('closing', 'structured'), 'a', base_revision=0)
+
+    def test_constraints_and_source_deletion(self):
+        repo, reports = populate(self.db, '원본')
+        for sql in ('UPDATE case_goal_reviews SET counseling_id=2', 'UPDATE case_goal_reviews SET case_id=2',
+                    'UPDATE case_followups SET counseling_id=3', 'UPDATE case_evidence SET test_id=2 WHERE test_id=1',
+                    'UPDATE counseling SET case_id=2 WHERE id=1', 'UPDATE psychological_tests SET student_id=2 WHERE id=1',
+                    'UPDATE case_reports SET case_id=2', "UPDATE case_reports SET data_json='bad'",
+                    "UPDATE case_states SET status='unknown'"):
+            with self.subTest(sql=sql), self.assertRaises(ConflictError), self.db.session(write=True) as con:
+                con.execute(sql)
+        self.delete('counseling', 1)
+        self.assertIsNone(repo.reviews(1)[0].counseling_id)
+        self.assertIsNone(repo.followups()[0].counseling_id)
+        self.assertEqual(len(repo.evidence()), 1)
+        self.delete('test', 1)
+        self.assertFalse(repo.evidence())
+        self.assertEqual(reports.get('closing', 'structured').revision, 2)
+        self.integrity(self.db)
+
+    def test_search_triggers_privacy_and_rollback(self):
+        search = SearchRepository(self.db)
+        search.rebuild()
+        repo, reports = populate(self.db, '현재표식')
+        for phrase in ('현재표식', '현재', '목표', '평가'):
+            self.assertEqual([(h.record_id, h.owner_id) for h in search.search(phrase)], [(1, 1)])
+        for phrase in ('임시표식', '과거표식', '제외표식', '정의표식', '비밀표식', 'sample', 'schema_version'):
+            self.assertFalse(search.search(phrase))
+        with self.assertRaises(RuntimeError), self.db.session(write=True) as con:
+            con.execute("UPDATE case_goals SET goal='롤백표식'")
+            raise RuntimeError
+        self.assertFalse(search.search('롤백표식'))
+        with self.db.session(write=True) as con:
+            con.execute("UPDATE students SET name='새이름' WHERE id=1")
+        self.assertEqual(search.search('새이름 평가')[0].record_id, 1)
+        repo.delete_review(1, 1)
+        self.assertFalse(search.search('평가'))
+        repo.delete_goal(1, 1)
+        self.assertFalse(search.search('목표'))
+        reports.save(report('최종표식'), revision=2)
+        self.assertFalse(search.search('현재표식'))
+        self.assertTrue(search.search('최종표식'))
+        search.rebuild()
+        self.assertTrue(search.search('최종표식'))
+        reports.delete_structured('closing', 3)
+        self.assertFalse(search.search('최종표식'))
+        self.db.lock()
+        with self.assertRaises(DatabaseError):
+            reports.get('closing', 'structured')
+
+    def test_deletion_cascades_and_reset(self):
+        populate(self.db, '현재표식')
+        search = SearchRepository(self.db)
+        search.rebuild()
+        other = CaseDataRepository(self.db, CaseRepository(self.db).list(1)[0])
+        other.save_goal(CaseGoalInput(goal='다른목표'))
+        self.delete('case', 1)
+        self.assertFalse(search.search('현재표식'))
+        self.assertEqual(len(other.goals()), 1)
+        self.assertEqual(len(snapshot(self.db)['psychological_tests']), 2)
+        self.assertEqual(len(snapshot(self.db)['transcript_audio']), 1)
+        self.delete('student', 1)
+        self.assertEqual(len(CaseRepository(self.db).list(2)), 1)
+        self.assertFalse(any(snapshot(self.db, CASE_TABLES.keys() - {'case_templates'}).values()))
+        self.integrity(self.db)
+        CaseDataRepository(self.db, CaseRepository(self.db).list(2)[0]).save_goal(CaseGoalInput(goal='잔여목표'))
+        reset_counseling_data(self.db)
+        db = self.open(create=False)
+        self.assertFalse(any(snapshot(db, CASE_TABLES.keys() - {'case_templates'}).values()))
+        self.assertEqual(len(CaseTemplateRepository(db).list()), 1)
+        self.integrity(db)
+
+    def test_handover_keeps_completed_data(self):
+        populate(self.db, '인수인계')
+        before = snapshot(self.db, CASE_TABLES.keys() - {'case_templates'})
+        soft_reset_database(self.db, '후임자')
+        db = self.open(create=False)
+        self.assertFalse(CaseTemplateRepository(db).list())
+        self.assertEqual(snapshot(db, before), before)
+        self.integrity(db)
+
+
+class BackupTests(DatabaseTest):
+    def target(self, kind):
+        db = live.open_live_database(PASSWORD, self.root / kind / 'test.db', create=True,
+                                     recovery_material=live.issue_recovery_material(PASSWORD))
+        self.addCleanup(db.lock)
+        seed(db)
+        populate(db, '대상표식')
+        SearchRepository(db).rebuild()
+        return db
+
+    def test_independent_round_trip_and_safety_copy(self):
+        source = self.open()
+        seed(source)
+        _, reports = populate(source, '원본표식')
+        original = reports.get('intake', 'legacy_html')
+        reports.save_draft(original.model_copy(update={'html': '자유서식 임시표식'}), 'a', base_revision=1)
+        cases = CaseRepository(source)
+        cases.save(cases.list(1)[1].model_copy(update={'intake_html': '변경원문'}), 1, 'intake_html')
+        SearchRepository(source).rebuild()
+        tables = (*LEGACY_TABLES, *CASE_TABLES)
+        incoming = snapshot(source, tables)
+        for kind in ('full', 'counseling_school', 'personal'):
+            with self.subTest(kind=kind):
+                target = self.target(kind)
+                before = snapshot(target, tables)
+                path = independent_backup.create(source, self.root / f'{kind}.mnbak', PASSWORD, kind=kind)
+                plan = files.prepare_restore(target, path, PASSWORD, expected_kind=kind)
+                self.assertEqual(plan.summary['schema_version'], 12)
+                self.assertEqual('보고서 이력' in plan.summary['counts'], kind != 'personal')
+                with plan.candidate.session() as con:
+                    self.assertFalse(index_exists(con))
+                backup = files.apply_restore(target, plan, current_password=PASSWORD)
+                self.assertTrue(target.is_locked)
+                db = self.open(kind, create=False)
+                self.integrity(db)
+                actual = snapshot(db, tables)
+                for table in tables:
+                    replaced = kind == 'full' or (kind == 'personal') == (table == 'case_templates')
+                    self.assertEqual(actual[table], (incoming if replaced else before)[table], table)
+                safety = files.prepare_restore(db, backup, independent_backup.managed_credential(db))
+                try:
+                    self.assertEqual(snapshot(safety.candidate, tables), before)
+                finally:
+                    safety.close()
+                search = SearchRepository(db)
+                self.assertEqual(bool(search.search('원본표식')), kind != 'personal')
+                self.assertEqual(bool(search.search('대상표식')), kind == 'personal')
+                self.assertFalse(search.search('임시표식'))
+                DeletionRepository(db).delete('case', 1)
+                self.assertFalse(search.search('표식', scopes=['individual']))
+                self.integrity(db)
+        for path in self.root.rglob('*'):
+            if path.is_file():
+                self.assertNotIn('원본표식'.encode(), path.read_bytes())
+
+    def test_full_reset_then_initial_restore_and_check_privacy(self):
+        material = live.issue_recovery_material(PASSWORD)
+        db = live.open_live_database(PASSWORD, self.root / 'source' / 'test.db', create=True, recovery_material=material)
+        self.addCleanup(db.lock)
+        seed(db)
+        populate(db, '원본표식')
+        before = snapshot(db, (*LEGACY_TABLES, *CASE_TABLES))
+        backup = reset_database(db)
+        self.assertTrue(db.is_locked)
+        target = Database('context', db.path)
+        plan = files.prepare_restore(target, backup, material[1], recovery=True, allow_missing=True, initial=True)
+        files.apply_restore(target, plan, new_password=PASSWORD)
+        restored = self.open(create=False)
+        self.assertEqual(snapshot(restored, before), before)
+        checked = check_recovery(restored, backup, material[1], recovery=True)
+        self.assertTrue(checked['success'])
+        self.assertEqual(checked['summary']['counts']['상담 목표'], 1)
+        self.assertNotIn('summary', last_recovery_check(restored))
+
+    def test_v11_replaces_selected_scope_even_when_ids_match(self):
+        from maeumnarae.services.data_management import partial_backup_files
+
+        old, before = self.v11()
+        # 변경 전의 두 부분 백업 형식을 재현한다. 구버전에는 사례 확장 표 자체가 없다.
+        with patch.multiple(partial_backup, COLUMNS=full_columns(11), SCHEMA_VERSION=11,
+                            PERSONAL=partial_backup.PERSONAL - {'case_templates'}), \
+                patch.object(partial_backup_files, 'SCHEMA_VERSION', 11):
+            paths = {'full': files.create_managed_backup(old, 'manual', allow_legacy=True)}
+            for kind in ('personal', 'counseling_school'):
+                paths[kind] = files.create_local_backup(old, kind=kind)
+                path = self.root / f'v2-{kind}.db'
+                path.write_bytes(partial_backup.create_partial_backup(old, kind))
+                paths['v2-' + kind] = path
+        for name, path in paths.items():
+            with self.subTest(name=name):
+                kind = name.removeprefix('v2-')
+                target = self.target(name)
+                existing = snapshot(target, CASE_TABLES)
+                plan = files.prepare_restore(target, path, PASSWORD, expected_kind=kind)
+                self.assertEqual(plan.summary['schema_version'], 11)
+                self.assertEqual('상담 목표 1건' in plan.summary['description'], kind != 'personal')
+                self.assertEqual('사례 서식 1건' in plan.summary['description'], kind != 'counseling_school')
+                files.apply_restore(target, plan, current_password=PASSWORD)
+                db = self.open(name, create=False)
+                self.integrity(db)
+                if kind != 'personal':
+                    self.assertEqual(snapshot(db), before)
+                for table, rows in snapshot(db, CASE_TABLES).items():
+                    keep = (kind == 'personal' and table != 'case_templates' or
+                            kind == 'counseling_school' and table == 'case_templates')
+                    self.assertEqual(rows, existing[table] if keep else [], table)
+                self.assertEqual(bool(SearchRepository(db).search('대상표식')), kind == 'personal')
+
+    def test_legacy_v1_v2_and_v3_versions(self):
+        source = self.open(legacy=True)
+        seed(source)
+        payload = partial_backup.create_partial_backup(source, 'counseling_school')
+        for version in range(5, 12):
+            with self.subTest(version=version):
+                path = self.root / f'partial-{version}.db'
+                path.write_bytes(payload)
+                db = Database(PASSWORD, path)
+                with db.session(write=True) as con:
+                    data = json.loads(con.execute('SELECT payload FROM partial_backup').fetchone()[0])
+                    for table in CASE_TABLES:
+                        data.pop(table, None)
+                    if version < 11:
+                        for row in data['student_enrollments']:
+                            row.pop()
+                    if version < 10:
+                        for row in data['students']:
+                            row.pop()
+                    if version == 5:
+                        del data['transcripts'], data['transcript_audio']
+                        con.execute('DROP TABLE transcript_audio')
+                    elif version < 9:
+                        data['transcripts'][0] = data['transcripts'][0][:6 if version == 6 else 7]
+                    con.execute('UPDATE partial_backup SET version=?,schema_version=?,payload=?',
+                                (1 if version == 5 else 2, version, json.dumps(data)))
+                db.lock()
+                plan = files.prepare_restore(source, path, PASSWORD, expected_kind='counseling_school')
+                try:
+                    self.integrity(plan.candidate)
+                    self.assertEqual(CaseRepository(plan.candidate).list(1), CaseRepository(source).list(1))
+                finally:
+                    plan.close()
+        for version in (9, 10):
+            with self.subTest(rows=version):
+                path = files.create_local_backup(source, kind='counseling_school')
+                db = Database(PASSWORD, path)
+                with db.session(write=True) as con:
+                    manifest = json.loads(con.execute('SELECT payload FROM partial_backup').fetchone()[0])
+                    for table in CASE_TABLES:
+                        manifest.pop(table, None)
+                    con.execute('UPDATE partial_backup SET schema_version=?,payload=?', (version, json.dumps(manifest)))
+                    for table in ('student_enrollments', 'students') if version == 9 else ('student_enrollments',):
+                        con.execute("UPDATE partial_rows SET payload=json_remove(payload,'$[#-1]') WHERE table_name=?",
+                                    (table,))
+                db.lock()
+                plan = files.prepare_restore(source, path, PASSWORD, expected_kind='counseling_school')
+                self.integrity(plan.candidate)
+                plan.close()
+
+    def test_reject_missing_tables_and_out_of_version_records(self):
+        source = self.open(legacy=True)
+        seed(source)
+        before = snapshot(source)
+        path = files.create_local_backup(source)
+        db = Database(PASSWORD, path)
+        with db.session(write=True) as con:
+            con.execute('DROP TABLE case_states')
+        db.lock()
+        with self.assertRaises(DatabaseError):
+            files.prepare_restore(source, path, PASSWORD)
+        for kind, table in (('personal', 'case_templates'), ('counseling_school', 'case_states')):
+            for version in (2, 3):
+                with self.subTest(kind=kind, version=version):
+                    if version == 2:
+                        path = self.root / f'partial-{kind}.db'
+                        path.write_bytes(partial_backup.create_partial_backup(source, kind))
+                    else:
+                        path = files.create_local_backup(source, kind=kind)
+                    db = Database(PASSWORD, path)
+                    with db.session(write=True) as con:
+                        payload = json.loads(con.execute('SELECT payload FROM partial_backup').fetchone()[0])
+                        missing = dict(payload)
+                        del missing[table]
+                        con.execute('UPDATE partial_backup SET payload=?', (json.dumps(missing),))
+                    with self.assertRaises(DatabaseError):
+                        files.prepare_restore(source, path, PASSWORD, expected_kind=kind)
+                    with db.session(write=True) as con:
+                        con.execute('UPDATE partial_backup SET schema_version=11,payload=?', (json.dumps(payload),))
+                    with self.assertRaises(DatabaseError):
+                        files.prepare_restore(source, path, PASSWORD, expected_kind=kind)
+                    if version == 3:
+                        with db.session(write=True) as con:
+                            for key in CASE_TABLES:
+                                payload.pop(key, None)
+                            con.execute('UPDATE partial_backup SET payload=?', (json.dumps(payload),))
+                            con.execute("INSERT INTO partial_rows VALUES(?,0,'[]')", (table,))
+                        with self.assertRaises(DatabaseError):
+                            files.prepare_restore(source, path, PASSWORD, expected_kind=kind)
+                    db.lock()
+        self.assertEqual(snapshot(source), before)
+
+    def test_reject_invalid_report_or_link_and_rollback(self):
+        source = self.open(legacy=True)
+        seed(source)
+        populate(source, '원본표식')
+        target = self.target('target')
+        before = snapshot(target, CASE_TABLES)
+        path = files.create_local_backup(source, kind='counseling_school')
+        db = Database(PASSWORD, path)
+        for table, field, bad in (('case_reports', 'data_json', '{"values":{},"values":{},"definition":[]}'),
+                                  ('case_reports', 'schema_version', 9),
+                                  ('case_goal_reviews', 'counseling_id', 2),
+                                  ('case_evidence', 'test_id', 2)):
+            with self.subTest(table=table, field=field):
+                position = 1 if table == 'case_evidence' else 0
+                with db.session(write=True) as con:
+                    params = table, position
+                    original = con.execute('SELECT payload FROM partial_rows WHERE table_name=? AND position=?',
+                                           params).fetchone()[0]
+                    data = json.loads(original)
+                    data[partial_backup.COLUMNS[table].index(field)] = bad
+                    sql = 'UPDATE partial_rows SET payload=? WHERE table_name=? AND position=?'
+                    con.execute(sql, (json.dumps(data), *params))
+                with self.assertRaises(DatabaseError):
+                    files.prepare_restore(target, path, PASSWORD, expected_kind='counseling_school')
+                with db.session(write=True) as con:
+                    con.execute(sql, (original, *params))
+        db.lock()
+        plan = files.prepare_restore(target, path, PASSWORD, expected_kind='counseling_school')
+        apply = partial_backup._apply
+
+        def fail_after_write(*args):
+            apply(*args)
+            raise DatabaseError('중단')
+
+        with patch.object(partial_backup, '_apply', fail_after_write), self.assertRaisesRegex(DatabaseError, '중단'):
+            files.apply_restore(target, plan, current_password=PASSWORD)
+        self.assertEqual(snapshot(target, CASE_TABLES), before)
+        self.assertTrue(SearchRepository(target).search('대상표식'))
+        self.integrity(target)

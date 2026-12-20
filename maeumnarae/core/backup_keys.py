@@ -10,7 +10,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from maeumnarae.core import key_manager as km
-from maeumnarae.core.database import SCHEMA_VERSION
+from maeumnarae.core.database import BACKUP_SCHEMA_VERSIONS, SCHEMA_VERSION
 from maeumnarae.core.program_info import PROGRAM_VERSION
 
 CONTEXT = {'purpose', 'container_version', 'encryption_version', 'schema_version',
@@ -47,7 +47,7 @@ def check_context(value):
     if managed and (value['reason'] not in MANAGED or value['kind'] != 'full'):
         raise km.KeyFormatError()
     if (value['purpose'] != 'backup' or type(value['kind']) is not str or value['kind'] not in KINDS or
-            type(value['schema_version']) is not int or value['schema_version'] not in (9, 10, SCHEMA_VERSION) or
+            type(value['schema_version']) is not int or value['schema_version'] not in BACKUP_SCHEMA_VERSIONS or
             any(type(value[k]) is not int or value[k] != expected for k, expected in
                 [('container_version', 1), ('encryption_version', 1),
                  ('payload_version', 1 if value['kind'] == 'full' else 3)])):
