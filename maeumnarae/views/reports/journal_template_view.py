@@ -48,11 +48,11 @@ class TemplateSettings:
                            collapsible=True) as self.expansion:
             self.expansion.on_value_change(self.refresh)
             for kind, name in KINDS.items():
-                with ui.row().classes('w-full items-center gap-3'):
+                with ui.row().classes('w-full items-center'):
                     ui.label(name).classes('w-24 font-semibold')
                     self.labels[kind] = ui.label().classes('flex-1 min-w-0 break-all text-slate-600')
                     ui.button('관리', on_click=partial(self.manage, kind)).props('outline dense')
-            self.message = ui.label().classes('text-sm text-slate-600')
+            self.message = ui.label().classes('text-sm text-slate-600 empty:hidden')
 
     async def refresh(self):
         self.serial += 1

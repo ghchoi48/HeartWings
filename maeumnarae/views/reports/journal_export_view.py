@@ -30,8 +30,8 @@ class JournalExportView:
                 self.download_button = ui.button('내부결재용 상담 대장 내보내기' if self.ledger else 'XLSX 다운로드', icon='download', on_click=self.download).props('outline')
                 if self.ledger:
                     self.students_download_button = ui.button('Wee클래스 보관용 학생 정보 대장 내보내기', icon='download', on_click=self.download_students).props('outline')
-            self.message = ui.label().classes('text-sm text-slate-600')
-            self.issues = ui.column().classes('w-full')
+            self.message = ui.label().classes('text-sm text-slate-600 empty:hidden')
+            self.issues = ui.column().classes('w-full gap-5 empty:hidden')
         for control in self.controls:
             control.on_value_change(self.invalidate)
         self.invalidate()

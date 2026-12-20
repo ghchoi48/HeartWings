@@ -66,7 +66,7 @@ def build_settings(display: DisplaySettings | None = None,
 
     def build_display():
         with settings_card('화면 설정', 'palette',
-                           '보기 편한 화면으로 맞춤 설정하세요.', '즉시 적용', collapsible=True):
+                           '보기 편한 화면으로 맞춤 설정하세요.', collapsible=True):
             (display or DisplaySettings()).build_controls()
 
     def build_system():
@@ -101,7 +101,7 @@ def build_settings(display: DisplaySettings | None = None,
                                                    on_click=open_data_folder).props('outline')
             if auto_lock is not None:
                 with settings_card('자동 잠금', 'timer',
-                                   '일정 시간 조작이 없으면 DB를 잠급니다.', '즉시 적용', collapsible=True):
+                                   '일정 시간 조작이 없으면 DB를 잠급니다.', collapsible=True):
                     auto_lock.build_controls()
             with settings_card('보안 설정', 'lock_outline',
                                '상담 기록을 여는 방법을 관리하세요.', collapsible=True):
@@ -144,7 +144,7 @@ def build_settings(display: DisplaySettings | None = None,
             with ui.tab_panel('general').classes('p-3'):
                 with ui.column().classes('w-full gap-6'):
                     with settings_card('학교 정보 설정', 'school',
-                                       '상담 업무에 사용할 학교 정보를 관리하세요.', '저장 후 적용',
+                                       '상담 업무에 사용할 학교 정보를 관리하세요.',
                                        collapsible=True):
                         if school is not None:
                             build_school_settings(school, on_school_change)

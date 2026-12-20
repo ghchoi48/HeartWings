@@ -269,7 +269,6 @@ def build_all_print(database):
     with settings_card('모든 일지 PDF 내보내기', 'picture_as_pdf',
                        '선택한 기간의 개인상담·집단상담·특별교육·자문·심리검사·교육/행사 일지를 PDF 한 파일로 내보냅니다.', collapsible=True):
         period, year, start, end, status = journal_period_inputs(start_label='시작일', end_label='종료일')
-        message = ui.label().classes('text-sm text-slate-600')
         preparing = False
 
         async def prepare():
@@ -299,6 +298,7 @@ def build_all_print(database):
                     update_controls()
 
         button = ui.button('모든 일지 PDF 내보내기', icon='picture_as_pdf', on_click=prepare)
+        message = ui.label().classes('text-sm text-slate-600 empty:hidden')
 
         def update_controls():
             year.set_enabled(period.value == 'year' and bool(year.options))

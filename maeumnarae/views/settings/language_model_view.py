@@ -120,7 +120,7 @@ def build_language_settings():
         await change(name, delete=True)
 
     with settings_card('언어 모델(LLM)', 'psychology', '채팅과 일지 초안 작성에 사용할 모델을 선택합니다.',
-                       collapsible=True, show_separator=False) as model_card:
+                       collapsible=True) as model_card:
         acceleration_control('언어 모델 가속', models.ACCELERATION_CHOICES, models.selected_acceleration(),
                              models.select_acceleration, '다음 채팅과 일지 초안부터 적용됩니다.')
         ui.switch('추론 모드', value=models.thinking_enabled(), on_change=change_thinking).classes(

@@ -148,7 +148,7 @@ def build_ai_settings() -> None:
                 models.refresh()
 
     with settings_card('음성 모델', 'graphic_eq',
-                       '녹음을 텍스트로 변환하고 화자를 구분합니다.', collapsible=True, show_separator=False):
+                       '녹음을 텍스트로 변환하고 화자를 구분합니다.', collapsible=True):
         _acceleration_control()
 
         @ui.refreshable
