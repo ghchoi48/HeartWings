@@ -125,10 +125,6 @@ def build_settings(display: DisplaySettings | None = None,
             if database is not None:
                 refresh_exports = build_export_settings(database)
 
-    def build_about_card():
-        with settings_card('프로그램 정보', 'info_outline', '마음나래 프로그램을 소개합니다.'):
-            build_about()
-
     with ui.column().classes('w-full max-w-7xl mx-auto gap-6 p-4 md:p-8'):
         with ui.column().classes('gap-2'):
             ui.label('설정').classes('text-3xl font-bold text-slate-800')
@@ -152,7 +148,7 @@ def build_settings(display: DisplaySettings | None = None,
                         search.build_settings()
             for name, build in (('display', build_display), ('ai', build_ai_settings),
                                 ('system', build_system), ('db', build_database),
-                                ('export', build_export), ('about', build_about_card)):
+                                ('export', build_export), ('about', build_about)):
                 pending_tabs[name] = (ui.tab_panel(name).classes('p-3'), build)
         tabs.on_value_change(tab_changed)
     return refresh

@@ -64,6 +64,14 @@ class StudentView:
 
     def build(self) -> None:
         """화면을 생성한다. 인스턴스 하나를 여러 클라이언트에서 공유하지 않는다."""
+        ui.add_css('''
+            .student-timeline .q-timeline__subtitle { display: none; }
+            .student-timeline .q-timeline__title { margin: 0; }
+            .student-timeline .nicegui-timeline-entry .q-timeline__content {
+                gap: 4px;
+                padding-bottom: 32px;
+            }
+        ''')
         with ui.column().classes('w-full gap-5 p-4 md:p-8'):
             ui.label('학생 관리').classes('text-3xl font-bold text-slate-800')
             with ui.element('div').classes('w-full grid grid-cols-1 lg:grid-cols-[3fr_7fr] items-stretch gap-6'):
@@ -186,7 +194,7 @@ class StudentView:
                             if self.on_counseling:
                                 ui.button('상담 일지', icon='edit_note',
                                           on_click=lambda: self.on_counseling(student.id))
-                    self.timeline = ui.timeline(side='right', layout='dense', color='primary').classes('w-full')
+                    self.timeline = ui.timeline(side='right', layout='dense', color='primary').classes('w-full student-timeline')
                     self.timeline_message = ui.label().classes('text-sm text-slate-500')
                     self.more = ui.button('이력 더 보기', on_click=self.load_timeline).props('flat')
         self.timeline_offset = 0

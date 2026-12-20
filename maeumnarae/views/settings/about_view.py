@@ -7,6 +7,7 @@ from maeumnarae.core.program_info import (
     third_party_notice_list, third_party_notice_text, third_party_source,
 )
 from maeumnarae.views.settings.update_history import show_update_history
+from maeumnarae.views.shared.settings_card import settings_card
 
 
 def license_text(text: str) -> None:
@@ -58,6 +59,17 @@ def _build_notice(notice: dict[str, str]) -> None:
 
 
 def build_about() -> None:
+    with ui.column().classes('w-full gap-6'):
+        with settings_card('프로그램 정보', 'info_outline', '마음나래 프로그램을 소개합니다.', collapsible=True):
+            _build_program_info()
+        with settings_card('프로그램 라이선스', 'gavel', 'MIT License', collapsible=True):
+            _build_program_license()
+        with settings_card('오픈소스 라이선스', 'description',
+                           '포함된 라이브러리와 폰트의 라이선스를 확인하세요.', collapsible=True):
+            _build_open_source_licenses()
+
+
+def _build_program_info() -> None:
     ui.label(PROGRAM_NAME).classes('text-2xl font-bold text-slate-800')
     ui.label(f'현재 버전: {PROGRAM_VERSION}').classes('text-sm text-slate-500')
     ui.button('업데이트 내역', icon='history', on_click=show_update_history).props('outline')
@@ -65,16 +77,18 @@ def build_about() -> None:
     ui.label('학생 정보와 상담 기록을 관리하고, 캘린더와 통계로 상담 업무를 확인할 수 있습니다.').classes('text-sm text-slate-500')
     ui.label(f'제작자: {AUTHOR}').classes('font-semibold text-slate-700')
     ui.link('GitHub 바로가기', GITHUB_URL, new_tab=True).classes('font-semibold')
-    ui.separator()
-    ui.label('프로그램 라이선스 · MIT License').classes('text-lg font-bold text-slate-800')
+
+
+def _build_program_license() -> None:
     ui.label(
         'MIT 라이선스는 상업적 이용을 포함해 누구나 자유롭게 사용·복사·수정·배포할 수 있는 오픈소스 라이선스입니다. '
         '복사본이나 소프트웨어의 주요 부분에는 저작권 표시와 라이선스 고지를 포함해야 하며, '
         '프로그램은 보증 없이 제공되고 제작자는 사용으로 인한 손해에 책임을 지지 않습니다.'
     ).classes('text-sm text-slate-600')
     license_text(program_license())
-    ui.separator()
-    ui.label('오픈소스 라이선스').classes('text-lg font-bold text-slate-800')
+
+
+def _build_open_source_licenses() -> None:
     ui.label('마음나래 자체 코드는 MIT 라이선스로 제공됩니다. 포함된 라이브러리와 폰트에는 각각의 라이선스가 적용됩니다.').classes('text-sm text-slate-500')
     ui.label('항목을 펼치면 저작권 고지, 라이선스 전문과 제공된 소스 링크를 확인할 수 있습니다.').classes('text-sm text-slate-500')
     notices = third_party_notice_list()
