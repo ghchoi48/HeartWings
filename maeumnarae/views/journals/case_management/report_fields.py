@@ -1,0 +1,185 @@
+"""보고서 항목 컴포넌트. 화면 전환 전 changes()를 검증해 반영한 뒤에만 편집기를 닫는다."""
+
+from nicegui import ui
+
+from maeumnarae.core.report_forms import FormData, FormField
+from maeumnarae.core.rich_text import clean_html
+from maeumnarae.services.case_management.report_editor import ReportEditor
+from maeumnarae.views.shared.rich_text_editor import rich_text_editor
+
+
+def report_rich_text(value: str):
+    editor = rich_text_editor(value=clean_html(value)).classes('w-full').props('min-height=140px')
+    # 정제 전 웹뷰가 클립보드의 외부 리소스를 읽지 않게 한다.
+    editor.on('paste.capture', js_handler="""event => {
+        event.preventDefault();
+        const text = event.clipboardData?.getData('text/plain');
+        if (text) document.execCommand('insertText', false, text);
+    }""")
+    editor.on('drop.capture', js_handler='event => event.preventDefault()')
+    return editor
+
+
+def report_preview(editor: ReportEditor, *, show_empty=False):
+    return ui.html(editor.preview(show_empty=show_empty)).classes('w-full overflow-auto break-words')
+
+
+class RepeatedRows:
+    """행 추가·삭제 때 다른 행의 입력 컴포넌트와 포커스를 재생성하지 않는다."""
+
+    def __init__(self, field: FormField, value):
+        self.field = field
+        self.rows = {}
+        self.container = ui.column().classes('w-full gap-2')
+        for item in value or ():
+            self.add(item)
+        ui.button('행 추가' if field.columns else '항목 추가', icon='add',
+                  on_click=lambda: self.add()).props('flat dense')
+
+    def add(self, item=None):
+        with self.container, ui.row().classes('w-full items-start gap-2') as row:
+            if self.field.columns:
+                self.rows[row] = {
+                    col.id: ui.textarea(col.label, value=(item or {}).get(col.id, '')).props(
+                        'autogrow outlined dense').classes('flex-1 min-w-32')
+                    for col in self.field.columns
+                }
+            else:
+                self.rows[row] = ui.textarea(value=item or '').props('autogrow outlined dense').classes('flex-1')
+            ui.button(icon='delete_outline', on_click=lambda: self.remove(row)).props('flat dense').tooltip('삭제')
+
+    def remove(self, row):
+        del self.rows[row]
+        row.delete()
+
+    @property
+    def value(self):
+        if self.field.columns:
+            return [{key: cell.value or '' for key, cell in cells.items()} for cells in self.rows.values()]
+        return [cell.value or '' for cell in self.rows.values()]
+
+
+def _control(field, value):
+    if field.type == 'linked':
+        return ui.label(value or '미입력').classes('whitespace-pre-wrap break-words')
+    if field.type in ('list', 'table'):
+        return RepeatedRows(field, value)
+    if field.type == 'rich_text':
+        return report_rich_text(value or '')
+    if field.type == 'checkbox':
+        return ui.checkbox(value=value).props('toggle-indeterminate')
+    if field.type == 'multiple':
+        control = ui.select(field.options, value=list(value or ()), multiple=True, clearable=True)
+    elif field.type == 'single':
+        control = ui.select(field.options, value=value, clearable=True)
+    elif field.type in ('number', 'scale'):
+        # QInput의 범위 밖 자동 보정을 피하고 원래 입력을 모델에서 검증한다.
+        control = ui.number(value=value, step=1 if field.type == 'scale' else None)
+        if field.type == 'scale':
+            control.label = f'{field.minimum}~{field.maximum}'
+    elif field.type == 'multiline':
+        control = ui.textarea(value=value or '').props('autogrow')
+    else:
+        control = ui.input(value=value or '')
+        if field.type == 'date':
+            control.props('type=date')
+    return control.props('outlined dense').classes('w-full')
+
+
+class ReportFields:
+    def __init__(self, data: FormData):
+        self.form = data.definition
+        self.controls = {}
+        self.groups = {}
+        self.sections = {}
+        self.sources = {}
+        for section, fields in self.form.ordered():
+            with ui.column().classes('w-full gap-3') as block:
+                self.sections[block] = fields
+                ui.label(section.title).classes('text-lg font-semibold')
+                for field in fields:
+                    with ui.column().classes('w-full gap-1') as group:
+                        self.groups[field.id] = group
+                        ui.label(field.label + (' (필수)' if field.required else '')).classes('font-medium')
+                        if field.hint:
+                            ui.label(field.hint).classes('text-sm')
+                        control = _control(field, data.values.get(field.id))
+                        if field.type != 'linked':
+                            self.controls[field.id] = control
+                        if field.type in ('single', 'multiple', 'checkbox'):
+                            self.sources[field.id] = control
+                            control.on_value_change(self.refresh_visibility)
+        self.refresh_visibility()
+        self.initial = self._values()
+
+    def refresh_visibility(self):
+        visible = self.form.visible_ids({key: control.value for key, control in self.sources.items()})
+        for key, group in self.groups.items():
+            group.set_visibility(key in visible)
+        for block, fields in self.sections.items():
+            block.set_visibility(any(f.id in visible for f in fields))
+
+    def _values(self):
+        values = {}
+        for field in self.form.fields():
+            if field.id not in self.controls:
+                continue
+            value = self.controls[field.id].value
+            if field.type == 'multiple':
+                value = list(value or [])
+            if field.type == 'scale' and isinstance(value, float) and value.is_integer():
+                value = int(value)
+            values[field.id] = value
+        return values
+
+    def changes(self):
+        # 표시용 빈 문자열·목록을 원래의 미입력 값에 덮어쓰지 않는다.
+        return {key: value for key, value in self._values().items() if value != self.initial[key]}
+
+    def apply(self, editor: ReportEditor):
+        editor.update(self.changes())
+        self.initial = self._values()
+
+
+class ReportContent:
+    """작성 화면이 재사용할 본문 영역. 전환 실패 시 기존 입력기를 그대로 둔다."""
+
+    def __init__(self, editor: ReportEditor):
+        self.editor = editor
+        self.message = ui.label().classes('text-sm')
+        self.region = ui.column().classes('w-full')
+        self._show()
+
+    def _show(self):
+        self.message.text = self.editor.notice
+        self.region.clear()
+        with self.region:
+            if self.editor.mode == 'legacy_html':
+                self.content = report_rich_text(self.editor.html)
+            elif self.editor.mode == 'structured' and isinstance(self.editor.data, FormData):
+                self.content = ReportFields(self.editor.data)
+            else:
+                self.content = report_preview(self.editor)
+
+    def capture(self):
+        try:
+            if self.editor.mode == 'legacy_html':
+                self.editor.set_html(self.content.value or '')
+            elif isinstance(self.content, ReportFields):
+                self.content.apply(self.editor)
+        except ValueError:
+            self.message.text = '입력 형식과 길이, 허용 범위를 확인해 주세요. 작성한 내용은 유지됩니다.'
+            return False
+        self.message.text = self.editor.notice
+        return True
+
+    def switch(self, mode):
+        if not self.capture():
+            return False
+        try:
+            self.editor.switch(mode)
+        except ValueError:
+            self.message.text = self.editor.notice or '사용할 수 있는 보고서 서식이 없습니다.'
+            return False
+        self._show()
+        return True

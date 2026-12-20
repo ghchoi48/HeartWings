@@ -90,12 +90,29 @@ class DatabaseTest(TestCase):
 
     def integrity(self, db):
         with db.session() as con:
-            self.assertEqual(con.execute('PRAGMA user_version').fetchone()[0], 12)
+            self.assertEqual(con.execute('PRAGMA user_version').fetchone()[0], 13)
             self.assertFalse(con.execute('PRAGMA foreign_key_check').fetchall())
             self.assertTrue(set(CASE_TABLES) <= partial_backup._check_schema(con))
 
 
 class MigrationTests(DatabaseTest):
+    def test_upgrade_v12_states(self):
+        ddl = tuple(sql.replace("'active','paused','closed'", "'active','closed'") for sql in schema.SCHEMA)
+        with patch.multiple(schema, SCHEMA=ddl, SCHEMA_VERSION=12), patch.object(live, 'SCHEMA_VERSION', 12):
+            db = self.open()
+            seed(db)
+            case = CaseRepository(db).list(1)[0]
+            CaseDataRepository(db, case).save_state(CaseStateInput(status='active', status_changed_on='2026-01-01'))
+            before = snapshot(db, (*LEGACY_TABLES, *CASE_TABLES))
+            db.lock()
+        db = self.open(create=False)
+        self.integrity(db)
+        self.assertEqual(snapshot(db, (*LEGACY_TABLES, *CASE_TABLES)), before)
+        CaseDataRepository(db, case).save_state(CaseStateInput(status='paused', status_changed_on='2026-01-02'),
+                                                revision=1)
+        with self.assertRaises(DatabaseError), db.session(write=True) as con:
+            con.execute('UPDATE case_states SET case_id=1')
+
     def test_preserve_cases_and_links(self):
         db = self.open()
         seed(db)
@@ -113,11 +130,11 @@ class MigrationTests(DatabaseTest):
     def test_reject_future_version(self):
         db = self.open(legacy=True)
         with db.session(write=True) as con:
-            con.execute('PRAGMA user_version=13')
+            con.execute('PRAGMA user_version=14')
         with self.assertRaises(DatabaseError):
             db.initialize()
         with db.session() as con:
-            self.assertEqual(con.execute('PRAGMA user_version').fetchone()[0], 13)
+            self.assertEqual(con.execute('PRAGMA user_version').fetchone()[0], 14)
 
     def test_v11_legacy_and_keyslots(self):
         for legacy in (True, False):
@@ -238,6 +255,121 @@ class RepositoryTests(DatabaseTest):
         self.repo = CaseDataRepository(self.db, self.case)
         self.reports = CaseReportRepository(self.db, self.case)
         self.delete = DeletionRepository(self.db).delete
+
+    def test_summary_query_and_completed_only(self):
+        from contextlib import nullcontext
+        from maeumnarae.views.journals.case_progress import case_label
+
+        cases = CaseRepository(self.db)
+        for status, year in [('scheduled', 2099), ('cancelled', 2098), ('completed', 2026)]:
+            CounselingRepository(self.db).create(CounselingInput(
+                student_id=1, case_id=1, title='검사', status=status,
+                starts_at=datetime(year, 2, 1, 16, tzinfo=timezone.utc)))
+        for i in range(8):
+            cases.save(CounselingCaseInput(student_id=1, title=f'신규{i}'))
+        self.reports.save(report())
+        queries = []
+        with self.db.session() as con, patch.object(self.db, 'session', return_value=nullcontext(con)):
+            con.set_trace_callback(queries.append)
+            rows = cases.summaries(1)
+            con.set_trace_callback(None)
+        self.assertEqual(len(queries), 1)
+        for field in ('intake_html', 'report_html', 'closing_html', 'data_json', 'content_markdown'):
+            self.assertNotIn(field, queries[0])
+        self.assertEqual(len(rows), 10)
+        self.assertEqual((rows[0].completed_count, rows[0].last_completed), (0, None))
+        self.assertEqual((rows[-1].completed_count, rows[-1].scheduled_count), (2, 1))
+        self.assertIn('2026.02.02', case_label(rows[-1]))
+        self.assertIsNone(rows[-1].formulation)
+        self.assertIsNone(rows[-1].status)
+        self.assertIsNone(self.repo.state())
+
+    def test_step2_document_status_and_closure_independent(self):
+        cases = CaseRepository(self.db)
+        cases.save(CounselingCaseInput(student_id=1, title='신규'), report_field='intake_html',
+                   register=True, status='in_progress')
+        new = cases.summaries(1)[0]
+        self.assertEqual((new.status, new.intake, new.formulation, new.closing),
+                         ('intake', 'in_progress', 'not_started', 'not_started'))
+        for field, status in [('intake_html', 'completed'), ('report_html', 'in_progress'), ('closing_html', 'completed')]:
+            current = cases.summaries(1)[0]
+            value = CounselingCaseInput(student_id=1, title='수정', **{field: '본문'})
+            cases.save(value, new.id, field, expected=current, revision=1, status=status)
+            with self.assertRaises(ConflictError):
+                cases.save(value, new.id, field, expected=current, revision=1, status='not_started')
+        row = cases.summaries(1)[0]
+        self.assertEqual((row.status, row.intake, row.formulation, row.closing),
+                         ('intake', 'completed', 'in_progress', 'completed'))
+        self.assertEqual(CaseReportRepository(self.db, row).history('closing', 'legacy_html')[0].status, 'not_started')
+        with self.assertRaises(ConflictError):
+            cases.save(value, new.id, 'closing_html', expected=row, revision=1, status='not_started')
+        self.assertEqual(cases.summaries(1)[0], row)
+
+    def test_case_filter_selection_and_dirty_journal(self):
+        import asyncio
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        from nicegui import Client, ui
+        from maeumnarae.views.journals.counseling_view import CounselingView
+
+        async def immediate(callback, *args, **kwargs):
+            return callback(*args, **kwargs)
+
+        async def exercise():
+            client = Client(ui.page('/test-case-progress'))
+            try:
+                with client.content, patch('nicegui.ui.timer'), patch('nicegui.run.io_bound', immediate), \
+                        patch('nicegui.core.loop', asyncio.get_running_loop()):
+                    view = CounselingView(StudentRepository(self.db), CounselingRepository(self.db))
+                    view.load_logs = AsyncMock()
+                    view.build()
+                    view.selected = SimpleNamespace(id=1)
+                    await view.load_cases()
+                    self.assertEqual(view.selected_case.id, 2)
+                    view.case_filter.set_value('active')
+                    await asyncio.sleep(0)
+                    self.assertEqual(list(view.case_options), [1])
+                    self.assertEqual(view.case_select.value, 1)
+                    view.editor_fields = {'title': SimpleNamespace(value='미저장')}
+                    with patch('maeumnarae.views.journals.counseling_view.confirm_discard', return_value=False):
+                        view.case_filter.set_value('closed')
+                        await asyncio.sleep(0)
+                    self.assertEqual(view.case_filter.value, 'active')
+                    self.assertTrue(view.editor_dirty())
+                    view.clear_editor()
+                    view.case_filter.set_value('closed')
+                    await asyncio.sleep(0)
+                    self.assertEqual(list(view.case_options), [2])
+                    with patch('maeumnarae.views.journals.counseling_view.choose_state', return_value='active'):
+                        await view.change_state()
+                    self.assertEqual(view.case_filter.value, 'all')
+                    self.assertEqual(view.selected_case.id, 2)
+                    self.assertIn('진행 중', view.case_select.options[2])
+                    self.assertTrue(view.add.enabled)
+            finally:
+                client.delete()
+
+        for case in CaseRepository(self.db).summaries(1):
+            state = CaseStateInput(status='closed' if case.id == 2 else 'active', status_changed_on='2026-01-01')
+            CaseDataRepository(self.db, case).save_state(state)
+        asyncio.run(exercise())
+
+    def test_step2_transition_and_reopen(self):
+        from maeumnarae.views.journals.case_progress import transition
+
+        cases = CaseRepository(self.db)
+        tables = (*LEGACY_TABLES, 'case_reports', 'case_report_versions')
+        before = snapshot(self.db, tables)
+        for status in ('intake', 'active', 'paused', 'closed', 'follow_up', 'closed', 'active'):
+            current = cases.summaries(1)[-1]
+            value = transition(current, status)
+            self.repo.save_state(value, revision=current.revision)
+            with self.assertRaises(ConflictError):
+                self.repo.save_state(value, revision=current.revision)
+            row = cases.summaries(1)[-1]
+            self.assertEqual(row.status, status)
+            self.assertEqual(row.closed_on is not None, status in ('closed', 'follow_up'))
+        self.assertEqual(snapshot(self.db, tables), before)
 
     def test_state_crud_conflict_and_no_inference(self):
         before = snapshot(self.db)
@@ -504,7 +636,7 @@ class BackupTests(DatabaseTest):
                 before = snapshot(target, tables)
                 path = independent_backup.create(source, self.root / f'{kind}.mnbak', PASSWORD, kind=kind)
                 plan = files.prepare_restore(target, path, PASSWORD, expected_kind=kind)
-                self.assertEqual(plan.summary['schema_version'], 12)
+                self.assertEqual(plan.summary['schema_version'], 13)
                 self.assertEqual('보고서 이력' in plan.summary['counts'], kind != 'personal')
                 with plan.candidate.session() as con:
                     self.assertFalse(index_exists(con))
@@ -550,6 +682,29 @@ class BackupTests(DatabaseTest):
         self.assertTrue(checked['success'])
         self.assertEqual(checked['summary']['counts']['상담 목표'], 1)
         self.assertNotIn('summary', last_recovery_check(restored))
+
+    def test_v12_full_and_partial_preserve_status(self):
+        from maeumnarae.services.data_management import partial_backup_files
+
+        ddl = tuple(sql.replace("'active','paused','closed'", "'active','closed'") for sql in schema.SCHEMA)
+        with patch.multiple(schema, SCHEMA=ddl, SCHEMA_VERSION=12), patch.object(live, 'SCHEMA_VERSION', 12), \
+                patch.object(partial_backup, 'SCHEMA_VERSION', 12), patch.object(partial_backup_files, 'SCHEMA_VERSION', 12):
+            old = self.open('old', legacy=True)
+            seed(old)
+            populate(old, '원본표식')
+            before = snapshot(old, ('case_states', 'case_reports'))
+            path = files.create_local_backup(old, kind='counseling_school')
+            old.lock()
+        target = self.open()
+        for kind, source in [('full', old.path), ('counseling_school', path)]:
+            with self.subTest(kind=kind):
+                plan = files.prepare_restore(target, source, PASSWORD, expected_kind=kind)
+                try:
+                    self.assertEqual(plan.summary['schema_version'], 12)
+                    self.integrity(plan.candidate)
+                    self.assertEqual(snapshot(plan.candidate, before), before)
+                finally:
+                    plan.close()
 
     def test_v11_replaces_selected_scope_even_when_ids_match(self):
         from maeumnarae.services.data_management import partial_backup_files

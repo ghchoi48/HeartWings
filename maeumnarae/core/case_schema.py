@@ -1,4 +1,4 @@
-"""v12 사례 자료. 신규 DB와 기존 DB 업그레이드가 같은 DDL을 사용한다."""
+"""v13 사례 자료. 신규 DB와 기존 DB 업그레이드가 같은 DDL을 사용한다."""
 
 _CASE = 'case_id INTEGER NOT NULL REFERENCES counseling_cases(id) ON DELETE CASCADE'
 _KIND = "kind TEXT NOT NULL CHECK(kind IN ('intake','formulation','closing'))"
@@ -23,7 +23,7 @@ _SNAPSHOT = f"""{_REPORT}, html TEXT, {_STAMP},
 CASE_TABLES = {
     'case_states': f"""
         case_id INTEGER PRIMARY KEY REFERENCES counseling_cases(id) ON DELETE CASCADE,
-        status TEXT CHECK(status IN ('intake','active','closed','follow_up')),
+        status TEXT CHECK(status IN ('intake','active','paused','closed','follow_up')),
         status_changed_on TEXT, started_on TEXT, closed_on TEXT, {_STAMP},
         CHECK((status IS NULL)=(status_changed_on IS NULL)), CHECK(started_on<=closed_on)""",
     'case_reports': f"""
@@ -64,13 +64,26 @@ CASE_TABLES = {
 }
 
 
+def owner_guard(table):
+    return f"""CREATE TRIGGER {table}_owner BEFORE UPDATE OF case_id ON {table}
+                WHEN OLD.case_id IS NOT NEW.case_id
+                BEGIN SELECT RAISE(ABORT, 'Case cannot change'); END"""
+
+
+def migrate_case_states(connection):
+    """v12의 상태 CHECK만 확장한다. 기존 행과 수정 번호를 그대로 유지한다."""
+    connection.execute('ALTER TABLE case_states RENAME TO case_states_v12')
+    connection.execute(f"CREATE TABLE case_states ({CASE_TABLES['case_states']})")
+    connection.execute('INSERT INTO case_states SELECT * FROM case_states_v12')
+    connection.execute('DROP TABLE case_states_v12')
+    connection.execute(owner_guard('case_states'))
+
+
 def _guards():
     # 복원과 직접 SQL도 동일한 소유 관계를 지켜야 한다.
     for table in CASE_TABLES:
         if table != 'case_templates':
-            yield f"""CREATE TRIGGER {table}_owner BEFORE UPDATE OF case_id ON {table}
-                WHEN OLD.case_id IS NOT NEW.case_id
-                BEGIN SELECT RAISE(ABORT, 'Case cannot change'); END"""
+            yield owner_guard(table)
     for event in ('INSERT', 'UPDATE'):
         for table in ('case_goal_reviews', 'case_followups', 'case_evidence'):
             yield f"""CREATE TRIGGER {table}_journal_{event.lower()} BEFORE {event} ON {table}

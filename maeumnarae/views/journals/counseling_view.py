@@ -5,6 +5,10 @@ from datetime import date, datetime
 
 from maeumnarae.views.shared.scroll_card import scroll_card, shadow_scroll
 from maeumnarae.core.dates import KST
+from maeumnarae.core.case_models import CaseSummary, HTML_FIELDS
+from maeumnarae.repositories.journals.case_data_repo import CaseDataRepository
+from maeumnarae.repositories.journals.case_report_repo import CaseReportRepository
+from maeumnarae.views.journals.case_progress import DOCUMENTS, FILTERS, OPTION, SELECTED, case_label, choose_state, transition
 from maeumnarae.views.journals.journal_card import journal_card
 from maeumnarae.views.journals.journal_list import JournalList
 
@@ -22,7 +26,7 @@ from maeumnarae.views.shared.delete_action import delete_button
 from pydantic import ValidationError
 
 from maeumnarae.core.database import DatabaseError
-from maeumnarae.core.models import Counseling, CounselingInput, Student, CounselingCase, CounselingCaseInput, GUARDIAN_COUNSELING_AREAS
+from maeumnarae.core.models import Counseling, CounselingInput, Student, CounselingCaseInput, GUARDIAN_COUNSELING_AREAS
 from maeumnarae.repositories.journals.case_repo import CaseRepository
 from maeumnarae.repositories.journals.counseling_repo import CounselingRepository
 from maeumnarae.repositories.students.student_repo import StudentRepository
@@ -75,6 +79,8 @@ class CounselingView:
     log_name = '상담 일지'
 
     def set_case_actions_enabled(self, enabled: bool) -> None:
+        if self.case_filter is not None:
+            self.state_button.set_enabled(enabled)
         for button in (self.edit_case, self.intake_interview, self.closing_report):
             button.set_enabled(enabled)
 
@@ -84,9 +90,11 @@ class CounselingView:
         self.students = students
         self.counseling = counseling
         self.cases = CaseRepository(counseling.database)
-        self.selected_case: CounselingCase | None = None
+        self.selected_case: CaseSummary | None = None
         self.case_request = 0
-        self.case_options: dict[int, CounselingCase] = {}
+        self.case_filter = None
+        self.filter_value = 'all'
+        self.case_options: dict[int, CaseSummary] = {}
         self.on_saved = on_saved
         self.on_selected = on_selected
         self.selected: Student | None = None
@@ -144,7 +152,13 @@ class CounselingView:
                             self.add_case = ui.button('새 상담 사례', icon='create_new_folder',
                                                       on_click=lambda: self.open_case_editor(report_field='intake_html'))
                             self.add_case.disable()
+                    with ui.row().classes('w-full items-center justify-between gap-1'):
+                        self.case_filter = ui.toggle(FILTERS, value='all', on_change=self.filter_cases).props('dense no-caps')
+                        self.state_button = ui.button('상태 변경', icon='sync_alt', on_click=self.change_state).props('flat dense')
+                        self.state_button.disable()
                     self.case_select = ui.select({}, label='상담 사례', on_change=self.change_case).props('outlined').classes('w-full')
+                    self.case_select.add_slot('option', OPTION)
+                    self.case_select.add_slot('selected-item', SELECTED)
                     self.case_select.disable()
                     self.case_message = ui.label().classes('text-sm text-slate-500')
                     ui.separator()
@@ -174,6 +188,8 @@ class CounselingView:
         if not await self.confirm_editor_discard():
             return
         self.clear_editor()
+        if self.case_filter is not None:
+            self.set_filter('all')
         self.student_request += 1
         request = self.student_request
         self.selected = None
@@ -221,6 +237,7 @@ class CounselingView:
     async def after_log_deleted(self):
         self.clear_editor()
         await self.load_logs(self.logs.offset)
+        await self.refresh_summaries()
         if self.on_saved and self.selected:
             await self.on_saved(self.selected.id)
 
@@ -230,6 +247,9 @@ class CounselingView:
         if not await self.confirm_editor_discard():
             return
         self.clear_editor()
+        await self.load_counseling_options(preferred_id)
+
+    async def load_counseling_options(self, preferred_id=None):
         await self._load_case_options(
             preferred_id, loading='상담 사례를 불러오는 중입니다…',
             loaded='{count}개 사례 · 사례를 선택해 상담 일지를 확인하세요.',
@@ -251,26 +271,99 @@ class CounselingView:
         self.set_case_actions_enabled(False)
         self.case_message.text = loading
         try:
-            cases = await run.io_bound(self.cases.list, student_id)
+            loader = self.cases.summaries if self.case_filter is not None else self.cases.list
+            cases = await run.io_bound(loader, student_id)
         except DatabaseError as error:
             if request == self.case_request:
                 self.case_message.text = str(error)
             return
         if request != self.case_request:
             return
+        if self.case_filter is not None:
+            cases = self.filtered_cases(cases, preferred_id)
+            if self.filter_value != 'all':
+                empty = '선택한 상태의 사례가 없습니다.'
         self.case_options = {case.id: case for case in cases}
-        self.case_select.set_options({case.id: case.title for case in cases})
+        self.case_select.set_options({case.id: case_label(case) if isinstance(case, CaseSummary) else case.title
+                                      for case in cases})
         self.case_select.set_enabled(bool(cases))
         self.case_message.text = loaded.format(count=len(cases)) if cases else empty
         if cases:
             await self.select_case(self.case_options.get(previous_id, cases[0]))
+
+    def filtered_cases(self, cases: list[CaseSummary], preferred_id: int | None):
+        if self.filter_value == 'all':
+            return cases
+        # 새 사례, 재개한 사례, 캘린더에서 연 사례가 필터에 가려지지 않게 한다.
+        if any(c.id == preferred_id and c.status != self.filter_value for c in cases):
+            self.set_filter('all')
+            return cases
+        return [c for c in cases if c.status == self.filter_value]
+
+    def set_filter(self, value):
+        self.filter_value = value
+        self.case_filter.set_value(value)
+
+    async def filter_cases(self):
+        value = self.case_filter.value
+        if value == self.filter_value:
+            return
+        if not await self.confirm_editor_discard():
+            self.set_filter(self.filter_value)
+            return
+        self.set_filter(value)
+        self.clear_editor()
+        await self.load_counseling_options()
+
+    async def refresh_summaries(self):
+        """일지 편집과 첨부를 유지한 채 선택 목록만 갱신한다."""
+        case = self.selected_case
+        if not isinstance(case, CaseSummary):
+            return
+        self.case_request += 1
+        request = self.case_request
+        try:
+            cases = await run.io_bound(self.cases.summaries, case.student_id)
+        except DatabaseError as error:
+            if request == self.case_request:
+                self.case_message.text = str(error)
+            return
+        if request != self.case_request or self.selected_case != case:
+            return
+        current = next((c for c in cases if c.id == case.id and c.created_at == case.created_at), None)
+        if current is None:
+            self.case_message.text = '사례가 삭제되었습니다. 학생을 다시 선택하세요.'
+            return
+        self.selected_case = current
+        self.case_options = {c.id: c for c in self.filtered_cases(cases, current.id)}
+        self.case_select.set_options({key: case_label(c) for key, c in self.case_options.items()}, value=current.id)
+        self.case_message.text = f'{len(self.case_options)}개 사례 · 사례를 선택해 상담 일지를 확인하세요.'
+
+    async def change_state(self):
+        case = self.selected_case
+        if not case or self.report_open or self.editor_saving:
+            return
+        self.report_open = True
+        try:
+            status = await choose_state(case)
+            if not status or self.selected_case != case:
+                return
+            repo = CaseDataRepository(self.cases.database, case)
+            await run.io_bound(repo.save_state, transition(case, status), revision=case.revision)
+        except DatabaseError as error:
+            ui.notify(str(error), type='warning')
+        except ValueError:
+            ui.notify('사례 시작일과 종결일을 확인해 주세요.', type='warning')
+        finally:
+            self.report_open = False
+        await self.refresh_summaries()
 
     async def change_case(self) -> None:
         case = self.case_options.get(self.case_select.value)
         if case is not None and case != self.selected_case:
             await self.select_case(case)
 
-    async def select_case(self, case: CounselingCase) -> None:
+    async def select_case(self, case: CaseSummary) -> None:
         if self.selected is None or case.student_id != self.selected.id:
             return
         if not await self.confirm_editor_discard():
@@ -284,7 +377,7 @@ class CounselingView:
         self.add.enable()
         await self.load_logs()
 
-    async def open_case_editor(self, case: CounselingCase | None = None, report_field: str = 'report_html') -> None:
+    async def open_case_editor(self, case: CaseSummary | None = None, report_field: str = 'report_html') -> None:
         if self.report_open or self.editor_saving or self.selected is None:
             return
         if case is not None and case.student_id != self.selected.id:
@@ -298,25 +391,40 @@ class CounselingView:
         student = self.selected
         dialog = None
         try:
+            source = None
+            if case:
+                kind = next(k for k, field in HTML_FIELDS.items() if field == report_field)
+                try:
+                    source = await run.io_bound(CaseReportRepository(self.cases.database, case).get, kind, 'legacy_html')
+                except DatabaseError as error:
+                    ui.notify(str(error), type='warning')
+                    return
             with ui.context.client.content:
                 with ui.dialog().props('persistent') as dialog, ui.card().classes('w-full max-w-6xl p-6 gap-4'):
                     ui.label(report_name if case else f'새 상담 사례 · {report_name}').classes('text-2xl font-bold')
                     ui.label(student.name).classes('text-slate-500')
                     title = ui.input('사례명', value=case.title if case else '').props('outlined maxlength=200').classes('w-full')
-                    ui.label(report_name).classes('font-semibold')
-                    report = rich_text_editor(value=clean_html(getattr(case, report_field)) if case else '',
+                    with ui.row().classes('w-full items-center justify-between'):
+                        ui.label(report_name).classes('font-semibold')
+                        progress = ui.select(DOCUMENTS, label='작성 상태',
+                                             value=source.status if source else 'not_started').props('outlined dense').classes('w-36')
+                        if source and source.status is None:
+                            progress.props('placeholder=미지정')
+                    if report_field == 'closing_html':
+                        ui.label('보고서를 저장해도 사례는 종결되지 않습니다.').classes('text-sm')
+                    report = rich_text_editor(value=clean_html(source.html) if source else '',
                                        placeholder=placeholder).classes('w-full').props("""min-height=360px :toolbar='[["bold", "italic", "underline", "strike"], ["unordered", "ordered"], ["indent", "outdent"], ["link"], ["left", "center", "right"], ["undo", "redo"]]'""")
                     message = ui.label().classes('text-sm text-red-700')
                     with ui.row().classes('w-full justify-end'):
                         cancel_button = ui.button('취소').props('flat')
                         save_button = ui.button('사례 저장', icon='save')
-            original = (title.value, report.value)
+            original = (title.value, report.value, progress.value)
             saving = False
 
             async def cancel():
                 if saving:
                     return
-                if (title.value, report.value) != original:
+                if (title.value, report.value, progress.value) != original:
                     if not await confirm_discard():
                         return
                 dialog.submit(None)
@@ -327,21 +435,24 @@ class CounselingView:
                     return
                 try:
                     value = CounselingCaseInput(student_id=student.id, title=title.value,
-                                                **{report_field: clean_html(report.value or '')})
+                                                **{report_field: source.html if source and original[1] == report.value
+                                                   else clean_html(report.value or '')})
                 except (ValueError, TypeError):
                     message.text = '사례명(1~200자)과 보고서 길이(최대 200,000자)를 확인해 주세요.'
                     return
                 saving = True
-                for field in (title, report, save_button, cancel_button):
+                for field in (title, report, progress, save_button, cancel_button):
                     field.disable()
                 try:
-                    saved = await run.io_bound(self.cases.save, value, case.id if case else None, report_field)
+                    saved = await run.io_bound(self.cases.save, value, case.id if case else None, report_field,
+                                               status=progress.value, expected=case, register=case is None,
+                                               revision=source.revision if source else None)
                     dialog.submit(saved)
                 except DatabaseError as error:
                     message.text = str(error)
                 finally:
                     saving = False
-                    for field in (title, report, save_button, cancel_button):
+                    for field in (title, report, progress, save_button, cancel_button):
                         field.enable()
 
             cancel_button.on_click(cancel)
@@ -351,7 +462,10 @@ class CounselingView:
             if saved:
                 ui.notify(f'상담 사례와 {report_name} 내용을 저장했습니다.', type='positive')
                 if self.selected and self.selected.id == student.id:
-                    await self.load_cases(preferred_id=saved.id)
+                    if case:
+                        await self.refresh_summaries()
+                    else:
+                        await self.load_cases(preferred_id=saved.id)
         finally:
             self.report_open = False
             if dialog is not None and not dialog.is_deleted:
@@ -442,6 +556,7 @@ class CounselingView:
                 message.text = ''
                 ui.notify(f'{self.log_name}를 저장했습니다.', type='positive')
                 await self.load_logs()
+                await self.refresh_summaries()
                 if self.on_saved:
                     await self.on_saved(student.id)
             finally:
@@ -456,6 +571,8 @@ class CounselingView:
         if not await self.confirm_editor_discard():
             return
         self.clear_editor()
+        if self.case_filter is not None:
+            self.set_filter('all')
         self.student_request += 1
         # 조회에 실패하면 기존 페이지를 유지하고, 성공하면 load_cases에서 초기화한다.
         request = self.student_request

@@ -1,0 +1,272 @@
+"""항목식 보고서의 작성 당시 서식과 값. 화면·저장·검색·복원에서 공유한다."""
+
+from datetime import date
+from typing import Annotated, Literal
+
+from pydantic import (
+    AfterValidator, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StringConstraints, model_validator,
+)
+
+from maeumnarae.core.models import InputModel
+from maeumnarae.core.rich_text import clean_html, editor_text
+
+MAX_JSON_BYTES = 1024 * 1024
+MAX_TEXT = 200000
+ReportKind = Literal['intake', 'formulation', 'closing']
+Identifier = Annotated[str, StringConstraints(pattern=r'^[a-zA-Z0-9_.:-]{1,100}$', strip_whitespace=False)]
+Positive = Annotated[int, Field(strict=True, gt=0, le=2**63 - 1)]
+VersionOne = Annotated[int, Field(strict=True, ge=1, le=1)]
+Text = Annotated[str, StringConstraints(strip_whitespace=False, max_length=MAX_TEXT)]
+Label = Annotated[str, StringConstraints(min_length=1, max_length=200)]
+Value = Text | StrictInt | StrictFloat | StrictBool | tuple[Text, ...] | tuple[dict[Identifier, Text], ...] | None
+FieldType = Literal['text', 'multiline', 'rich_text', 'single', 'multiple', 'checkbox',
+                    'date', 'number', 'scale', 'list', 'table', 'linked']
+
+
+class NamedItem(InputModel):
+    """선택지와 표 열은 표시 문구 대신 ID로 값을 연결한다."""
+    id: Identifier
+    label: Label
+
+
+class ShowWhen(InputModel):
+    field_id: Identifier
+    equals: Identifier | StrictBool
+
+
+class FormField(NamedItem):
+    model_config = ConfigDict(allow_inf_nan=False)
+    type: FieldType
+    hint: str = Field(default='', max_length=1000)
+    order: StrictInt = 0
+    required: StrictBool = False
+    searchable: StrictBool = False
+    default: Value = None
+    show_when: ShowWhen | None = None
+    choices: tuple[NamedItem, ...] = Field(default=(), max_length=200)
+    columns: tuple[NamedItem, ...] = Field(default=(), max_length=200)
+    max_length: int = Field(default=MAX_TEXT, strict=True, gt=0, le=MAX_TEXT)
+    minimum: StrictInt | None = None
+    maximum: StrictInt | None = None
+
+    @model_validator(mode='after')
+    def check_spec(self):
+        if bool(self.choices) != (self.type in ('single', 'multiple')):
+            raise ValueError('선택 항목에만 선택지를 지정하세요.')
+        if bool(self.columns) != (self.type == 'table'):
+            raise ValueError('표에는 열 정의가 필요합니다.')
+        for items in (self.choices, self.columns):
+            if len({item.id for item in items}) != len(items):
+                raise ValueError('선택지 또는 표 열의 ID가 중복됩니다.')
+        if self.type == 'scale' and (self.minimum is None or self.maximum is None):
+            raise ValueError('척도의 최솟값과 최댓값을 지정하세요.')
+        if self.minimum is not None or self.maximum is not None:
+            if self.type not in ('scale', 'number'):
+                raise ValueError('숫자와 척도에만 범위를 지정하세요.')
+            if self.minimum is not None and self.maximum is not None and self.minimum > self.maximum:
+                raise ValueError('허용 범위를 확인하세요.')
+        if self.type == 'linked' and self.default is not None:
+            raise ValueError('연동 정보는 문서를 만들 때 지정하세요.')
+        self.check(self.default)
+        return self
+
+    @property
+    def options(self):
+        return {choice.id: choice.label for choice in self.choices}
+
+    def check(self, value: Value):
+        """미입력과 필수 검사는 분리한다. 숨은 값도 형식과 길이 검사를 거친다."""
+        if value is None:
+            return
+        if self.type in ('text', 'multiline', 'rich_text', 'linked'):
+            valid = isinstance(value, str) and len(value) <= self.max_length
+            if valid and self.type == 'text':
+                valid = '\r' not in value and '\n' not in value
+        elif self.type == 'date':
+            try:
+                valid = isinstance(value, str) and (not value or date.fromisoformat(value).isoformat() == value)
+            except ValueError:
+                valid = False
+        elif self.type == 'checkbox':
+            valid = type(value) is bool
+        elif self.type in ('number', 'scale'):
+            valid = type(value) is int or (self.type == 'number' and type(value) is float)
+            valid = valid and (self.minimum is None or value >= self.minimum)
+            valid = valid and (self.maximum is None or value <= self.maximum)
+        elif self.type == 'single':
+            valid = isinstance(value, str) and value in self.options
+        elif self.type == 'multiple':
+            valid = (isinstance(value, tuple) and all(isinstance(v, str) for v in value)
+                     and len(set(value)) == len(value) and set(value) <= self.options.keys())
+        elif self.type == 'list':
+            valid = isinstance(value, tuple) and all(isinstance(v, str) and len(v) <= self.max_length for v in value)
+        else:
+            columns = {column.id for column in self.columns}
+            valid = isinstance(value, tuple) and all(
+                isinstance(row, dict) and row.keys() <= columns
+                and all(len(cell) <= self.max_length for cell in row.values()) for row in value)
+        if not valid:
+            raise ValueError('보고서 항목의 형식, 길이 또는 허용 값을 확인하세요.')
+
+    def texts(self, value: Value):
+        """값을 작성 당시 표시 의미로 풀어 쓴다. 안내·제목·링크 주소는 포함하지 않는다."""
+        if value is None:
+            return
+        if self.type == 'rich_text':
+            yield editor_text(value)
+        elif self.type == 'single':
+            yield self.options[value]
+        elif self.type == 'multiple':
+            options = self.options
+            for key in value:
+                yield options[key]
+        elif self.type == 'checkbox':
+            yield '예' if value else '아니요'
+        elif self.type == 'list':
+            yield from value
+        elif self.type == 'table':
+            for row in value:
+                for column in self.columns:
+                    yield row.get(column.id, '')
+        else:
+            yield str(value)
+
+    def empty(self, value: Value):
+        return not any(text.strip() for text in self.texts(value))
+
+
+class ReportSection(InputModel):
+    id: Identifier
+    title: Label
+    order: StrictInt = 0
+    fields: tuple[FormField, ...] = Field(min_length=1, max_length=200)
+
+
+def _ordered(items):
+    # 같은 순서 값은 선언 순서를 유지한다.
+    return tuple(sorted(items, key=lambda item: item.order))
+
+
+def _check_sections(sections):
+    if len({s.id for s in sections}) != len(sections):
+        raise ValueError('섹션 ID가 중복됩니다.')
+    fields = [f for s in sections for f in s.fields]
+    if len(fields) > 200 or len({f.id for f in fields}) != len(fields):
+        raise ValueError('항목은 중복 없는 ID로 200개까지 지정하세요.')
+    # 앞서 선언한 선택 항목만 참조하면 순환이 없다. 출력 순서와는 독립적이다.
+    previous = {}
+    for field in fields:
+        if rule := field.show_when:
+            source = previous.get(rule.field_id)
+            if not source or not (
+                (source.type == 'checkbox' and type(rule.equals) is bool)
+                or (source.type in ('single', 'multiple') and rule.equals in source.options)
+            ):
+                raise ValueError('표시 조건의 기준 항목과 선택값을 확인하세요.')
+        previous[field.id] = field
+    return sections
+
+
+Sections = Annotated[tuple[ReportSection, ...], Field(min_length=1, max_length=200), AfterValidator(_check_sections)]
+
+
+class ReportForm(InputModel):
+    template_id: Identifier
+    template_version: Positive
+    name: Label
+    kind: ReportKind
+    layout_version: VersionOne = 1
+    sections: Sections
+
+    def fields(self):
+        for section in self.sections:
+            yield from section.fields
+
+    def visible_ids(self, values):
+        visible = set()
+        for field in self.fields():
+            if rule := field.show_when:
+                source = values.get(rule.field_id)
+                if rule.field_id not in visible or source is None:
+                    continue
+                if isinstance(source, (tuple, list)):
+                    if rule.equals not in source:
+                        continue
+                elif source != rule.equals:
+                    continue
+            visible.add(field.id)
+        return visible
+
+    def ordered(self):
+        for section in _ordered(self.sections):
+            yield section, _ordered(section.fields)
+
+
+def _length(value):
+    if isinstance(value, str):
+        return len(value)
+    if isinstance(value, tuple):
+        return sum(len(v) if isinstance(v, str) else sum(map(len, v.values())) for v in value)
+    return 0
+
+
+class FormData(InputModel):
+    """기본값과 연동 값은 처음 한 번만 복사한다. 읽을 때는 저장된 정의와 값만 사용한다."""
+    model_config = ConfigDict(str_strip_whitespace=False, allow_inf_nan=False)
+    definition: ReportForm
+    values: dict[Identifier, Value]
+
+    @classmethod
+    def new(cls, form: ReportForm, *, linked: dict[str, str] | None = None):
+        linked = linked or {}
+        if linked.keys() - {f.id for f in form.fields() if f.type == 'linked'}:
+            raise ValueError('지정할 수 없는 연동 항목입니다.')
+        defaults = {f.id: clean_html(f.default) if f.type == 'rich_text' else f.default
+                    for f in form.fields() if f.default is not None}
+        return cls(definition=form, values={**defaults, **linked})
+
+    @model_validator(mode='after')
+    def validate_values(self):
+        fields = {field.id: field for field in self.definition.fields()}
+        if self.values.keys() - fields.keys():
+            raise ValueError('서식에 없는 보고서 항목입니다.')
+        if sum(map(_length, self.values.values())) > MAX_TEXT:
+            raise ValueError('보고서 본문은 20만 자까지 저장할 수 있습니다.')
+        for key, value in self.values.items():
+            fields[key].check(value)
+        # 빈 행도 표시할 때 입력 요소가 생긴다. 희소한 표의 모든 빈 열까지 센다.
+        cells = sum(len(value) * (len(fields[key].columns) or 1)
+                    for key, value in self.values.items() if isinstance(value, tuple))
+        if cells > 10000:
+            raise ValueError('보고서의 반복 항목과 표 셀이 너무 많습니다.')
+        if len(self.model_dump_json().encode()) > MAX_JSON_BYTES:
+            raise ValueError('보고서 데이터 크기가 너무 큽니다.')
+        return self
+
+    def updated(self, changes):
+        fields = {field.id: field for field in self.definition.fields()}
+        if any(key not in fields or fields[key].type == 'linked' for key in changes):
+            raise ValueError('편집할 수 없는 항목입니다.')
+        values = dict(self.values)
+        for key, value in changes.items():
+            if fields[key].type == 'rich_text' and isinstance(value, str):
+                fields[key].check(value)
+                value = clean_html(value)
+            values[key] = value
+        return FormData(definition=self.definition, values=values)
+
+    def visible_sections(self):
+        visible = self.definition.visible_ids(self.values)
+        for section, fields in self.definition.ordered():
+            if shown := tuple(f for f in fields if f.id in visible):
+                yield section, shown
+
+    def missing(self):
+        return tuple(f.id for _, fields in self.visible_sections() for f in fields
+                     if f.required and f.empty(self.values.get(f.id)))
+
+    def texts(self, *, searchable_only=False):
+        for _, fields in self.visible_sections():
+            for field in fields:
+                if not searchable_only or field.searchable:
+                    yield from field.texts(self.values.get(field.id))

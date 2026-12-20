@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from datetime import datetime
 
 from maeumnarae.core.case_models import (
-    CaseEvidence, CaseEvidenceInput, CaseGoal, CaseGoalInput, CaseState, CaseStateInput,
+    CaseEvidence, CaseEvidenceInput, CaseGoal, CaseGoalInput, CaseState, CaseStateInput, CaseSummary,
     Followup, FollowupInput, GoalCriteria, GoalReview, GoalReviewInput, case_record,
 )
 from maeumnarae.core.database import ConflictError, Database, NotFoundError
@@ -30,7 +30,7 @@ def require_change(cursor):
 
 
 class CaseScope:
-    def __init__(self, database: Database, case: CounselingCase):
+    def __init__(self, database: Database, case: CounselingCase | CaseSummary):
         self.database = database
         self.student_id = case.student_id
         self.case_id = case.id
@@ -136,6 +136,9 @@ class CaseDataRepository(CaseScope):
             if table != 'case_states' and record_id is not None:
                 keys['id'] = record_id
             if not revision and record_id is None:
+                if table == 'case_states' and con.execute(
+                        'SELECT 1 FROM case_states WHERE case_id=?', (self.case_id,)).fetchone():
+                    raise ConflictError('사례 상태가 변경되었습니다. 다시 열어 주세요.')
                 new_id = insert(con, table, dict(**keys, **data, **stamp(con), revision=1))
                 if table != 'case_states':
                     keys['id'] = new_id

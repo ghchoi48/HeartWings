@@ -4,17 +4,17 @@ import json
 from datetime import date, datetime
 from typing import Annotated, Literal
 
-from pydantic import ConfigDict, Field, StrictBool, StrictInt, StringConstraints, model_validator
+from pydantic import ConfigDict, Field, StrictBool, StrictInt, TypeAdapter, model_validator
 
 from maeumnarae.core.models import AuthoredRecord, InputModel
+from maeumnarae.core.report_forms import (
+    MAX_JSON_BYTES, FormData, Identifier, Positive, ReportForm, ReportKind, Sections, Text, VersionOne,
+)
+from maeumnarae.core.rich_text import editor_text
 
-ReportKind = Literal['intake', 'formulation', 'closing']
+ReportStatus = Literal['not_started', 'in_progress', 'completed']
 ReportFormat = Literal['legacy_html', 'structured']
-Identifier = Annotated[str, StringConstraints(pattern=r'^[a-zA-Z0-9_.:-]{1,100}$', strip_whitespace=False)]
-Positive = Annotated[int, Field(strict=True, gt=0, le=2**63 - 1)]
-Text = Annotated[str, StringConstraints(strip_whitespace=False, max_length=200000)]
 HTML_FIELDS = {'intake': 'intake_html', 'formulation': 'report_html', 'closing': 'closing_html'}
-MAX_JSON_BYTES = 1024 * 1024
 
 
 class CaseStamp(AuthoredRecord):
@@ -25,7 +25,7 @@ class CaseStamp(AuthoredRecord):
 
 
 class CaseStateInput(InputModel):
-    status: Literal['intake', 'active', 'closed', 'follow_up'] | None = None
+    status: Literal['intake', 'active', 'paused', 'closed', 'follow_up'] | None = None
     status_changed_on: date | None = None
     started_on: date | None = None
     closed_on: date | None = None
@@ -39,6 +39,21 @@ class CaseStateInput(InputModel):
         return self
 
 
+class CaseSummary(CaseStateInput):
+    id: Positive
+    student_id: Positive
+    title: str
+    created_at: datetime
+    updated_at: datetime
+    revision: int
+    intake: ReportStatus | None
+    formulation: ReportStatus | None
+    closing: ReportStatus | None
+    completed_count: int
+    last_completed: datetime | None
+    scheduled_count: int
+
+
 class CaseState(CaseStateInput, CaseStamp):
     pass
 
@@ -50,8 +65,11 @@ class ReportField(InputModel):
     searchable: StrictBool = False
 
 
+FlatFields = Annotated[tuple[ReportField, ...], Field(max_length=200)]
+
+
 class ReportDefinition(InputModel):
-    definition: tuple[ReportField, ...] = Field(max_length=200)
+    definition: FlatFields
 
     @model_validator(mode='after')
     def unique_fields(self):
@@ -61,7 +79,7 @@ class ReportDefinition(InputModel):
 
 
 class ReportData(ReportDefinition):
-    """v1은 표시 순서대로 저장한 항목 정의와 ID별 값만 허용한다."""
+    """1단계의 평면 서식. 입력 유형을 추정하거나 새 정의로 덮어쓰지 않는다."""
     model_config = ConfigDict(str_strip_whitespace=False, allow_inf_nan=False)
     values: dict[Identifier, Text | tuple[Text, ...] | StrictInt | StrictBool | None]
 
@@ -86,15 +104,31 @@ class ReportData(ReportDefinition):
                 yield from value
 
 
+ReportBody = ReportData | FormData
+REPORT_BODY = TypeAdapter(ReportBody)
+
+
+def report_search_text(content: ReportBody | str) -> str:
+    if isinstance(content, str):
+        return editor_text(content)
+    return '\n'.join(text for text in content.texts(searchable_only=True) if text.strip())
+
+
 class CaseReportInput(InputModel):
     kind: ReportKind
     format: ReportFormat
-    status: Literal['not_started', 'in_progress', 'completed'] | None = None
+    status: ReportStatus | None = None
     template_id: Identifier | None = None
     template_version: Positive | None = None
-    schema_version: Literal[1] | None = None
-    data: ReportData | None = None
+    schema_version: VersionOne | None = None
+    data: ReportBody | None = None
     html: Text | None = None
+
+    @classmethod
+    def from_form(cls, data: FormData, *, status: ReportStatus | None = None):
+        form = data.definition
+        return cls(kind=form.kind, format='structured', status=status, schema_version=1,
+                   template_id=form.template_id, template_version=form.template_version, data=data)
 
     @model_validator(mode='after')
     def check_source(self):
@@ -104,6 +138,12 @@ class CaseReportInput(InputModel):
                 raise ValueError('기존 자유서식은 HTML 원문만 사용합니다.')
         elif self.html is not None or any(v is None for v in fields):
             raise ValueError('항목별 보고서의 서식과 버전, 내용을 확인하세요.')
+        elif isinstance(self.data, FormData):
+            form = self.data.definition
+            if (self.kind, self.template_id, self.template_version) != (form.kind, form.template_id, form.template_version):
+                raise ValueError('보고서 종류 또는 서식 버전이 원본과 다릅니다.')
+            if self.status == 'completed' and self.data.missing():
+                raise ValueError('작성 완료 전에 필수 항목을 입력하세요.')
         return self
 
 
@@ -117,16 +157,21 @@ class ReportDraft(CaseReport):
 
 
 class CaseTemplateInput(ReportDefinition):
+    definition: FlatFields | Sections
     template_id: Identifier
     kind: ReportKind
     name: str = Field(min_length=1, max_length=200)
-    schema_version: Literal[1] = 1
+    schema_version: VersionOne = 1
 
 
 class CaseTemplate(CaseTemplateInput, AuthoredRecord):
     template_version: Positive
     created_at: datetime
     updated_at: datetime
+
+    def form(self) -> ReportForm:
+        return ReportForm(template_id=self.template_id, template_version=self.template_version,
+                          kind=self.kind, name=self.name, sections=self.definition)
 
 
 class GoalCriteria(InputModel):

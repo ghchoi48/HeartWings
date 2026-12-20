@@ -1,0 +1,72 @@
+"""저장된 정의와 현재 표시값만 사용하는 사례 문서 출력."""
+
+from html import escape
+
+from maeumnarae.core.case_models import ReportBody, ReportData
+from maeumnarae.core.report_forms import FormField, Value
+from maeumnarae.core.rich_text import clean_html
+
+
+def _plain(text: str) -> str:
+    return escape(text).replace('\r\n', '\n').replace('\r', '\n').replace('\n', '<br>')
+
+
+def _list(items) -> str:
+    return '<ul>' + ''.join(f'<li>{_plain(item)}</li>' for item in items if item.strip()) + '</ul>'
+
+
+def _field_html(field: FormField, value: Value) -> str:
+    if field.type == 'rich_text':
+        return clean_html(value)
+    if field.type in ('list', 'multiple'):
+        return _list(field.texts(value))
+    if field.type == 'table':
+        header = ''.join(f'<th>{escape(c.label)}</th>' for c in field.columns)
+        rows = []
+        for row in value:
+            cells = ''.join(f'<td>{_plain(row.get(c.id, ""))}</td>' for c in field.columns)
+            rows.append(f'<tr>{cells}</tr>')
+        return f'<table><thead><tr>{header}</tr></thead><tbody>{"".join(rows)}</tbody></table>'
+    if field.type == 'scale':
+        return f'{value} ({field.minimum}~{field.maximum})'
+    return _plain(next(field.texts(value)))
+
+
+def _flat_html(data: ReportData, show_empty: bool) -> str:
+    result = []
+    for field in data.definition:
+        value = data.values.get(field.id)
+        if value is None or value == '' or value == ():
+            if not show_empty:
+                continue
+            body = '미입력'
+        elif isinstance(value, tuple):
+            body = _list(value)
+        elif type(value) is bool:
+            body = '예' if value else '아니요'
+        else:
+            body = _plain(str(value))
+        result.append(f'<h3>{escape(field.label)}</h3><div>{body}</div>')
+    return ''.join(result)
+
+
+def render_html(content: ReportBody | str, *, show_empty=False) -> str:
+    if isinstance(content, str):
+        return clean_html(content)
+    if isinstance(content, ReportData):
+        return _flat_html(content, show_empty)
+    result = [f'<h1>{escape(content.definition.name)}</h1>']
+    for section, fields in content.visible_sections():
+        parts = []
+        for field in fields:
+            value = content.values.get(field.id)
+            if field.empty(value):
+                if not show_empty:
+                    continue
+                body = '미입력'
+            else:
+                body = _field_html(field, value)
+            parts.append(f'<h3>{escape(field.label)}</h3><div>{body}</div>')
+        if parts:
+            result.append(f'<section><h2>{escape(section.title)}</h2>{"".join(parts)}</section>')
+    return ''.join(result)

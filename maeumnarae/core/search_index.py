@@ -7,7 +7,7 @@ from unicodedata import normalize
 
 import nh3
 
-from maeumnarae.core.case_models import ReportData, decode_json
+from maeumnarae.core.case_models import REPORT_BODY, decode_json, report_search_text
 
 
 SCOPES = {
@@ -99,10 +99,10 @@ def _rich_text(value, content_format):
 
 def _report_text(encoded):
     try:
-        data = ReportData.model_validate(decode_json(encoded))
+        data = REPORT_BODY.validate_python(decode_json(encoded))
+        return report_search_text(data)
     except (ValueError, TypeError, RecursionError):
         return ''
-    return ' '.join(data.texts(searchable_only=True))
 
 
 def register_search_functions(connection):
