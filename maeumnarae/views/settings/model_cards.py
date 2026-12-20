@@ -63,13 +63,13 @@ class ModelCards:
                 ui.label(title).classes('text-lg font-bold text-slate-800')
                 ui.label(subtitle).classes('text-xs text-slate-500')
 
-                async def delete():
-                    await remove(model)
+                if installed:
+                    async def delete():
+                        await remove(model)
 
-                delete_button = ui.button('모델 삭제', icon='delete_outline', color='negative',
-                                          on_click=delete).props('flat dense').classes('ml-auto shrink-0')
-                # 검증에 실패한 설치 파일도 정리할 수 있어야 한다.
-                delete_button.set_enabled(idle)
+                    delete_button = ui.button('모델 삭제', icon='delete_outline', color='negative',
+                                              on_click=delete).props('flat dense').classes('ml-auto shrink-0')
+                    delete_button.set_enabled(idle)
             ui.label(description).classes('text-sm text-slate-600')
             with ui.row().classes('items-center gap-2 text-sm text-slate-500'):
                 ui.icon('storage', size='18px')

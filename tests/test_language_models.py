@@ -492,8 +492,11 @@ class EditorTests(IsolatedAsyncioTestCase):
                  if isinstance(e, ui.expansion) and e.text == '언어 모델(LLM)').open()
             for action in ('설치하고 사용', '다시 시도'):
                 button = await gemma_button(action)
+                self.assertFalse(any(isinstance(e, ui.button) and e.text == '모델 삭제'
+                                     for e in button.parent_slot.parent.descendants()))
                 UserInteraction(SimpleNamespace(client=self.client), {button}, action).click()
             self.assertFalse((await gemma_button('사용 중')).enabled)
+            self.assertTrue((await gemma_button('모델 삭제')).enabled)
             self.assertEqual([call.args[0] for call in install.call_args_list], [models.GEMMA.name] * 2)
             self.assertIn('app-primary-soft', (await gemma_button('사용 중')).parent_slot.parent.classes)
 
