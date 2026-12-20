@@ -153,7 +153,7 @@ def build_ai_settings() -> None:
         @ui.refreshable
         def models():
             cards = ModelCards(active, ready, checking, busy, failed)
-            with cards.grid(MODEL_CHOICES.get(active, '—')):
+            with cards.grid():
                 for model, (subtitle, size, description) in _MODEL_DETAILS.items():
                     if model in LEGACY_MODELS and not ready.get(model):
                         continue
@@ -173,7 +173,7 @@ def build_ai_settings() -> None:
                     ui.label('Vulkan 가속에는 호환 그래픽 드라이버가 필요합니다. 그래픽 드라이버에는 제조사의 이용 조건이 적용됩니다.')
                     ui.link('ONNX Runtime WebGPU 실행 모듈 안내',
                             'https://onnxruntime.ai/docs/execution-providers/WebGPU-ExecutionProvider.html', new_tab=True)
-                if active not in LEGACY_MODELS:
+                if cards.selected and active not in LEGACY_MODELS:
                     async def repair():
                         await use_model(active, repair=True)
 

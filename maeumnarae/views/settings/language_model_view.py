@@ -15,9 +15,10 @@ from maeumnarae.views.shared.settings_card import settings_card
 
 # 설치 파일을 교체할 공간까지 고려해 모델 크기의 약 두 배를 권장한다.
 _DETAILS = {
-    models.FAST.name: ('처리 속도 우선', '짧은 질문에 답하거나 간단한 메모를 정리할 때 적합합니다.', 8, 5),
-    models.QUALITY.name: ('처리 품질 우선', '여러 발언을 종합해 일지로 정리할 때 권장합니다. 처리 시간이 더 걸립니다.', 16, 10),
-    models.GEMMA.name: ('Google', '질문에 답하거나 상담 메모와 축어록을 바탕으로 일지 초안을 작성합니다.', 8, 6),
+    models.FAST.name: ('중국 Alibaba, 처리 속도 우선', '짧은 질문에 답하거나 간단한 메모를 정리할 때 적합합니다.', 8, 5),
+    models.QUALITY.name: ('중국 Alibaba, 처리 품질 우선', '여러 발언을 종합해 일지로 정리할 때 권장합니다. 처리 시간이 더 걸립니다.', 16, 10),
+    models.GEMMA.name: ('미국 Google, 처리 속도 우선', '질문에 답하거나 상담 메모와 축어록을 바탕으로 일지 초안을 작성합니다.', 8, 6),
+    models.GEMMA_E4B.name: ('미국 Google, 처리 품질 우선', '채팅과 일지 초안 작성에 사용할 수 있으며 E2B보다 메모리가 더 필요합니다.', 16, 10),
 }
 
 
@@ -138,7 +139,7 @@ def build_language_settings():
                 ui.label('언어 모델 확인 중…').classes('text-sm text-slate-600')
                 return
             cards = ModelCards(active, ready, checking, busy, failed)
-            with cards.grid(active):
+            with cards.grid():
                 for name, model in models.MODELS.items():
                     subtitle, description, ram, disk = _DETAILS[name]
                     cards.card(name, name, subtitle, f'약 {model.size / 1e9:.2f}GB', description,
@@ -148,10 +149,11 @@ def build_language_settings():
             ui.label('위 사양은 여유 있는 사용을 위한 추정 권장 기준입니다. 긴 기록을 정리하거나 여러 프로그램을 함께 사용할 때는 '
                      '더 많은 메모리가 필요할 수 있습니다.').classes('text-xs text-slate-500')
             with model_information():
-                ui.label('Qwen3는 Qwen이, Gemma 4 E2B는 ggml-org가 배포하는 GGUF 파일을 사용합니다. '
+                ui.label('Qwen3는 Qwen이, Gemma 4 E2B와 E4B는 ggml-org가 배포하는 GGUF 파일을 사용합니다. '
                          '설치할 때 Apache 2.0 라이선스도 함께 받습니다.')
                 ui.label('GPU 가속에는 호환되는 실행 모듈과 그래픽 드라이버가 필요합니다. 사용 가능한 메모리가 부족하면 CPU를 선택하세요.')
-                repair_button(lambda: change(active), enabled=not checking and busy is None)
+                if cards.selected:
+                    repair_button(lambda: change(active), enabled=not checking and busy is None)
                 with ui.column().classes('gap-2'):
                     for model in models.MODELS.values():
                         ui.link(f'{model.name} {model.quantization} 배포처 및 라이선스',
@@ -263,9 +265,9 @@ class _Chat:
                      ).classes('text-xs text-slate-500')
 
     def set_model(self, name, installed, checking):
-        self.model.text = name
+        self.model.text = name if installed else ('확인 중…' if checking else '선택한 모델 없음')
         self.available = installed and not checking
-        self.guide.text = ('언어 모델 확인 중…' if checking else '위의 언어 모델 카드에서 먼저 모델을 설치해 주세요.'
+        self.guide.text = ('언어 모델 확인 중…' if checking else '위의 언어 모델 카드에서 사용할 모델을 선택해 주세요.'
                            if not installed else '직접 질문하거나 아래 예시를 눌러 시작하세요.')
         self.controls()
 

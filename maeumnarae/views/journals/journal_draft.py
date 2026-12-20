@@ -59,6 +59,8 @@ async def _review(editor, kind, record, title):
     if not body and not transcripts:
         raise LanguageModelError('본문을 입력하거나 이 일지에 축어록을 연결해 주세요.')
     model = selected_model()
+    if model is None:
+        raise LanguageModelError('설정 > AI > 언어 모델(LLM)에서 사용할 모델을 선택해 주세요.')
     sources = [f'본문 {len(body):,}자'] if body else []
     if transcripts:
         sources.append(f'연결된 축어록 {len(transcripts)}건')

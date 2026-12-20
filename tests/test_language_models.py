@@ -108,17 +108,19 @@ class InstallationTests(TestCase):
         self.assertEqual(runtime.Llama.call_count, 3)
 
     def test_model_sources_and_license_notices(self):
-        self.assertEqual(set(models.MODELS), {'Qwen3-4B', 'Qwen3-8B', 'Gemma 4 E2B'})
+        self.assertEqual(set(models.MODELS), {'Qwen3-4B', 'Qwen3-8B', 'Gemma 4 E2B', 'Gemma 4 E4B'})
+        self.assertEqual(models.GEMMA_E4B.filename, 'gemma-4-E4B-it-Q4_0.gguf')
         self.assertEqual(models.GEMMA.filename, 'gemma-4-E2B-it-Q4_0.gguf')
         self.assertLess(models.FAST.size, models.QUALITY.size)
         for model in models.MODELS.values():
             self.assertRegex(model.revision, r'^[a-f0-9]{40}$')
             self.assertEqual(set(model.files), {'LICENSE', model.filename})
             for filename, (url, size, digest) in model.files.items():
-                if model == models.GEMMA and filename == 'LICENSE':
+                if model in (models.GEMMA, models.GEMMA_E4B) and filename == 'LICENSE':
                     self.assertEqual(url, 'https://www.apache.org/licenses/LICENSE-2.0.txt')
                 else:
-                    repo = 'ggml-org/gemma-4-E2B-it-GGUF' if model == models.GEMMA else f'Qwen/{model.name}-GGUF'
+                    repo = (f'ggml-org/gemma-4-{model.name.split()[-1]}-it-GGUF'
+                            if model.name.startswith('Gemma') else f'Qwen/{model.name}-GGUF')
                     self.assertEqual(url, f'https://huggingface.co/{repo}/resolve/{model.revision}/{filename}')
                 self.assertGreater(size, 0)
                 self.assertRegex(digest, r'^[0-9a-f]{64}$')
@@ -143,7 +145,7 @@ class InstallationTests(TestCase):
         self.enterContext(patch.object(models, 'download_client',
                                        side_effect=lambda **_: httpx.Client(transport=httpx.MockTransport(respond))))
         fast, quality = models.FAST.name, models.QUALITY.name
-        self.assertEqual(models.selected_model(), fast)
+        self.assertIsNone(models.selected_model())
         models.install_and_select(quality)
         self.assertEqual(models.selected_model(), quality)
         corrupt = True
@@ -155,6 +157,8 @@ class InstallationTests(TestCase):
         models.install_and_select(fast)
         models.install_and_select(models.GEMMA.name)
         self.assertEqual(models.selected_model(), models.GEMMA.name)
+        models.install_and_select(models.GEMMA_E4B.name)
+        self.assertEqual(models.selected_model(), models.GEMMA_E4B.name)
         requests.clear()
         models.install_and_select(quality)
         self.assertTrue(all(models.installed_models().values()))
@@ -166,7 +170,8 @@ class InstallationTests(TestCase):
         models.install_and_select(quality)
         self.assertEqual(requests, ['/' + weight.name])
         models.delete_model(fast)
-        self.assertEqual(models.installed_models(), {fast: False, quality: True, models.GEMMA.name: True})
+        self.assertEqual(models.installed_models(), {fast: False, quality: True, models.GEMMA.name: True,
+                                                     models.GEMMA_E4B.name: True})
         models.delete_model(models.GEMMA.name)
         self.assertFalse((self.folder / models.GEMMA.name).exists())
         cancelled = Event()
@@ -328,8 +333,9 @@ class GenerationTests(TestCase):
         self.thinking.return_value = True
         updates = []
         job = llm.Generation(lambda stage, text: updates.append(text))
-        self.assertEqual(job.chat(models.GEMMA.name, '질문', []), '정리한 결과')
-        self.assertEqual(job.draft(models.GEMMA.name, '개인상담', '긴 기록\n' * 2000, []), '정리한 결과')
+        for model in (models.GEMMA, models.GEMMA_E4B):
+            self.assertEqual(job.chat(model.name, '질문', []), '정리한 결과')
+            self.assertEqual(job.draft(model.name, '개인상담', '긴 기록\n' * 2000, []), '정리한 결과')
         self.assertGreater(len(self.engine.prompts), 3)
         for prompt in self.engine.prompts:
             self.assertTrue(prompt.startswith('<bos><|turn>system\n<|think|>\n'))
@@ -489,8 +495,7 @@ class EditorTests(IsolatedAsyncioTestCase):
                 UserInteraction(SimpleNamespace(client=self.client), {button}, action).click()
             self.assertFalse((await gemma_button('사용 중')).enabled)
             self.assertEqual([call.args[0] for call in install.call_args_list], [models.GEMMA.name] * 2)
-            self.assertTrue(any(isinstance(e, ui.badge) and e.text == '사용 준비 완료'
-                                for e in self.client.elements.values()))
+            self.assertIn('app-primary-soft', (await gemma_button('사용 중')).parent_slot.parent.classes)
 
     async def test_settings_lists_gemma_with_download_size(self):
         folder = Path(self.enterContext(TemporaryDirectory()))
@@ -505,9 +510,14 @@ class EditorTests(IsolatedAsyncioTestCase):
                     if models.GEMMA.name in labels:
                         break
                     await asyncio.sleep(.01)
-            self.assertIn('현재 선택한 모델', labels)
+            self.assertNotIn('현재 선택한 모델', labels)
+            self.assertIn('선택한 모델 없음', labels)
+            self.assertEqual(labels.count(models.FAST.name), 1)
+            self.assertFalse(any('app-primary-soft' in e.classes for e in self.client.elements.values()))
             self.assertEqual(labels.count('권장 컴퓨터 환경 · 참고 기준'), len(models.MODELS))
             self.assertIn('약 2.84GB', labels)
+            self.assertIn(models.GEMMA_E4B.name, labels)
+            self.assertIn('약 4.59GB', labels)
             self.assertIn('메모리(RAM): 8GB 이상 권장', labels)
             self.assertIn('설치할 드라이브의 빈 공간: 6GB 이상 권장', labels)
             self.assertIn(models.FAST.name, labels)

@@ -5,7 +5,8 @@ from time import monotonic
 
 from maeumnarae.services import draft_prompts
 from maeumnarae.services.language_models import (
-    CONTEXT_SIZE, GEMMA, GPU_UNAVAILABLE, LanguageModelError, open_model, selected_acceleration, thinking_enabled,
+    CONTEXT_SIZE, GEMMA, GEMMA_E4B, GPU_UNAVAILABLE, LanguageModelError, open_model,
+    selected_acceleration, thinking_enabled,
 )
 
 
@@ -77,7 +78,7 @@ class _Gemma:
 
 
 def _format(model):
-    return _Gemma if model == GEMMA.name else _Qwen
+    return _Gemma if model in (GEMMA.name, GEMMA_E4B.name) else _Qwen
 
 
 def _sections(engine, text, limit):

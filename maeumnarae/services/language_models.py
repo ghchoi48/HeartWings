@@ -52,7 +52,12 @@ GEMMA = Model(
     license_file=('https://www.apache.org/licenses/LICENSE-2.0.txt', 11358,
                   'cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30'),
 )
-MODELS = {model.name: model for model in (FAST, QUALITY, GEMMA)}
+GEMMA_E4B = Model(
+    'Gemma 4 E4B', 'ggml-org/gemma-4-E4B-it-GGUF', 'Q4_0', '8903cb408c7df39cde2ed15fac397e6d7be92951',
+    4590807392, 'a555b900214b477d8880e7832e0b8925e139b0159640036b09fe472b6f2097f2',
+    license_file=GEMMA.license_file,
+)
+MODELS = {model.name: model for model in (FAST, QUALITY, GEMMA, GEMMA_E4B)}
 CONTEXT_SIZE = 8192
 ACCELERATION_CHOICES = {'auto': '자동(권장)', 'gpu': 'GPU', 'cpu': 'CPU'}
 GPU_UNAVAILABLE = ('언어 모델 GPU 가속을 사용할 수 없습니다. 그래픽 드라이버와 여유 메모리를 확인하거나 '
@@ -70,7 +75,7 @@ def model_directory():
 
 
 def selected_model():
-    return read_preference(model_directory() / 'selected-model.txt', MODELS, FAST.name)
+    return read_preference(model_directory() / 'selected-model.txt', MODELS, None)
 
 
 def selected_acceleration():

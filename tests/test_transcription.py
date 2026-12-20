@@ -168,6 +168,8 @@ class LegacyModelTests(IsolatedAsyncioTestCase):
             await asyncio.sleep(0)
             self.assertNotIn('Whisper', ' '.join(texts()))
             self.assertEqual(texts().count('설치하고 사용'), 2)
+            self.assertNotIn('현재 선택한 모델', texts())
+            self.assertFalse(any('app-primary-soft' in e.classes for e in client.elements.values()))
             self.assertEqual(stt.selected_model(), stt.COHERE_NANO)
             self.assertTrue(all((self.folder / name).exists() for name in stt.SPEAKER_FILES))
             self.download.assert_not_called()

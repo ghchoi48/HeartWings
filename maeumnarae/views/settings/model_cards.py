@@ -35,15 +35,12 @@ class ModelCards:
     busy: str | None
     failed: str | None
 
+    @property
+    def selected(self):
+        return self.active if self.ready.get(self.active) else None
+
     @contextmanager
-    def grid(self, active_title):
-        with ui.row().classes('w-full items-center justify-between gap-3 rounded-xl bg-slate-50 p-4'):
-            with ui.column().classes('gap-1'):
-                ui.label('현재 선택한 모델').classes('text-xs text-slate-500')
-                ui.label(active_title).classes('font-semibold text-slate-800')
-            state = ('확인 중' if self.checking else '작업 중' if self.busy == self.active else
-                     '사용 준비 완료' if self.ready.get(self.active) else '설치 필요')
-            ui.badge(state).props('outline')
+    def grid(self):
         with ui.element('div').classes('grid w-full gap-4').style(
             'grid-template-columns: repeat(auto-fit, minmax(min(100%, 30rem), 1fr))'
         ):
@@ -52,7 +49,7 @@ class ModelCards:
                  '모든 모델은 별도의 고성능 그래픽카드 없이도 사용할 수 있습니다.').classes('text-sm text-slate-500')
 
     def card(self, model, title, subtitle, size, description, *, ram_gb, disk_gb, use, remove, unavailable=''):
-        selected = self.active == model
+        selected = self.selected == model
         installed = self.ready.get(model, False)
         idle = not self.checking and self.busy is None
         # 설명이 여러 줄이어도 나란히 놓인 카드의 상태, 권장 사양, 버튼을 같은 높이에 맞춘다.
