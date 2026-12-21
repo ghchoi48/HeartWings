@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 from typing import Literal
 
 from maeumnarae.core.case_models import case_record
-from maeumnarae.core.case_schema import CASE_TABLES, FOLLOWUP_DEFAULTS, GOAL_ADDITIONS
+from maeumnarae.core.case_schema import CASE_TABLES, FOLLOWUP_DEFAULTS, GOAL_ADDITIONS, REPORT_ADDITIONS, TEMPLATE_DEFAULTS
 from maeumnarae.core.database import (Database, DatabaseError, SCHEMA, SCHEMA_VERSION,
                                      GOOGLE_CALENDAR_SCHEMA, SCHOOL_CALENDAR_SCHEMA, LEGACY_IMPORT_SCHEMAS)
 from maeumnarae.core.upload_limits import LEGACY_PARTIAL_BYTES as MAX_BACKUP_BYTES
@@ -291,6 +291,14 @@ def restore_partial_backup(database: Database, content: bytes, password: str, ki
     return restore_bytes(database, content, password, kind, current_password=current_password, recovery=recovery)
 
 
+def upgrade_report_row(table, row):
+    defaults = list(REPORT_ADDITIONS[table].values())
+    if table == 'case_report_drafts':
+        row[:0] = defaults
+    else:
+        row.extend(defaults)
+
+
 def read_legacy_partial(source, kind):
     with source.session() as connection:
         connection.execute('PRAGMA query_only=ON')
@@ -313,6 +321,13 @@ def read_legacy_partial(source, kind):
         if not isinstance(data, dict) or missing.intersection(data):
             raise DatabaseError('부분 백업 테이블 목록이 올바르지 않습니다.')
         data.update({table: [] for table in missing})
+        if 12 <= rows[0][2] < 18 and kind == 'personal':
+            for row in data['case_templates']:
+                row.extend(TEMPLATE_DEFAULTS.values())
+        if 12 <= rows[0][2] < 17 and kind == 'counseling_school':
+            for table in REPORT_ADDITIONS:
+                for row in data[table]:
+                    upgrade_report_row(table, row)
         if 12 <= rows[0][2] < 16 and kind == 'counseling_school':
             for row in data['case_followups']:
                 row.extend(FOLLOWUP_DEFAULTS.values())

@@ -2,12 +2,13 @@
 
 from datetime import datetime
 
-from maeumnarae.core.case_models import HTML_FIELDS, CaseSummary, ReportStatus, CaseReportInput
+from maeumnarae.core.case_models import HTML_FIELDS, CaseSummary, ReportStatus, CaseReportInput, VersionNote
 from maeumnarae.core.database import ConflictError, Database, NotFoundError
 from maeumnarae.core.dates import today_kst
 from maeumnarae.repositories.journals.case_data_repo import insert, stamp
 from maeumnarae.core.models import CounselingCase, CounselingCaseInput, Student
 from maeumnarae.repositories.journals.case_report_repo import CaseReportRepository, archive_html_change
+from maeumnarae.repositories.journals.report_draft_repo import ReportDraftRepository
 from maeumnarae.repositories.shared._support import input_values, now_text
 
 
@@ -57,7 +58,8 @@ class CaseRepository:
                                    expected=expected, revision=revision, register=register)
 
     def save_document(self, student: Student, title: str, document: CaseReportInput, *,
-                      expected: CaseSummary | CounselingCase | None, revision: int, generation: int):
+                      expected: CaseSummary | CounselingCase | None, revision: int, generation: int,
+                      draft=None, other_draft=None, drop_other=False, note: VersionNote | None = None):
         """새 사례 등록도 본문과 한 번에 처리하고 커밋한 수정 번호를 그대로 돌려준다."""
         if hasattr(document, 'case_id') and (expected is None or document.case_id != expected.id):
             raise NotFoundError('선택한 사례의 자료가 아닙니다.')
@@ -69,16 +71,30 @@ class CaseRepository:
             if (self.database.session_generation != generation or not owner
                     or datetime.fromisoformat(owner[0]) != student.created_at):
                 raise ConflictError('학생을 다시 선택해 주세요.')
+            store = ReportDraftRepository(self.database, expected, student=student)
+            if draft:
+                store.finish(connection, draft, document.kind, document.format, revision)
+            if note:
+                note = VersionNote.model_validate(input_values(note, VersionNote))
+                if note.counseling_id and not connection.execute(
+                        """SELECT 1 FROM counseling WHERE id=? AND case_id=? AND student_id=?
+                           AND status='completed'""",
+                        (note.counseling_id, expected.id if expected else None, student.id)).fetchone():
+                    raise ConflictError('이 사례의 완료된 상담 회기를 다시 선택하세요.')
             case = self._save_case(connection, value, expected.id if expected else None, field,
                                    status=None if structured else document.status, expected=expected,
-                                   revision=revision, register=expected is None, structured=structured)
+                                   revision=revision, register=expected is None, structured=structured,
+                                   note=None if structured else note)
+            if other_draft:
+                store.finish_title(connection, case.id, other_draft, document.kind, document.format, drop_other)
             reports = CaseReportRepository(self.database, case)
             if structured:
-                return case, reports.save_in_session(connection, document, revision=revision)
+                return case, reports.save_in_session(connection, document, revision=revision, note=note)
             return case, reports.get_in_session(connection, document.kind, 'legacy_html')
 
     @staticmethod
-    def _save_case(connection, value, case_id, report_field, *, status, expected, revision, register, structured=False):
+    def _save_case(connection, value, case_id, report_field, *, status, expected, revision, register, structured=False,
+                   note=None):
         if report_field not in HTML_FIELDS.values():
             raise ValueError('지원하지 않는 보고서입니다.')
         data = input_values(value, CounselingCaseInput)
@@ -98,7 +114,8 @@ class CaseRepository:
                            status_changed_on=today_kst().isoformat()))
                 for name in HTML_FIELDS:
                     if register or name == kind:
-                        insert(connection, 'case_reports', dict(info, kind=name, format='legacy_html',
+                        metadata = note.model_dump() if note and name == kind else {}
+                        insert(connection, 'case_reports', dict(info, **metadata, kind=name, format='legacy_html',
                                status=status if name == kind and status else 'not_started'))
         else:
             if expected is not None:
@@ -114,7 +131,7 @@ class CaseRepository:
                                        (data['title'], data['updated_at'], case_id))
             else:
                 archive_html_change(connection, data['student_id'], case_id, report_field, data[report_field],
-                                    status=status, revision=revision)
+                                    status=status, revision=revision, note=note)
                 data['id'] = case_id
                 cursor = connection.execute(f'''UPDATE counseling_cases SET title=:title,
                     {report_field}=:{report_field}, updated_at=:updated_at

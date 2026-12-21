@@ -12,11 +12,13 @@ from weakref import WeakValueDictionary
 from maeumnarae.core.dates import current_school_year
 from maeumnarae.core import key_manager
 from maeumnarae.core.models import SchoolSettings
-from maeumnarae.core.case_schema import CASE_SCHEMA, CONSULTATION_SCHEMA, FOLLOWUP_SCHEMA, migrate_case_states, migrate_goals
+from maeumnarae.core.case_schema import (
+    CASE_SCHEMA, CONSULTATION_SCHEMA, FOLLOWUP_SCHEMA, REPORT_SCHEMA, TEMPLATE_SCHEMA, migrate_case_states, migrate_goals,
+)
 from maeumnarae.core.search_index import drop_index, register_search_functions
 
-SCHEMA_VERSION = 16
-BACKUP_SCHEMA_VERSIONS = (9, 10, 11, 12, 13, 14, 15, SCHEMA_VERSION)
+SCHEMA_VERSION = 18
+BACKUP_SCHEMA_VERSIONS = (9, 10, 11, 12, 13, 14, 15, 16, 17, SCHEMA_VERSION)
 REFERRALS_COLUMN = "external_referrals TEXT NOT NULL DEFAULT '[]'"
 RISK_GROUP_COLUMN = "risk_group TEXT CHECK(risk_group IN ('위험군','고위험군','관심군(일반)','관심군(우선)'))"
 TRANSCRIPT_SCHEMA = (
@@ -914,6 +916,12 @@ class Database:
                         connection.execute(statement)
                 if 12 <= version < 16:
                     for statement in FOLLOWUP_SCHEMA:
+                        connection.execute(statement)
+                if 12 <= version < 17:
+                    for statement in REPORT_SCHEMA:
+                        connection.execute(statement)
+                if 12 <= version < 18:
+                    for statement in TEMPLATE_SCHEMA:
                         connection.execute(statement)
                 if version < SCHEMA_VERSION:
                     connection.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')

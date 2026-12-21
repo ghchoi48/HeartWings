@@ -116,16 +116,19 @@ def table(rows, widths=None, header=True):
     return result
 
 
-def rich_blocks(content, content_format='html', width=WIDTH, *, text_style=None, underline=False):
+def rich_blocks(content, content_format='html', width=WIDTH, *, text_style=None, underline=False,
+                prepare=None, table_builder=None, heading_style=None):
     root = Tree(editor_html(content, content_format)).root
-    blocks = {'p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'pre', 'ul', 'ol', 'table', 'hr'}
+    if prepare:
+        prepare(root)
+    blocks = {'section', 'p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'pre', 'ul', 'ol', 'table', 'hr'}
 
     def body_paragraph(text, **options):
         if underline:
             text = f'<u>{text}</u>'
         return Paragraph(text, style(**{**(text_style or {}), **options}))
 
-    def walk(node, available):
+    def walk(node, available, depth=0, prefix=''):
         output, pending = [], []
 
         def flush():
@@ -134,7 +137,14 @@ def rich_blocks(content, content_format='html', width=WIDTH, *, text_style=None,
                 css = node.attrs.get('style', '')
                 align = next((a for name, a in (('center', TA_CENTER), ('right', TA_RIGHT), ('left', TA_LEFT))
                               if name in css), (text_style or {}).get('alignment', TA_LEFT))
-                output.append(body_paragraph(text, alignment=align))
+                options = {}
+                if depth:
+                    options['leftIndent'] = min(depth * 12, available / 3)
+                    if not output:
+                        text = prefix + text
+                if heading_style and node.tag in ('h1', 'h2', 'h3', 'h4', 'h5', 'h6'):
+                    options.update(heading_style)
+                output.append(body_paragraph(text, alignment=align, **options))
             pending.clear()
 
         for child in node.children:
@@ -144,8 +154,8 @@ def rich_blocks(content, content_format='html', width=WIDTH, *, text_style=None,
             flush()
             if child.tag in ('ul', 'ol'):
                 for number, item in enumerate((n for n in child.children if isinstance(n, Node) and n.tag == 'li'), 1):
-                    label = f'{number}. ' if child.tag == 'ol' else '• '
-                    output.append(body_paragraph(escape(label) + inline(item), leftIndent=10))
+                    label = f'{number}. ' if child.tag == 'ol' else '● '
+                    output.extend(walk(item, available, depth + 1, label))
             elif child.tag == 'table':
                 def find_rows(n):
                     for c in n.children:
@@ -157,7 +167,9 @@ def rich_blocks(content, content_format='html', width=WIDTH, *, text_style=None,
                 raw = [[c for c in row.children if isinstance(c, Node) and c.tag in ('td', 'th')]
                        for row in find_rows(child)]
                 count = max((len(row) for row in raw), default=0)
-                if count:
+                if count and table_builder:
+                    output.extend(table_builder(raw, available))
+                elif count:
                     rows = [[walk(cell, available / count - 14) or [paragraph('')] for cell in row] +
                             [[paragraph('')]] * (count - len(row)) for row in raw]
                     output.append(table(rows, [available / count] * count,
@@ -166,7 +178,7 @@ def rich_blocks(content, content_format='html', width=WIDTH, *, text_style=None,
             elif child.tag == 'hr':
                 output.append(Spacer(1, 8))
             else:
-                output.extend(walk(child, available))
+                output.extend(walk(child, available, depth, prefix if not output else ''))
         flush()
         return output
     return walk(root, width)

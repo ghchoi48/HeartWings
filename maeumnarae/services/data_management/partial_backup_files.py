@@ -120,6 +120,10 @@ def read_rows(source, kind, operation, *, authenticated_metadata=None):
                 raise DatabaseError('백업의 자료 순서가 올바르지 않습니다. 다른 파일을 선택해 주세요.')
             operation.check()
             row = json.loads(record[0], object_pairs_hook=legacy._unique_object)
+            if metadata['schema_version'] < 18 and table == 'case_templates' and isinstance(row, list):
+                row.extend(legacy.TEMPLATE_DEFAULTS.values())
+            if metadata['schema_version'] < 17 and table in legacy.REPORT_ADDITIONS and isinstance(row, list):
+                legacy.upgrade_report_row(table, row)
             if metadata['schema_version'] < 16 and table == 'case_followups' and isinstance(row, list):
                 row.extend(legacy.FOLLOWUP_DEFAULTS.values())
             if metadata['schema_version'] < 14 and table in legacy.GOAL_ADDITIONS and isinstance(row, list):

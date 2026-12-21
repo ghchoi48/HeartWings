@@ -1,4 +1,4 @@
-"""STEP 4~9. 임시 DB와 합성 자료로 화면, 저장 경계와 사례별 읽기를 검증한다."""
+"""STEP 4~10. 임시 DB와 합성 자료로 화면, 저장 경계와 사례별 읽기를 검증한다."""
 
 import asyncio
 from contextlib import nullcontext
@@ -1011,4 +1011,288 @@ class ScreenTests(DatabaseTest):
             self.assertEqual(view.repo.plans()[1].record.result, '점검 결과')
             self.assertEqual(len(context.home.pending_followups()), 1)
             self.assertIsNone(self.data.state())
+        self.exercise(check)
+
+    def test_debounce_continuous_input_undo_and_unchanged(self):
+        from maeumnarae.views.journals.case_management import report_autosave
+
+        async def check():
+            screen = self.screen()
+            auto = screen.autosave
+            original = screen.body.content.value
+            start = self.db.shared_write_revision
+            with patch.object(report_autosave, 'monotonic', return_value=0) as clock:
+                for n in range(report_autosave.MAX_SECONDS):
+                    clock.return_value = n
+                    screen.body.content.value = f'연속 {n}'
+                    await auto.tick()
+                self.assertEqual(self.db.shared_write_revision, start)
+                clock.return_value = report_autosave.MAX_SECONDS
+                await auto.tick()
+                self.assertEqual(self.db.shared_write_revision, start + 1)
+                self.assertIn('임시저장 완료', auto.label.text)
+                self.assertIn(':', auto.label.text)
+                screen.body.content.value = '입력 중단'
+                clock.return_value += report_autosave.IDLE_SECONDS - 0.01
+                await auto.tick()
+                self.assertEqual(self.db.shared_write_revision, start + 1)
+                clock.return_value += 0.02
+                await auto.tick()
+                draft, = self.reports.drafts('intake')
+                self.assertEqual((draft.html, draft.revision), ('입력 중단', 2))
+                self.assertFalse(self.reports.history('intake', 'legacy_html'))
+                await auto.flush()
+                self.assertEqual(self.db.shared_write_revision, start + 2)
+                screen.body.content.value = original
+                await auto.flush()
+                self.assertFalse(self.reports.drafts('intake'))
+                self.assertFalse(screen.unsaved())
+        self.exercise(check)
+
+    def test_typing_during_draft_save_then_manual_commit(self):
+        async def check():
+            screen = self.screen()
+            screen.body.content.value = '저장 시작'
+            auto = screen.autosave
+            entered, finish = asyncio.Event(), asyncio.Event()
+
+            async def blocked(callback, *args, **kwargs):
+                if callback == auto.repo.save_draft:
+                    self.assertIn('임시저장 중', auto.label.text)
+                    entered.set()
+                    await finish.wait()
+                return callback(*args, **kwargs)
+
+            with patch('nicegui.run.io_bound', blocked):
+                task = asyncio.create_task(auto.flush())
+                await entered.wait()
+                screen.body.content.value = '저장 중 한글 입력'
+                commit = asyncio.create_task(screen.save())
+                await asyncio.sleep(0)
+                self.assertTrue(screen.saving)
+                self.assertFalse(commit.done())
+                finish.set()
+                await asyncio.gather(task, commit)
+            await auto.tick()
+            self.assertFalse(self.reports.drafts('intake'))
+            self.assertEqual(self.reports.get('intake', 'legacy_html').html, '저장 중 한글 입력')
+            self.assertEqual(len(self.reports.history('intake', 'legacy_html')), 1)
+            self.assertFalse(screen.unsaved())
+        self.exercise(check)
+
+    def test_autosave_failure_retry_inflight_changes_lock_and_late_callback(self):
+        async def check():
+            screen = self.screen()
+            auto = screen.autosave
+            screen.body.content.value = '첫 번째'
+            with patch.object(auto.repo, 'save_draft', side_effect=DatabaseError('오류')):
+                self.assertFalse(await auto.flush())
+                self.assertIn('실패', auto.label.text)
+                self.assertEqual(screen.body.content.value, '첫 번째')
+
+            async def typing(callback, *args, **kwargs):
+                screen.body.content.value = '두 번째'
+                return callback(*args, **kwargs)
+            with patch('nicegui.run.io_bound', typing):
+                await auto.flush()
+            self.assertIn('대기', auto.label.text)
+            self.assertEqual(self.reports.drafts('intake')[0].html, '첫 번째')
+            await auto.flush()
+            self.assertEqual(self.reports.drafts('intake')[0].html, '두 번째')
+            screen.body.content.value = '세 번째'
+
+            async def lock(callback, *args, **kwargs):
+                self.db.lock()
+                return callback(*args, **kwargs)
+            with patch('nicegui.run.io_bound', lock):
+                self.assertFalse(await auto.flush())
+            await auto.tick()
+            auto.timer.cancel.assert_called_once()
+            repo = CaseReportRepository(self.open(create=False), self.case)
+            self.assertEqual(repo.drafts('intake')[0].html, '두 번째')
+        self.exercise(check)
+
+    def test_unexpected_exit_recover_preview_and_discard(self):
+        async def check():
+            screen = self.screen()
+            screen.title.value = '이름 수정'
+            screen.switch('detail')
+            screen.body.content.controls['presenting_problem'].value = '작성 도중'
+            screen.toggle_preview()
+            self.assertTrue(await screen.autosave.flush())
+            screen.dialog.delete()
+            recovered = self.screen()
+            self.assertTrue(recovered.history.recovery.visible)
+            draft, = self.reports.drafts('intake')
+            await recovered.history.recover(draft)
+            self.assertEqual(recovered.title.value, '이름 수정')
+            self.assertEqual(recovered.body.content.controls['presenting_problem'].value, '작성 도중')
+            self.assertIsNone(self.reports.get('intake', 'structured'))
+            self.assertEqual(self.cases.summaries(1)[-1].title, self.case.title)
+            await recovered.save()
+            self.assertFalse(self.reports.drafts('intake'))
+            self.assertEqual(self.reports.get('intake', 'structured').revision, 1)
+            recovered.body.content.controls['presenting_problem'].value = '폐기'
+            await recovered.autosave.flush()
+            with patch('maeumnarae.views.journals.case_management.report_dialog.confirm_discard', return_value=True):
+                await recovered.close()
+            self.assertFalse(self.reports.drafts('intake'))
+            self.assertEqual(self.reports.get('intake', 'structured').data.values['presenting_problem'], '작성 도중')
+        self.exercise(check)
+
+    def test_new_case_drafts_both_modes_and_first_save_rollback(self):
+        async def check():
+            screen = self.screen(new=True)
+            screen.title.value = '등록 전'
+            screen.body.content.value = '자유서식'
+            screen.switch('simple')
+            screen.body.content.controls['presenting_problem'].value = '간편'
+            await screen.keep_and_close()
+            self.assertEqual(len(self.cases.summaries(1)), 2)
+            again = self.screen(new=True)
+            pending = again.autosave.repo
+            self.assertEqual(again.history.count, 2)
+            for mode in ('legacy_html', 'structured'):
+                await again.history.recover(pending.drafts('intake', mode)[0])
+            self.assertEqual(again.title.value, '등록 전')
+            with patch.object(CaseReportRepository, 'save_in_session', side_effect=ConflictError('충돌')):
+                await again.save()
+            self.assertEqual(len(self.cases.summaries(1)), 2)
+            self.assertEqual(len(pending.drafts('intake')), 2)
+            await again.save()
+            self.assertFalse(pending.drafts('intake'))
+            saved = CaseReportRepository(self.db, again.case)
+            self.assertEqual(saved.drafts('intake')[0].html, '자유서식')
+            self.assertEqual(saved.get('intake', 'structured').data.values['presenting_problem'], '간편')
+            again.switch('legacy_html')
+            await again.save()
+            self.assertFalse(saved.drafts('intake'))
+            self.assertEqual(saved.get('intake', 'legacy_html').html, '자유서식')
+            self.assertEqual(len(self.cases.summaries(1)), 3)
+        self.exercise(check)
+
+    def test_restore_keeps_editing_and_stale_window_cannot_overwrite(self):
+        async def check():
+            screen = self.screen()
+            stale = self.screen()
+            screen.body.content.value = '버전 2'
+            await screen.save()
+            screen.body.content.value = '버전 3'
+            await screen.save()
+            await screen.history.restore(self.reports, 2)
+            self.assertEqual(screen.body.content.value, '버전 2')
+            self.assertFalse(screen.unsaved())
+            screen.body.content.value = '새 버전'
+            await screen.save()
+            stale.body.content.value = '오래된 편집'
+            await stale.autosave.flush()
+            await stale.save()
+            self.assertTrue(stale.conflict)
+            self.assertEqual(self.reports.get('intake', 'legacy_html').revision, 5)
+            self.assertEqual(self.reports.drafts('intake')[0].html, '오래된 편집')
+        self.exercise(check)
+
+    def test_title_only_draft_retired_on_other_mode_save(self):
+        async def check():
+            screen = self.screen()
+            screen.title.value = '변경한 이름'
+            await screen.autosave.flush()
+            draft, = self.reports.drafts('intake')
+            self.assertEqual(draft.case_title, '변경한 이름')
+            screen.switch('simple')
+            screen.body.content.controls['presenting_problem'].value = '다른 형식에서 저장'
+            await screen.save()
+            self.assertFalse(self.reports.drafts('intake'))
+            self.assertEqual(screen.case.title, '변경한 이름')
+            self.assertFalse(self.reports.history('intake', 'legacy_html'))
+        self.exercise(check)
+
+    def test_user_template_switch_draft_recovery_and_saved_lock(self):
+        from maeumnarae.repositories.journals.case_report_repo import CaseTemplateRepository
+        from maeumnarae.services.case_management.intake import INTAKE
+        from tests.test_case_templates import sample
+
+        async def check():
+            templates = CaseTemplateRepository(self.db)
+            record = templates.save(sample().as_input())
+            screen = self.screen()
+            screen.body.content.value = '자유서식 작업 유지'
+            await screen.select_form(record.form())
+            self.assertEqual(screen.editor.html, '자유서식 작업 유지')
+            self.assertFalse(screen.detail_ids)
+            self.assertEqual(screen.editor.data.definition, record.form())
+            controls = screen.body.content.controls
+            self.assertFalse(screen.body.content.groups['note'].visible)
+            controls['choice'].value = 'yes'
+            self.assertTrue(screen.body.content.groups['note'].visible)
+            await screen.save(complete=True)
+            self.assertIn('비출력', screen.error.text)
+            controls['note'].value = '작성 중인 값'
+            self.assertFalse(screen.can_select())
+            await screen.select_form(INTAKE)
+            self.assertEqual(screen.body.content.controls['note'].value, '작성 중인 값')
+            await screen.autosave.flush()
+            screen.dialog.delete()
+            templates.delete(record.template_id, 1)
+            reopened = self.screen()
+            draft, = self.reports.drafts('intake', 'structured')
+            await reopened.history.recover(draft)
+            self.assertEqual(reopened.editor.data.definition, record.form())
+            self.assertFalse(reopened.detail_ids)
+            self.assertEqual(reopened.body.content.controls['note'].value, '작성 중인 값')
+            reopened.toggle_preview()
+            self.assertNotIn('작성 중인 값', reopened.editor.preview())
+            reopened.toggle_preview()
+            await reopened.save(complete=True)
+            self.assertFalse(reopened.error.text)
+            saved = self.screen()
+            self.assertFalse(saved.can_select())
+            self.assertEqual(saved.editor.data.definition, record.form())
+            self.assertEqual(saved.body.content.controls['note'].value, '작성 중인 값')
+        self.exercise(check)
+
+    def test_user_template_management_and_import_review(self):
+        from maeumnarae.services.case_management.templates import export_json
+        from maeumnarae.views.journals.case_management.template_dialog import TemplateManager
+        from tests.test_case_templates import sample
+
+        async def check():
+            manager = TemplateManager(self.db)
+            manager.listing()
+            manager.edit(None, True)
+            editor = manager.editor
+            self.assertIn('사본', editor.draft.data['name'])
+            editor.add_section()
+            editor.add_field(editor.draft.sections[-1])
+            editor.change_type(editor.selected, 'single')
+            fields = editor.draft.sections[-1]['fields']
+            editor.move(fields, 1, fields, 0)
+            self.assertTrue(fields[0]['choices'])
+            await editor.remove(fields, fields[1])
+            await manager.review_edit(None, True)
+            self.assertEqual(len(manager.repo.list()), 1)
+            record, = manager.records
+            manager.edit(record)
+            manager.editor.draft.data.update(name='바꾼 이름', description='바꾼 설명')
+            await manager.review_edit(record, True)
+            current, = manager.repo.list()
+            self.assertEqual((current.name, current.description, current.template_version), ('바꾼 이름', '바꾼 설명', 2))
+            manager.upload()
+            event = SimpleNamespace(sender=manager.uploader, file=SimpleNamespace(read=AsyncMock(return_value=b'{}')))
+            await manager.receive(event)
+            self.assertTrue(manager.message.text)
+            template = sample(name='바꾼 이름')
+            event.file.read.return_value = export_json(template)
+            await manager.receive(event)
+            self.assertFalse(manager.message.text)
+            self.assertEqual(manager.repo.list(), [current])
+            title = next(c for c in manager.review if isinstance(c, ui.input))
+            self.assertIn('사본', title.value)
+            await manager.accept(template, title)
+            self.assertEqual(len(manager.records), 2)
+            self.assertIn(current, manager.records)
+            self.assertIsNone(manager.repo.default('intake'))
+            self.db.lock()
+            await manager.write(manager.repo.delete, current.template_id, 2)
+            self.assertFalse(manager.live())
         self.exercise(check)

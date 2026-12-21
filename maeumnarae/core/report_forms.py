@@ -4,7 +4,7 @@ from datetime import date
 from typing import Annotated, Literal
 
 from pydantic import (
-    AfterValidator, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StringConstraints, model_validator,
+    AfterValidator, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StringConstraints, model_serializer, model_validator,
 )
 
 from maeumnarae.core.models import InputModel
@@ -83,6 +83,7 @@ class FormField(NamedItem):
     order: StrictInt = 0
     required: StrictBool = False
     searchable: StrictBool = False
+    printable: StrictBool = True
     default: Value = None
     show_when: ShowWhen | None = None
     choices: tuple[NamedItem, ...] = Field(default=(), max_length=200)
@@ -90,6 +91,14 @@ class FormField(NamedItem):
     max_length: int = Field(default=MAX_TEXT, strict=True, gt=0, le=MAX_TEXT)
     minimum: StrictInt | None = None
     maximum: StrictInt | None = None
+
+    @model_serializer(mode='wrap')
+    def serialize(self, handler):
+        # 이전 정의의 바이트 크기와 저장 한도를 유지한다.
+        result = handler(self)
+        if self.printable:
+            result.pop('printable', None)
+        return result
 
     @model_validator(mode='after')
     def check_spec(self):

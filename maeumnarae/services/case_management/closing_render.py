@@ -21,7 +21,7 @@ def comparison(values, show_empty):
             f'<tbody>{body}</tbody></table>')
 
 
-def graph(text):
+def graph_rows(text):
     """한 줄에 한 관측값. 미측정은 0점과 구분하며 입력 중인 줄도 그대로 보여 준다."""
     rows = []
     for line in text.splitlines():
@@ -32,6 +32,11 @@ def graph(text):
         except ValueError:
             score = None
         rows.append((label.strip() if sep else line, raw if sep else '', score))
+    return rows
+
+
+def graph(text):
+    rows = graph_rows(text)
     numbers = [n for _, _, n in rows if n is not None]
     if not numbers:
         return _text(text)

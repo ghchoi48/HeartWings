@@ -1,5 +1,7 @@
 """보고서 항목 컴포넌트. 화면 전환 전 changes()를 검증해 반영한 뒤에만 편집기를 닫는다."""
 
+from copy import copy
+
 from nicegui import ui
 
 from maeumnarae.core.report_forms import FormData, FormField
@@ -144,6 +146,8 @@ class ReportFields:
                     with ui.column().classes('w-full gap-1') as group:
                         self.groups[field.id] = group
                         ui.label(field.label + (' (필수)' if field.required else '')).classes('font-medium')
+                        if not field.printable:
+                            ui.label('출력 제외').classes('text-sm font-medium')
                         if field.hint:
                             ui.label(field.hint).classes('text-sm')
                         if closing:
@@ -195,9 +199,9 @@ class ReportContent:
         self.editor = editor
         self.message = ui.label().classes('text-sm empty:hidden').props('role=status')
         self.region = ui.column().classes('w-full')
-        self._show()
+        self.show()
 
-    def _show(self):
+    def show(self):
         self.message.text = self.editor.notice
         self.region.clear()
         with self.region:
@@ -213,6 +217,17 @@ class ReportContent:
         if isinstance(self.content, ReportFields):
             return bool(self.content.changes())
         return self.editor.mode == 'legacy_html' and self.content.value != self.captured_html
+
+    def snapshot(self, source, status):
+        """편집기와 변경 감지 기준을 그대로 두고 입력된 값의 사본만 만든다."""
+        editor = copy(self.editor)
+        editor.switch(source)
+        if self.editor.mode == source:
+            if source == 'legacy_html':
+                editor.set_html(self.content.value or '')
+            elif isinstance(self.content, ReportFields):
+                editor.update(self.content.changes())
+        return editor.for_save(status=status)
 
     def capture(self):
         try:
@@ -235,5 +250,5 @@ class ReportContent:
         except ValueError:
             self.message.text = self.editor.notice or '사용할 수 있는 보고서 서식이 없습니다.'
             return False
-        self._show()
+        self.show()
         return True

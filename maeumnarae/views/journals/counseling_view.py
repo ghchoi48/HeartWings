@@ -12,6 +12,7 @@ from maeumnarae.repositories.journals.case_data_repo import CaseDataRepository
 from maeumnarae.views.journals.case_management.goal_dialog import GoalDialog
 from maeumnarae.views.journals.case_management.followup_dialog import FollowupDialog
 from maeumnarae.views.journals.case_management.journal_goals import JournalGoals
+from maeumnarae.views.journals.case_management.template_dialog import TemplateManager
 from maeumnarae.views.journals.case_management.report_dialog import ReportDialog, open_document
 from maeumnarae.views.journals.case_progress import FILTERS, OPTION, SELECTED, case_label, choose_state, transition
 from maeumnarae.views.journals.journal_card import journal_card
@@ -23,6 +24,7 @@ from maeumnarae.views.journals.journal_draft import add_draft_action
 from maeumnarae.views.shared.rich_text_editor import rich_text_editor
 from maeumnarae.views.journals.journal_selection import JournalSelection
 from maeumnarae.views.journals.journal_defaults import default_duration_minutes
+from maeumnarae.views.reports.case_print_view import CasePrintDialog
 from maeumnarae.views.reports.journal_print_view import list_print_tools
 
 from maeumnarae.views.journals.attachment_view import attachment_button
@@ -84,6 +86,7 @@ class CounselingView:
             self.state_button.set_enabled(enabled)
             self.goal_button.set_enabled(enabled)
             self.followup_button.set_enabled(enabled)
+            self.case_pdf.set_enabled(enabled)
         for button in (self.edit_case, self.intake_interview, self.closing_report):
             button.set_enabled(enabled)
 
@@ -178,6 +181,7 @@ class CounselingView:
                     self.logs.build()
                 with ui.card().classes('counseling-editor-card w-full min-w-0 rounded-2xl p-0 gap-0'):
                     with ui.row().classes('w-full items-center p-5'):
+                        ui.button('서식 관리', icon='tune', on_click=self.manage_templates).props('flat')
                         self.intake_interview = ui.button('접수 면접', icon='assignment_ind',
                                                         on_click=lambda: self.open_case_editor(self.selected_case, 'intake_html')).props('outline')
                         self.intake_interview.disable()
@@ -192,6 +196,9 @@ class CounselingView:
                         self.followup_button = ui.button('추수 상담', icon='event_repeat',
                                                          on_click=self.open_followups).props('outline')
                         self.followup_button.disable()
+                        self.case_pdf = ui.button('사례 PDF 출력', icon='picture_as_pdf',
+                                                  on_click=lambda: self.open_case_tool(CasePrintDialog)).props('outline')
+                        self.case_pdf.disable()
                     ui.separator()
                     with ui.element('div').classes('scroll-frame grid w-full min-w-0'), shadow_scroll().classes('p-5'):
                         self.editor_container = ui.column().classes('w-full min-w-0 gap-4')
@@ -438,6 +445,9 @@ class CounselingView:
             self.report_dialog = None
         if followups_changed and active():
             await self.refresh_followups()
+
+    async def manage_templates(self):
+        await TemplateManager(self.cases.database).open()
 
     async def open_case_editor(self, case: CaseSummary | None = None, report_field: str = 'report_html') -> None:
         if self.report_open or self.editor_saving or self.selected is None:

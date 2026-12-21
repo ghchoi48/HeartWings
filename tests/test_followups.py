@@ -240,7 +240,7 @@ class FollowupTests(DatabaseTest):
                 restore.close()
 
     def test_v15_upgrade_and_old_backups_keep_unlinked_plans(self):
-        ddl = tuple(sql for sql in schema.SCHEMA if sql not in schema.FOLLOWUP_SCHEMA)
+        ddl = tuple(sql for sql in schema.SCHEMA if sql not in (*schema.FOLLOWUP_SCHEMA, *schema.REPORT_SCHEMA, *schema.TEMPLATE_SCHEMA))
         with patch.multiple(schema, SCHEMA=ddl, SCHEMA_VERSION=15), patch.object(live, 'SCHEMA_VERSION', 15), \
                 patch.multiple(partial_backup, SCHEMA_VERSION=15, COLUMNS=full_columns(15)), \
                 patch.object(partial_backup_files, 'SCHEMA_VERSION', 15):

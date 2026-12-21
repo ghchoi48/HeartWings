@@ -1,4 +1,4 @@
-"""v16 사례 자료. 신규 DB와 기존 DB 업그레이드가 같은 DDL을 사용한다."""
+"""v18 사례 자료. 신규 DB와 기존 DB 업그레이드가 같은 DDL을 사용한다."""
 
 _CASE = 'case_id INTEGER NOT NULL REFERENCES counseling_cases(id) ON DELETE CASCADE'
 _KIND = "kind TEXT NOT NULL CHECK(kind IN ('intake','formulation','closing'))"
@@ -8,17 +8,20 @@ _STAMP = f'{_REVISION}, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, auth
 _JOURNAL = 'counseling_id INTEGER REFERENCES counseling(id) ON DELETE SET NULL'
 
 # 현재 자유서식 본문은 counseling_cases에만 있다. 과거본과 임시본만 별도 HTML을 가진다.
-_REPORT = f"""{_CASE}, {_KIND}, {_FORMAT},
+_REPORT_FIELDS = f"""{_KIND}, {_FORMAT},
     status TEXT CHECK(status IN ('not_started','in_progress','completed')),
     template_id TEXT, template_version INTEGER, schema_version INTEGER, data_json TEXT"""
+_REPORT = f'{_CASE}, {_REPORT_FIELDS}'
 _CONTENT_CHECK = """CHECK(
     (format='legacy_html' AND template_id IS NULL AND template_version IS NULL
      AND schema_version IS NULL AND data_json IS NULL) OR
     (format='structured' AND template_id IS NOT NULL AND length(template_id)>0
      AND template_version IS NOT NULL AND template_version>=1 AND schema_version IS 1
      AND data_json IS NOT NULL AND json_valid(data_json) AND json_type(data_json)='object'))"""
-_SNAPSHOT = f"""{_REPORT}, html TEXT, {_STAMP},
+_SNAPSHOT_FIELDS = f"""{_REPORT_FIELDS}, html TEXT, {_STAMP},
     CHECK((format='legacy_html')=(html IS NOT NULL)), {_CONTENT_CHECK}"""
+_DRAFT_KEY = """session_id TEXT NOT NULL CHECK(length(session_id)>0),
+        base_revision INTEGER NOT NULL CHECK(base_revision>=0)"""
 
 # v12·13의 열 순서를 유지하고 부분 백업에도 같은 기본값을 붙인다.
 GOAL_ADDITIONS = {
@@ -47,10 +50,9 @@ CASE_TABLES = {
     'case_reports': f"""
         {_REPORT}, {_STAMP}, PRIMARY KEY(case_id,kind,format), {_CONTENT_CHECK}""",
     'case_report_versions': f"""
-        {_SNAPSHOT}, PRIMARY KEY(case_id,kind,format,revision)""",
+        {_CASE}, {_SNAPSHOT_FIELDS}, PRIMARY KEY(case_id,kind,format,revision)""",
     'case_report_drafts': f"""
-        session_id TEXT NOT NULL CHECK(length(session_id)>0),
-        base_revision INTEGER NOT NULL CHECK(base_revision>=0), {_SNAPSHOT},
+        {_DRAFT_KEY}, {_CASE}, {_SNAPSHOT_FIELDS},
         PRIMARY KEY(case_id,kind,format,session_id)""",
     'case_templates': f"""
         template_id TEXT PRIMARY KEY NOT NULL CHECK(length(template_id)>0), {_KIND},
@@ -151,6 +153,50 @@ FOLLOWUP_SCHEMA = (
 )
 
 
+# v16까지의 열 순서를 유지한다. 첫 등록 전에는 사례를 만들지 않고 학생에게만 연결한다.
+REPORT_ADDITIONS = {
+    'case_reports': dict(change_reason='', counseling_id=None),
+    'case_report_versions': dict(change_reason='', counseling_id=None),
+    'case_report_drafts': dict(student_id=None, case_title=None),
+}
+_REPORT_TABLES = ('case_reports', 'case_report_versions')
+REPORT_SCHEMA = (
+    *(sql for table in _REPORT_TABLES for sql in (
+        f"ALTER TABLE {table} ADD COLUMN change_reason TEXT NOT NULL DEFAULT '' CHECK(length(change_reason)<=500)",
+        f'ALTER TABLE {table} ADD COLUMN {_JOURNAL}',
+        f'CREATE INDEX {table}_journal ON {table}(counseling_id) WHERE counseling_id IS NOT NULL',
+    )),
+    *(f"""CREATE TRIGGER {table}_journal_{event.lower()} BEFORE {event} ON {table}
+        WHEN NEW.counseling_id IS NOT NULL AND NOT EXISTS (
+            SELECT 1 FROM counseling WHERE id=NEW.counseling_id AND case_id=NEW.case_id)
+        BEGIN SELECT RAISE(ABORT, 'Invalid case journal'); END"""
+      for table in _REPORT_TABLES for event in ('INSERT', 'UPDATE')),
+    """CREATE TRIGGER report_linked_journal BEFORE UPDATE OF case_id,student_id ON counseling
+        WHEN (OLD.case_id IS NOT NEW.case_id OR OLD.student_id IS NOT NEW.student_id) AND (
+            EXISTS(SELECT 1 FROM case_reports WHERE counseling_id=OLD.id) OR
+            EXISTS(SELECT 1 FROM case_report_versions WHERE counseling_id=OLD.id))
+        BEGIN SELECT RAISE(ABORT, 'Linked journal cannot change case'); END""",
+    'ALTER TABLE case_report_drafts RENAME TO drafts_v16',
+    f"""CREATE TABLE case_report_drafts (
+        student_id INTEGER REFERENCES students(id) ON DELETE CASCADE,
+        case_title TEXT CHECK(length(case_title)<=200), {_DRAFT_KEY},
+        case_id INTEGER REFERENCES counseling_cases(id) ON DELETE CASCADE, {_SNAPSHOT_FIELDS},
+        CHECK((case_id IS NULL) != (student_id IS NULL)),
+        UNIQUE(case_id,kind,format,session_id), UNIQUE(student_id,kind,format,session_id))""",
+    'INSERT INTO case_report_drafts SELECT NULL,NULL,d.* FROM drafts_v16 d',
+    'DROP TABLE drafts_v16',
+    """CREATE TRIGGER report_draft_owner BEFORE UPDATE OF case_id,student_id ON case_report_drafts
+        WHEN OLD.case_id IS NOT NEW.case_id OR OLD.student_id IS NOT NEW.student_id
+        BEGIN SELECT RAISE(ABORT, 'Draft owner cannot change'); END""",
+)
+
+TEMPLATE_DEFAULTS = dict(description='', is_default=0)
+TEMPLATE_SCHEMA = (
+    "ALTER TABLE case_templates ADD COLUMN description TEXT NOT NULL DEFAULT '' CHECK(length(description)<=1000)",
+    "ALTER TABLE case_templates ADD COLUMN is_default INTEGER NOT NULL DEFAULT 0 CHECK(is_default IN (0,1))",
+    'CREATE UNIQUE INDEX case_template_default ON case_templates(kind) WHERE is_default=1',
+)
+
 CASE_SCHEMA = (
     *(f'CREATE TABLE {table} ({columns})' for table, columns in CASE_TABLES.items() if table != 'case_consultations'),
     *CONSULTATION_SCHEMA,
@@ -163,6 +209,8 @@ CASE_SCHEMA = (
     'CREATE INDEX case_evidence_journal ON case_evidence(counseling_id)',
     'CREATE INDEX case_evidence_test ON case_evidence(test_id)',
     *_guards(),
+    *REPORT_SCHEMA,
+    *TEMPLATE_SCHEMA,
     _PROTECT_REVIEWS,
     """CREATE TRIGGER case_linked_journal BEFORE UPDATE OF case_id,student_id ON counseling
         WHEN (OLD.case_id IS NOT NEW.case_id OR OLD.student_id IS NOT NEW.student_id) AND (

@@ -58,7 +58,10 @@ class ReportEditor:
 
     @property
     def revision(self):
-        if self._source == 'legacy_html':
+        return self.revision_for(self._source)
+
+    def revision_for(self, source):
+        if source == 'legacy_html':
             return getattr(self.legacy, 'revision', 1)
         return self.original.revision if self.original else 0
 

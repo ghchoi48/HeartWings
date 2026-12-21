@@ -53,6 +53,9 @@
 !/tests/test_transcription.py
 !/tests/test_fullcalendar.py
 !/tests/test_followups.py
+!/tests/test_report_history.py
+!/tests/test_case_templates.py
+!/tests/test_case_pdf.py
 !/tests/test_global_search.py
 !/tests/test_home_dashboard.py
 !/tests/test_roster_workspace.py

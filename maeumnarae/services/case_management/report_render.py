@@ -17,7 +17,7 @@ def _list(items) -> str:
     return '<ul>' + ''.join(f'<li>{_plain(item)}</li>' for item in items if item.strip()) + '</ul>'
 
 
-def _field_html(field: FormField, value: Value) -> str:
+def field_html(field: FormField, value: Value) -> str:
     if field.type == 'rich_text':
         return clean_html(value)
     if field.type in ('list', 'multiple'):
@@ -59,6 +59,17 @@ def _flat_html(data: ReportData, show_empty: bool) -> str:
     return ''.join(result)
 
 
+def printable_fields(content, fields, show_empty):
+    for field in fields:
+        if not field.printable:
+            continue
+        value = content.values.get(field.id)
+        if not field.empty(value):
+            yield field, value
+        elif show_empty:
+            yield field, None
+
+
 def render_html(content: ReportBody | str, *, show_empty=False) -> str:
     if isinstance(content, str):
         return clean_html(content)
@@ -72,15 +83,10 @@ def render_html(content: ReportBody | str, *, show_empty=False) -> str:
                 result.append(f'<section><h2>{escape(section.title)}</h2>{table}</section>')
             continue
         parts = []
-        for field in fields:
-            value = content.values.get(field.id)
-            if field.empty(value):
-                if not show_empty:
-                    continue
-                body = '미입력'
-            else:
-                body = (goal_blocks(field, value) if closing and field.id in ('plans', 'outcomes')
-                        else _field_html(field, value))
+        for field, value in printable_fields(content, fields, show_empty):
+            body = ('미입력' if value is None else
+                    goal_blocks(field, value) if closing and field.id in ('plans', 'outcomes')
+                    else field_html(field, value))
             parts.append(f'<h3>{escape(field.label)}</h3><div>{body}</div>')
         if parts:
             result.append(f'<section><h2>{escape(section.title)}</h2>{"".join(parts)}</section>')

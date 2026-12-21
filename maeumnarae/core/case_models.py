@@ -150,16 +150,34 @@ class CaseReportInput(InputModel):
         return self
 
 
-class CaseReport(CaseReportInput, CaseStamp):
+class VersionNote(InputModel):
+    change_reason: str = Field(default='', max_length=500)
+    counseling_id: Positive | None = None
+
+
+class CaseReport(CaseReportInput, CaseStamp, VersionNote):
     pass
 
 
-class ReportDraft(CaseReport):
+class ReportDraft(CaseReportInput, AuthoredRecord):
+    case_id: Positive | None = None
+    student_id: Positive | None = None
+    case_title: str | None = Field(default=None, max_length=200)
     session_id: Identifier
     base_revision: int = Field(ge=0, strict=True)
+    revision: Positive
+    created_at: datetime
+    updated_at: datetime
+
+    @model_validator(mode='after')
+    def check_owner(self):
+        if (self.case_id is None) == (self.student_id is None):
+            raise ValueError('임시본의 학생 또는 사례를 확인하세요.')
+        return self
 
 
 class CaseTemplateInput(ReportDefinition):
+    description: str = Field(default='', max_length=1000)
     definition: FlatFields | Sections
     template_id: Identifier
     kind: ReportKind
@@ -168,6 +186,7 @@ class CaseTemplateInput(ReportDefinition):
 
 
 class CaseTemplate(CaseTemplateInput, AuthoredRecord):
+    is_default: Annotated[StrictInt, Field(ge=0, le=1)] = 0
     template_version: Positive
     created_at: datetime
     updated_at: datetime

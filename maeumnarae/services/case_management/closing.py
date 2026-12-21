@@ -117,7 +117,7 @@ def _observations(records, key):
     return '\n'.join(f'{p.when} · {getattr(p.review, key)}' for p in records if getattr(p.review, key))
 
 
-def _outcome(goal, points):
+def outcome(goal, points):
     first = points[0].review
     criteria = first.criteria
     labels = [EVALUATORS[first.evaluator], measure(criteria)]
@@ -149,7 +149,7 @@ def goal_rows(history: GoalHistory):
     plan = dict(goal=goal.goal,
                 intervention='\n'.join(filter(None, (goal.intervention, _observations(records, 'intervention')))),
                 progress='\n'.join(filter(None, ('목표 상태 · ' + STATUSES[goal.status], _observations(records, 'change')))))
-    rows = [_outcome(goal, points) for points in GoalHistory(goal, records).series()]
+    rows = [outcome(goal, points) for points in GoalHistory(goal, records).series()]
     if not rows:
         rows.append(dict(goal=goal.goal, criteria='비교 가능한 평가 없음', initial=goal.baseline,
                          final='', change='', achieved='달성' if goal.status == 'achieved' else '',

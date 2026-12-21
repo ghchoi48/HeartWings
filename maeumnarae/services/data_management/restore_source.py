@@ -77,6 +77,11 @@ def full_columns(version):
     columns = dict(partial.COLUMNS)
     for table in partial._missing_case_tables('full', version):
         del columns[table]
+    if 12 <= version < 18:
+        columns['case_templates'] = tuple(c for c in columns['case_templates'] if c not in partial.TEMPLATE_DEFAULTS)
+    if 12 <= version < 17:
+        for table, additions in partial.REPORT_ADDITIONS.items():
+            columns[table] = tuple(c for c in columns[table] if c not in additions)
     if 12 <= version < 16:
         columns['case_followups'] = tuple(c for c in columns['case_followups'] if c not in partial.FOLLOWUP_DEFAULTS)
     if 12 <= version < 14:

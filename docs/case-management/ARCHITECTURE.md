@@ -1,8 +1,8 @@
 # 마음나래 상담 사례관리 구조와 호환성
 
-2026-12-21 · 9단계 · 기준 `main`의 `e401aeb` · 앱 1.5.4 · DB 스키마 16 · [단계별 계획](PLAN.md) · [진행 기록](PROGRESS.md)
+2026-12-21 · 12단계 · 기준 `main`의 `3e2f449` · 앱 1.5.4 · DB 스키마 18 · [단계별 계획](PLAN.md) · [진행 기록](PROGRESS.md)
 
-**사례의 기준 키는 `counseling_cases.id`다.** 1단계에서 저장소, 2단계에서 사례 상태와 요약, 3단계에서 [공통 보고서 작성 엔진](#공통-보고서-작성-엔진)을 구현했다. 4단계에서 상담 일지의 세 진입점을 [공통 작성 화면](#화면과-비동기-처리)에 연결했다. 5·6단계에서 접수와 사례개념화 서식을 추가하고 7단계에서 [상담 목표와 평가](#상담-목표와-평가)를 연결했다. 8단계에 [종결보고서와 집계](#종결보고서와-집계), 9단계에 [추수 상담과 일정](#추수-상담과-일정)을 추가했다.
+**사례의 기준 키는 `counseling_cases.id`다.** 1단계에서 저장소, 2단계에서 사례 상태와 요약, 3단계에서 [공통 보고서 작성 엔진](#공통-보고서-작성-엔진)을 구현했다. 4단계에서 상담 일지의 세 진입점을 [공통 작성 화면](#화면과-비동기-처리)에 연결했다. 5·6단계에서 접수와 사례개념화 서식을 추가하고 7단계에서 [상담 목표와 평가](#상담-목표와-평가)를 연결했다. 8단계에 [종결보고서와 집계](#종결보고서와-집계), 9단계에 [추수 상담과 일정](#추수-상담과-일정)을 추가했다. 10단계의 [저장과 복원](#10단계-저장과-복원)에 이어 11단계에서 [사용자 정의 서식](#11단계-사용자-정의-서식)을 연결했다. 12단계에서 [사례 PDF 출력](#pdf와-사용자-서식)을 추가했다.
 
 [현재 코드](#현재-코드와-데이터-흐름) · [데이터 설계](#사례-데이터-구조) · [모듈과 화면](#모듈과-화면-구성) · [검색과 삭제](#검색과-삭제의-정합성) · [마이그레이션과 백업](#마이그레이션과-백업-호환성) · [개인정보와 출력](#개인정보-보호와-출력)
 
@@ -59,15 +59,15 @@
 
 ### 원본과 소유 관계
 
-[스키마](../../maeumnarae/core/case_schema.py)의 `CASE_SCHEMA`와 [Pydantic 모델](../../maeumnarae/core/case_models.py)이 v16 저장 형식을 정의한다. 검색·집계·참조에 쓰는 키, 상태, 날짜, 점수는 열로 두고 서식에 따라 달라지는 내용과 평가 당시 기준은 JSON으로 보존한다. 기존 사례의 열과 모델은 그대로다.
+[스키마](../../maeumnarae/core/case_schema.py)의 `CASE_SCHEMA`와 [Pydantic 모델](../../maeumnarae/core/case_models.py)이 v18 저장 형식을 정의한다. 검색·집계·참조에 쓰는 키, 상태, 날짜, 점수는 열로 두고 서식에 따라 달라지는 내용과 평가 당시 기준은 JSON으로 보존한다. 기존 사례의 열과 모델은 그대로다.
 
 | 테이블 | 키와 내용 | 소유·삭제 규칙 |
 |---|---|---|
 | `case_states` | 한 사례당 최대 한 행. `status`, `status_changed_on`, `started_on`, `closed_on` | 상태와 변경일은 함께 지정한다. 행이 없거나 상태가 NULL이면 미지정이다. 날짜만 기록할 수 있다. |
 | `case_reports` | `(case_id, kind, format)`별 현재본. 작성 상태, 서식 ID·버전, 데이터 버전, `data_json`, 수정 번호 | 항목식 원본은 JSON 한 건이다. 기존 자유서식은 필요할 때 메타데이터만 만들고 원문은 기존 열에서 읽는다. |
-| `case_report_versions` | 사례·종류·형식·수정 번호별 직전 원본과 당시 작성자·시각 | 본문이나 작성 상태가 바뀌거나 항목식을 삭제할 때 저장한다. 현재본 삭제 후에도 남고 사례 삭제 시 함께 사라진다. |
-| `case_report_drafts` | 사례·종류·형식·편집 세션별 임시본. `base_revision`과 임시본 자체 수정 번호는 독립적이다. | 명시적 저장에 임시본을 전달하면 같은 문서·기준 번호·세션·수정 번호를 확인하고 해당 임시본만 지운다. |
-| `case_templates` | 개인 서식 ID, 이름, 종류, 버전, 빈 항목 정의 | 학생·사례와 외래 키를 공유하지 않는다. 작성 당시 정의는 문서에 남는다. |
+| `case_report_versions` | 사례·종류·형식·수정 번호별 직전 원본, 최초 작성자·저장 시각·변경 사유·관련 회기 | 본문이나 작성 상태가 바뀌거나 항목식을 삭제할 때 저장한다. 현재본 삭제 후에도 남고 사례 삭제 시 함께 사라진다. |
+| `case_report_drafts` | 등록 전에는 학생, 등록 후에는 사례에 속한 종류·형식·편집 세션별 임시본. `base_revision`과 임시본 자체 수정 번호는 독립적이다. | 명시적 저장에 임시본을 전달하면 같은 문서·기준 번호·세션·수정 번호를 확인하고 해당 임시본만 지운다. |
+| `case_templates` | 개인 서식 ID, 이름, 설명, 종류, 기본 지정, 버전, 빈 항목 정의 | 학생·사례와 외래 키를 공유하지 않는다. 작성 당시 정의는 문서에 남는다. |
 | `case_goals` | 사례별 목표, 순서, 확인 방법, 시작·목표 수준, 평가 방식·방향·근거, 합의 내용, 행동 지표, 개입, 설정·검토일, 상태 | 평가가 남은 목표의 개별 삭제를 거부한다. 사례 삭제 시 목표와 평가를 함께 정리한다. |
 | `case_goal_reviews` | `(case_id, goal_id)` 복합 외래 키, 평가일·주체, 정수 점수, 서술, 변화, 개입, 다음 계획, 기준 사본, 선택적 일지 | 평가 시점 기준은 목표를 편집해도 유지한다. 미측정 NULL과 0을 구분한다. 일지를 지우면 연결만 해제한다. |
 | `case_followups` | 예정일·확인할 내용·방법·비고·결과, 알림·연기 여부, 요청 키와 선택적 일지 ID. 한 일지는 한 계획에만 연결한다. | 계획 자체는 일정이나 실적을 만들지 않는다. 일지를 지워도 계획을 보존한다. |
@@ -134,9 +134,31 @@
 
 1. [ReportEditor](../../maeumnarae/services/case_management/report_editor.py)는 사례 범위가 정해진 저장소와 문서 종류로 두 원본을 읽는다. `form`과 `linked`는 항목식 현재본이 없을 때만 사용한다. 1단계의 평면 `ReportData`는 유형을 추정하지 않고 읽기 전용으로 보여 준다. 알 수 없는 구조는 원본을 보존하고 안내한다. 자유서식은 계속 편집할 수 있다. 백업 검증 실패 시 적용 전에 중단한다.
 2. [ReportContent](../../maeumnarae/views/journals/case_management/report_fields.py)의 `switch`는 현재 입력을 검증한 뒤 `legacy_html`, `structured`, `preview`로 전환한다. 실패하면 기존 입력기를 유지한다. 두 작성 모드의 편집 내용은 독립적이며 전환할 때 자동 변환하지 않는다는 문구를 표시한다. 미리보기는 직전 형식의 작성 중인 문서를 읽기만 한다. 전환·취소만으로 DB에 쓰지 않는다.
-3. [작성 대화상자](../../maeumnarae/views/journals/case_management/report_dialog.py)는 기본적으로 기존 HTML을 먼저 연다. 항목별 현재본이 없는 접수 면접에는 [학교 접수 서식](../../maeumnarae/services/case_management/intake.py) `school.intake` v1을 제공한다. 간편·상세는 같은 문서의 표시 범위다. 간편 화면에서 접은 상세 내용도 저장·미리보기 대상이며, 응답 조건으로 숨은 값은 보존하되 출력하지 않는다. 신규 사례개념화는 `school.formulation` v1을 쓴다. 이 서식을 저장한 경우나 기존 HTML이 비어 있는 신규 개념화는 항목별로 연다. 신규 종결은 `school.closing` v2를 같은 방식으로 열고 v1도 유지한다. 기존 `common.intake`, `common.formulation`, `common.closing` 등 저장된 정의는 교체하지 않는다.
+3. [작성 대화상자](../../maeumnarae/views/journals/case_management/report_dialog.py)는 개인 기본 지정이 없으면 다음 규칙으로 연다. 항목별 현재본이 없는 접수 면접에는 [학교 접수 서식](../../maeumnarae/services/case_management/intake.py) `school.intake` v1을 제공한다. 간편·상세는 같은 문서의 표시 범위다. 간편 화면에서 접은 상세 내용도 저장·미리보기 대상이며, 응답 조건으로 숨은 값은 보존하되 출력하지 않는다. 신규 사례개념화는 `school.formulation` v1을 쓴다. 이 서식을 저장한 경우나 기존 HTML이 비어 있는 신규 개념화는 항목별로 연다. 신규 종결은 `school.closing` v2를 같은 방식으로 열고 v1도 유지한다. 기존 `common.intake`, `common.formulation`, `common.closing` 등 저장된 정의는 교체하지 않는다.
 4. 저장 전에 `capture()` 성공을 확인하고 `editor.for_save(status=...)`와 현재 형식의 `editor.revision`을 가져온다. `CaseRepository.save_document`에서 학생과 세션 세대, 기존 사례의 생성·수정 시각을 확인한다. 신규 등록 또는 사례명 변경과 현재 형식의 저장을 한 트랜잭션에서 처리하기 위해 기존 `save`와 내부 쓰기 코드를 공유한다. 자유서식은 표시본이 처음과 같으면 원래 HTML을 쓰고 항목식은 `CaseReportRepository.save_in_session`에서 정의와 수정 번호를 대조한다. 성공 시 반환된 사례와 해당 문서의 새 수정 번호만 다음 저장에 반영한다.
-5. 본문을 바꾸면 기본 저장 상태를 ‘작성 중’으로 표시한다. 상태 메뉴에서 ‘미작성’이나 ‘작성 중’을 지정할 수 있다. 제목만 수정하면 기존 작성 상태를 유지한다. ‘작성 완료’로 저장할 때만 표시된 필수 항목을 확인한다. 종결 보고서를 저장해도 사례 상태는 유지한다. 한 형식의 저장은 다른 형식의 변경을 저장하지 않는다. 닫기 확인에는 제목과 두 형식의 미저장 변경을 포함한다. 임시본 복구·버전 비교는 10단계에서 연결한다.
+5. 본문을 바꾸면 기본 저장 상태를 ‘작성 중’으로 표시한다. 상태 메뉴에서 ‘미작성’이나 ‘작성 중’을 지정할 수 있다. 제목만 수정하면 기존 작성 상태를 유지한다. ‘작성 완료’로 저장할 때만 표시된 필수 항목을 확인한다. 종결 보고서를 저장해도 사례 상태는 유지한다. 한 형식의 저장은 다른 형식의 변경을 저장하지 않는다. 닫기 확인에는 제목과 두 형식의 미저장 변경을 포함한다. 임시본 복구와 버전 비교는 [10단계 저장과 복원](#10단계-저장과-복원)을 따른다.
+
+### 11단계 사용자 정의 서식
+
+- [서식 관리](../../maeumnarae/views/journals/case_management/template_dialog.py)는 상담 일지에서 학생 선택 없이 열 수 있다. 보고서 안에서는 해당 문서 종류의 서식을 관리한다. 정식 항목별 원본이 없고 편집 중인 항목별 내용과 해당 창의 임시본이 없을 때만 다른 서식으로 작성을 시작한다. 자유서식 편집 내용은 별도로 유지한다.
+- 접수 면접·사례 개념화 보고서·종결 보고서마다 기본 제공 서식 하나와 개인 서식 목록이 있다. [저장소](../../maeumnarae/repositories/journals/case_report_repo.py)는 개인 서식 저장 시 종류와 버전을 대조한다. 기본 지정은 종류별로 한 트랜잭션에서 교체하고 서식 버전을 올리지 않는다. 지정 해제나 삭제 시 다음 새 문서부터 기본 제공 서식으로 돌아간다. 기본 제공 정의는 코드에 보관한다.
+- [편집기](../../maeumnarae/views/journals/case_management/template_editor.py)는 섹션·항목·선택지·표 열에 고정 ID를 생성한다. 표시 순서대로 배열을 저장하고 순서를 옮길 때 ID를 유지한다. 조건의 기준 항목을 지우거나 뒤로 옮기려 하면 변경을 취소한다. 사용자 서식은 공통 12유형과 가설 입력기를 쓴다. 학생 정보 자동 표시를 선택하면 새 문서에서만 학생 요약을 채운다. 간편·상세 접수 전환과 종결 집계 등 전용 동작은 해당 기본 제공 정의에서만 사용한다.
+- 보고서에 저장한 정의가 항상 우선이다. 정식 원본이 없는 임시본도 복구할 때 그 안의 정의로 입력기를 다시 만든다. 개인 서식의 이름·설명·순서 변경이나 삭제, 인수인계, 개인 데이터 교체로 과거 문서를 갱신하지 않는다. `printable=false`면 [공통 출력](../../maeumnarae/services/case_management/report_render.py)에서 항목명과 값 모두 제외한다. 표시 조건·필수 여부·검색 허용은 독립적이다. 기본값 true는 직렬화에서 생략해 이전 문서의 크기를 유지한다.
+
+#### 서식 파일과 검증
+
+[교환 모델](../../maeumnarae/services/case_management/templates.py)의 JSON v1은 `format="maeumnarae.case-template"`, `version=1`, `template` 세 키로 구성한다. `template`에는 종류, 이름, 설명과 섹션 정의만 담는다. 기본 입력값, 보고서 값, 임시본, 연결한 자료, 작성자, 로컬 서식 ID·개정 번호와 기본 지정 상태는 내보내지 않는다. 사용자가 문구에 직접 쓴 정보는 자동으로 식별할 수 없어 작성 및 다운로드 시 확인을 요청한다.
+
+[SecureUpload](../../maeumnarae/core/secure_upload.py)가 메모리에서 256 KiB까지 받는다. 중복 JSON 키, 허용하지 않은 속성, 잘못된 자료형, HTML 꺾쇠와 제어 문자, 과도한 중첩과 개수, 기본 입력값을 거절한다. 섹션과 전체 항목은 각각 최대 200개, 선택지 또는 표 열은 항목마다 최대 200개다. 조건은 공통 엔진의 앞선 항목과 값 비교만 받는다. 외부 문구를 코드·HTML로 해석하지 않는다. 파일과 기본값을 채운 모델의 크기를 모두 검사하고 검토 화면에서 명시적으로 가져올 때만 새 ID를 발급한다. 같은 종류와 이름은 사본 이름을 제안한다. 다른 파일 형식은 추후 같은 빈 정의 모델과 검증·검토 절차에 연결할 수 있다. 기존 일지 PDF용 HWPX 처리와는 분리한다.
+
+### 10단계 저장과 복원
+
+- [자동 임시저장](../../maeumnarae/views/journals/case_management/report_autosave.py)은 본문·사례명·작성 상태의 변경 시각과 첫 대기 시각을 단조 시계로 기록한다. 0.5초마다 확인해 마지막 입력 후 1.5초 또는 첫 변경 후 15초에 저장을 시도한다. 입력기·포커스와 비교 기준을 유지한 채 사본을 만들며, 두 형식과 미리보기 전환 후에도 변경을 추적한다. 같은 사본은 다시 쓰지 않고 원상 복귀한 임시본만 지운다. 하나의 창에서 임시저장·정식 저장·복구·폐기는 같은 비동기 잠금을 사용한다. 저장 중 들어온 변경은 다음 저장 기한을 따로 받는다.
+- [임시본 저장소](../../maeumnarae/repositories/journals/report_draft_repo.py)는 SQLCipher의 기존 트랜잭션 안에서 학생 또는 사례의 생성 시각과 세션 세대를 확인한다. 등록 전에는 학생만 소유하며 정식 사례를 만들지 않는다. 사례명만 바뀌면 하나의 임시본에 기록한다. 정식 저장은 같은 사례·종류·형식·세션·원본 번호·임시본 번호를 대조해 해당 사본을 제거한다. 첫 등록 때는 같은 창에서 편집한 다른 형식의 임시본을 새 사례에 연결한다. 정식 저장한 사례명은 그 사본에서도 정리한다. 실패하면 모두 롤백한다.
+- 정식 원본보다 오래된 편집도 별도 세션 임시본에는 남길 수 있다. 원본과 수정 번호가 다르면 정식 저장은 거부한다. [복구 화면](../../maeumnarae/views/journals/case_management/report_history.py)은 현재본과 임시본을 비교하고 기준이 다르면 경고한다. 복구를 선택하면 최신 원본 번호와 비교했던 사본을 다시 확인한 뒤 새 세션 번호를 발급한다. 뒤늦은 구 세션의 쓰기와 중복 복구를 거절한다. 이미 정식 저장한 문서의 서식·불변 연동 정보와 맞지 않는 임시본은 비교와 폐기만 허용한다. 성공한 마지막 임시저장 이후의 입력과 검증에 실패한 입력은 갑작스러운 종료 시 복구를 보장할 수 없다.
+- [버전 저장소](../../maeumnarae/repositories/journals/case_report_repo.py)는 현재본과 직전 사본에 선택적 변경 사유와 같은 사례의 회기 ID를 보관한다. 회기 번호와 날짜는 같은 학생·사례의 현재 완료 일지를 시작 시각·ID 순으로 계산한다. 일지 삭제 시 연결만 해제한다. 사례명·변경 사유·회기 선택만으로 별도 버전을 만들지 않는다. 예전 HTML의 최초 버전 시각은 당시 별도 기록이 없으면 사례 수정 시각을 사용한다.
+- 목록은 본문 없이 과거 10건씩 표시하고 선택한 버전만 읽는다. [필드별 차이](../../maeumnarae/services/case_management/report_diff.py)는 작성 당시 정의와 필드 ID로 맞추고 선택지·표·가설의 표시값을 비교한다. 조건으로 숨긴 값은 표시하지 않는다. HTML은 정제한 일반 텍스트만 비교하고 강조 표시는 이스케이프한 문자열에 고정 태그로 붙인다. 글자 서식과 링크 주소는 비교하지 않는다.
+- 이전 버전 복원은 현재 수정 번호·사례 수정 시각을 확인하고 DB에서 해당 버전을 다시 읽는다. 본문 또는 작성 상태가 다르면 직전 현재본을 남기고 복원 사유와 함께 다음 번호로 저장한다. 정의가 바뀌면 다시 열어 당시 서식을 불러온다. 사례명·사례 상태·목표·일지·추수 일정과 결과는 복원 대상에서 제외한다.
 
 ### 사례개념화와 근거 원본
 
@@ -187,7 +209,7 @@
 - **참고자료** · [사례별 조회](../../maeumnarae/repositories/journals/case_reference_repo.py)는 유형 선택 시 목록을 8건씩, 자료 선택 시 본문을 읽는다. 접수와 개념화는 저장된 형식별로 읽는다. 일지와 후속 조치는 학생·사례 두 키로 제한하고 목표와 추수 계획은 검증된 사례에서만 찾는다. 학생별로 관리하는 검사 중 `case_evidence`에 현재 사례와 연결된 검사만 보여 준다. 같은 검사의 연결이 여러 개여도 한 번만 표시한다. 사례개념화에서 ‘검사 연결하기’를 열면 해당 학생의 미연결 검사 날짜·대상·제목을 확인할 수 있다. 검사를 선택하면 보고서 저장과 별개로 사례에 연결한다. 연결 전에는 결과 본문을 읽지 않는다. 비공개 메모·첨부·녹음·축어록을 조회하지 않는다.
 - **반영** · [참고자료 패널](../../maeumnarae/views/journals/case_management/references.py)에서 출처와 문구를 확인하고 필요한 부분만 남긴 뒤 ‘본문에 삽입’을 누른다. 연결과 원문, 입력 위치가 여전히 같은지 확인한 뒤 선택한 텍스트 항목 또는 자유서식 끝에 덧붙인다. 원자료와 연결은 변경하지 않는다. 저장한 문장은 원자료를 바꾸거나 지워도 보고서에 남는다.
 - **오류와 이탈** · `run.io_bound` 전후로 클라이언트, 세션 세대, 요청 번호, 학생·사례·문서 키와 편집기 생존을 확인한다. 선택이 바뀌면 이전 내용을 즉시 숨기고 늦은 성공과 실패를 모두 버린다. 저장 중 중복 클릭을 막고 실패 시 입력을 유지한다. 보고서 저장이 미저장 일지를 초기화하지 않도록 목록 갱신과 편집기 초기화를 분리한다.
-- **자동 저장** · 10단계에서 `views/journals/transcript_autosave.py`의 지연 저장, 잠금, 요청 번호와 쓰기 중 추가 입력 처리 방식을 참고한다. 잠금 요청 시 새 작업을 막고 진행 중인 쓰기를 정리한 뒤 메모리 참조와 대화상자를 해제한다. 잠금 뒤 도착한 콜백은 쓰기와 표시를 모두 금지한다. 백그라운드 저장은 사용자 활동으로 보지 않는다.
+- **자동 저장** · [보고서 전용 저장 처리](#10단계-저장과-복원)를 사용한다. 잠금 요청 시 새 작업을 막고 진행 중인 쓰기를 정리한 뒤 메모리 참조와 대화상자를 해제한다. 잠금 뒤 도착한 콜백은 쓰기와 표시를 모두 금지한다. 백그라운드 저장은 사용자 활동으로 보지 않는다.
 - **화면 규칙** · [display_settings.py](../../maeumnarae/views/settings/display_settings.py)의 사용자 기본색, `--q-primary`, `--app-primary-accent`, `--app-font`와 `app-primary-soft`를 쓴다. [scroll_card](../../maeumnarae/views/shared/scroll_card.py), `shadow_scroll`, `JournalList`, `journal_card`, `JournalSelection`, `confirm_discard`, `delete_button`을 재사용한다. `rounded-2xl` 카드, `p-5` 본문, `gap-4` 간격, 기존 Material 아이콘과 `outline`·`flat` 동작을 따른다. [motion.css](../../resources/motion.css)의 동작 감소 설정을 존중한다. 상태를 글자로도 표시하고 초점 이동, Enter·Space, 한글 입력, 확대 글꼴과 두 테마를 확인한다.
 
 ## 검색과 삭제의 정합성
@@ -224,14 +246,14 @@
 
 ### 현재 지원 경로
 
-DB의 `PRAGMA user_version`, 앱 버전 기록 `app_db_version`, 백업 컨테이너 버전, 부분 백업 형식 버전과 보고서 정의 버전을 구분한다. 아래 수치는 v16 코드가 허용하는 조합이다. 모든 과거 설치본에서 직접 시험했다는 의미는 아니다.
+DB의 `PRAGMA user_version`, 앱 버전 기록 `app_db_version`, 백업 컨테이너 버전, 부분 백업 형식 버전과 보고서 정의 버전을 구분한다. 아래 수치는 v18 코드가 허용하는 조합이다. 모든 과거 설치본에서 직접 시험했다는 의미는 아니다.
 
 | 경로 | 현재 구조와 버전 | 확인할 코드 |
 |---|---|---|
-| DB 최초 생성·열기 | 빈 DB는 최신 `SCHEMA`로 생성한다. v11 이하는 현재 `CASE_SCHEMA`를 추가한다. v12의 상태 표를 재구성하고 v12·13에 목표와 평가 변경을 적용한다. v12~14에는 자문 연결 표를, v12~15에는 추수 계획 열과 인덱스·트리거를 추가한다. 키 슬롯 바인딩이 있는 DB는 v9부터 업그레이드 가능하다. | [Database.initialize](../../maeumnarae/core/database.py), [live_database._bound_database](../../maeumnarae/core/live_database.py), `initialize_app_database`, `cli.py` |
-| 기존 전체 `.db` | 앱 스키마 1~16의 허용 테이블·열을 판정한다. `_snapshot`은 암호화 복사 후 검색 인덱스를 제거한다. | [database_maintenance.py](../../maeumnarae/services/data_management/database_maintenance.py), [restore_source.py](../../maeumnarae/services/data_management/restore_source.py) |
-| 기존 부분 `.db` | 형식 1은 스키마 5, 형식 2는 6~16, 행 단위 형식 3은 9~16이다. 1·2는 JSON, 3은 테이블 목록과 `partial_rows`를 읽는다. | [partial_backup.py](../../maeumnarae/services/data_management/partial_backup.py), [partial_backup_files.py](../../maeumnarae/services/data_management/partial_backup_files.py) |
-| 독립 `.mnbak` | 컨테이너·암호화 버전 1, 스키마 9~16, 전체 내용 형식 1 또는 부분 내용 형식 3이다. 수동 백업 UI는 `manual_enabled`에 따라 달라진다. 자동·복원 전·전체 초기화 전 백업은 관리 사유를 가진 전체 백업이다. | [core/backup_keys.py](../../maeumnarae/core/backup_keys.py), [independent_backup.py](../../maeumnarae/services/data_management/independent_backup.py), `backup_container.py` |
+| DB 최초 생성·열기 | 빈 DB는 최신 `SCHEMA`로 생성한다. v11 이하는 현재 `CASE_SCHEMA`를 추가한다. v12의 상태 표를 재구성하고 v12·13에 목표와 평가 변경을 적용한다. v12~14에는 자문 연결 표를, v12~15에는 추수 계획 열과 인덱스·트리거를 추가한다. v12~16에는 보고서 메타데이터와 임시본 소유 규칙을 적용한다. v12~17에는 개인 서식 설명과 기본 지정 열을 추가한다. 키 슬롯 바인딩이 있는 DB는 v9부터 업그레이드 가능하다. | [Database.initialize](../../maeumnarae/core/database.py), [live_database._bound_database](../../maeumnarae/core/live_database.py), `initialize_app_database`, `cli.py` |
+| 기존 전체 `.db` | 앱 스키마 1~18의 허용 테이블·열을 판정한다. `_snapshot`은 암호화 복사 후 검색 인덱스를 제거한다. | [database_maintenance.py](../../maeumnarae/services/data_management/database_maintenance.py), [restore_source.py](../../maeumnarae/services/data_management/restore_source.py) |
+| 기존 부분 `.db` | 형식 1은 스키마 5, 형식 2는 6~18, 행 단위 형식 3은 9~18이다. 1·2는 JSON, 3은 테이블 목록과 `partial_rows`를 읽는다. | [partial_backup.py](../../maeumnarae/services/data_management/partial_backup.py), [partial_backup_files.py](../../maeumnarae/services/data_management/partial_backup_files.py) |
+| 독립 `.mnbak` | 컨테이너·암호화 버전 1, 스키마 9~18, 전체 내용 형식 1 또는 부분 내용 형식 3이다. 수동 백업 UI는 `manual_enabled`에 따라 달라진다. 자동·복원 전·전체 초기화 전 백업은 관리 사유를 가진 전체 백업이다. | [core/backup_keys.py](../../maeumnarae/core/backup_keys.py), [independent_backup.py](../../maeumnarae/services/data_management/independent_backup.py), `backup_container.py` |
 | 공통 복원 | `prepare_restore`가 암호화된 입력 사본을 판별하고 검증용 DB를 만든다. `apply_restore`가 적용 전에 대상·세대·쓰기 번호·바인딩·파일 상태·후보 해시를 대조한다. | [backup_files.py](../../maeumnarae/services/data_management/backup_files.py), [restore_staging.py](../../maeumnarae/services/data_management/restore_staging.py), `views/data_management/backup_restore_view.py` |
 
 `partial_backup._schema`는 앱 소유 DDL만 빈 메모리 DB에 실행해 `COLUMNS`, `ORDER`, `TYPES`를 계산한다. 사용자 자료는 SQLCipher 연결에서 다룬다. `_check_schema`는 실제 필수 테이블·열·버전을 검사한다. `independent_backup._full`은 앱 스키마와 명시 열로 행을 복사·대조한 뒤 트리거를 설치해 기존 작성자를 보존한다. 두 부분 복원 경로는 `_apply`로 선택 영역을 지우고 외래 키 순서에 맞춰 재삽입한다. `_insert`는 작성자 스냅샷 트리거가 변경한 원래 작성자를 복구한다.
@@ -247,6 +269,16 @@ DB의 `PRAGMA user_version`, 앱 버전 기록 `app_db_version`, 백업 컨테�
 | 검색 인덱스·미리보기·화면 캐시 | 복원 후 다시 생성 | 변경 자료 기준으로 동기화 | 변경 자료 기준으로 동기화 |
 
 **부분 복원은 영역 전체를 교체한다.** 예를 들어 v11 상담 백업에는 새 목표가 없다. 이 백업을 복원하면 대상의 새 목표도 교체 범위에 들어간다. 동일한 정수 ID가 다른 학생이나 사례를 가리킬 수 있으므로 대상의 기존 목표를 남겨 새 원본에 연결하지 않는다. 복원 미리보기에 없어지는 자료와 건수를 설명하고 전체 안전 백업을 재검증한 뒤 명시적으로 확인받는다. 반대로 v11 개인 백업을 복원해도 사례와 목표는 유지한다.
+
+### 11단계 마이그레이션과 복구
+
+v18은 `TEMPLATE_SCHEMA`로 개인 영역 `case_templates`에 `description`과 `is_default`를 추가한다. 종류별 부분 고유 인덱스로 기본 지정 중복을 막는다. 기존 행에는 빈 설명과 0을 부여한다. v12~17 전체 백업은 해당 버전의 열만 읽어 새 열의 기본값을 사용한다. 개인 부분 백업 형식 2·3은 같은 순서로 열 값을 보완한다. 상담 영역에는 개인 설정을 복사하지 않는다. v17 이하만 지원하는 앱은 v18 DB를 열 수 없다.
+
+### 10단계 마이그레이션과 복구
+
+v17의 `REPORT_SCHEMA`는 현재본과 이력에 `change_reason`, `counseling_id`를 추가한다. 기존 자료의 기본값은 빈 사유와 미연결이다. 임시본은 기존 열 앞에 `student_id`와 `case_title`을 둔 표로 이전한다. 기존 임시본은 사례와 기준 번호·수정 번호·본문·작성 시각을 유지한다. 학생과 사례 중 한쪽만 소유할 수 있다. 등록 전 임시본은 학생 삭제로, 사례 소속 임시본과 버전은 사례 또는 학생 삭제로 정리한다. 자동 보존 기한을 두지 않는다.
+
+기존 전체 백업은 `full_columns`에서 원래 열만 읽고, 부분 백업 형식 2·3은 `REPORT_ADDITIONS`에 따라 누락 열을 보완한다. 전체·상담 백업에는 등록 전 임시본까지 포함하고 개인 백업에는 포함하지 않는다. 검색·출력 대상은 그대로 유지하고 복원 전 쓰기 변경 검사도 유지한다. v16 이하만 지원하는 앱은 v17 DB를 열 수 없다.
 
 ### 9단계 마이그레이션과 복구
 
@@ -295,10 +327,13 @@ v12·13의 목표 상태 제약을 확장하기 위해 `migrate_goals`가 목표
 
 `journal_fields.py`와 `journal_hwpx.py`는 일지별 허용 필드와 HWPX 구문을 정의하고 `journal_template_pdf.py`가 렌더링한다. [JournalTemplates](../../maeumnarae/repositories/reports/journal_templates_repo.py)는 최초 등록 시 생성하는 개인 영역 `journal_pdf_templates`에 파일을 보관한다. `KINDS`는 여섯 종류의 일지와 서식 테이블 CHECK 조건에 쓰인다. 여기에 새 보고서 종류만 덧붙이면 기존 DB 제약과 맞지 않을 수 있다.
 
-**제안** · 사례 전용 요청에서 학생·사례·종류·형식·선택 항목을 검증한다. 한 번의 읽기에서 허용 필드만 담은 불변 스냅샷을 만든다. 기존 `rich_blocks`, 한글 글꼴 RIDIBatang·JournalSans, ReportLab `BytesIO`, [DocumentPreview](../../maeumnarae/views/journals/attachment_preview.py)와 pypdfium2 경로를 재사용한다. 기존 일지 일괄 PDF, 나이스용 XLSX와 내부결재 대장에는 사례 내용을 추가하지 않는다.
+**12단계 사례 출력** · [출력 창](../../maeumnarae/views/reports/case_print_view.py)은 상담 일지에서 선택한 사례에 한정한다. [사례 전용 요청](../../maeumnarae/services/reports/case_print_models.py)과 [출력 저장소](../../maeumnarae/repositories/reports/case_print_repo.py)를 사용한다. 기존 일지 일괄·학생별 PDF, 나이스용 XLSX와 내부결재 대장의 조회 범위는 유지한다.
 
-- 비밀 메모·연락처·첨부·축어록·초안·이력·참고 패널 원문은 조회에서 제외한다. 가계도는 별도 선택한다. 현재 `masked_snapshot`은 정해진 이름 필드만 바꾸므로 자유서술과 사례명에 남을 수 있는 이름을 교사가 검토하도록 안내한다.
-- 생성 전후 클라이언트 출력 번호, 대상, 세션 세대, 쓰기 번호, 출력 옵션을 대조한다. 변경·취소·잠금 시 기존 바이트와 페이지 캐시를 폐기한다. 파일명과 문서 속성에 식별정보를 넣지 않는다. 명시적 다운로드·인쇄 시 DB 밖에 사본이 남을 수 있음을 알린다.
+- `CaseScope`로 세션 세대, 학생·사례 ID와 사례 생성 시각을 확인한다. 한 읽기 트랜잭션에서 선택한 형식의 정식 현재본, 완료 일지, 사례에 명시적으로 연결된 검사, 목표와 평가 당시 기준, 추수 계획 중 요청한 항목을 불변 스냅샷으로 만든다. 비밀 메모, 학생 연락처 원본, 첨부, 축어록, 임시본, 이전 버전과 참고 패널 원문은 추가로 읽지 않는다.
+- 항목별 서식은 저장 당시 정의의 순서·표시 조건과 `printable`을 적용한다. 기존 HTML은 정제 후 텍스트·목록·표로 출력한다. 현재 성과 그래프는 완료 회기와 별도 평가 중 주체와 기준이 같은 수치만 묶는다. 종결보고서의 비교표·그래프는 그 문서에 저장한 값만 쓴다.
+- [PDF 생성기](../../maeumnarae/services/reports/case_pdf.py)는 DB 트랜잭션 밖에서 기존 `rich_blocks`, RIDIBatang·JournalSans, ReportLab과 `BytesIO`를 쓴다. 표는 머리행을 반복하고 6열을 넘으면 행마다 항목명과 값을 나란히 배치한다. 그래프는 관측값 한 행 단위로 나눈다. 평문 임시 HTML·PDF·이미지를 쓰지 않는다.
+- 학생 이름 가림과 개인정보 가림은 별도 옵션이다. 인식한 학생 정보 칸을 제외하고 현재 이름 등 가릴 문자열은 HTML 서식 태그로 나뉘어도 치환한다. 자유서술의 다른 이름, 연락처나 이미 복사한 식별정보를 모두 탐지할 수 없어 검토 안내를 표시한다. 파일명과 PDF 속성에는 식별정보를 넣지 않는다.
+- 조회·생성·DB 재확인은 `run.io_bound`로 처리한다. [DocumentPreview](../../maeumnarae/views/journals/attachment_preview.py)와 PDFium으로 검토한 바이트만 내보낸다. 출력 번호, 대상, 세션 세대, 쓰기 번호나 옵션이 달라지거나 작업을 닫으면 늦은 결과를 버리고 미리보기와 페이지 캐시를 폐기한다. 인쇄와 다운로드 전에는 DB 밖에 사본이 남을 수 있음을 알린다.
 - 가계도와 사례개념화 도식은 제한된 도형·문자 모델에서 로컬 화면과 PDF로 각각 그린다. 사용자 제공 HTML·스크립트·외부 이미지를 실행하지 않는다. 도식 편집이 학생의 `family_members`를 바꾸거나 연락처를 복사하지 않도록 한다.
 
 ### 로컬 AI와 STT
