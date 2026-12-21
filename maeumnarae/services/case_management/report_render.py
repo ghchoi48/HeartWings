@@ -5,6 +5,8 @@ from html import escape
 from maeumnarae.core.case_models import ReportBody, ReportData
 from maeumnarae.core.report_forms import FormField, Value
 from maeumnarae.core.rich_text import clean_html
+from maeumnarae.services.case_management.closing import CLOSING_FORMS
+from maeumnarae.services.case_management.closing_render import comparison, goal_blocks
 
 
 def _plain(text: str) -> str:
@@ -63,7 +65,12 @@ def render_html(content: ReportBody | str, *, show_empty=False) -> str:
     if isinstance(content, ReportData):
         return _flat_html(content, show_empty)
     result = [f'<h1>{escape(content.definition.name)}</h1>']
+    closing = content.definition in CLOSING_FORMS
     for section, fields in content.visible_sections():
+        if closing and section.id == 'comparison':
+            if table := comparison(content.values, show_empty):
+                result.append(f'<section><h2>{escape(section.title)}</h2>{table}</section>')
+            continue
         parts = []
         for field in fields:
             value = content.values.get(field.id)
@@ -72,7 +79,8 @@ def render_html(content: ReportBody | str, *, show_empty=False) -> str:
                     continue
                 body = '미입력'
             else:
-                body = _field_html(field, value)
+                body = (goal_blocks(field, value) if closing and field.id in ('plans', 'outcomes')
+                        else _field_html(field, value))
             parts.append(f'<h3>{escape(field.label)}</h3><div>{body}</div>')
         if parts:
             result.append(f'<section><h2>{escape(section.title)}</h2>{"".join(parts)}</section>')

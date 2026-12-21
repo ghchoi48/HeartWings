@@ -4,11 +4,15 @@ from nicegui import run, ui
 
 from maeumnarae.core.case_models import ReportData
 from maeumnarae.core.database import ConflictError, DatabaseError
-from maeumnarae.core.report_forms import FormData, ReportForm
+from maeumnarae.core.report_forms import FormData
 from maeumnarae.repositories.journals.case_report_repo import CaseReportRepository
+from maeumnarae.repositories.journals.closing_repo import ClosingRepository
+from maeumnarae.services.case_management.closing import CLOSING, CLOSING_FORMS, COUNTS
 from maeumnarae.services.case_management.formulation import FORMULATION
 from maeumnarae.services.case_management.intake import INTAKE, detail_ids, student_summary
 from maeumnarae.services.case_management.report_editor import ReportEditor
+from maeumnarae.views.journals.case_management.closing_tools import ClosingTools
+from maeumnarae.views.journals.case_management.followup_dialog import FollowupDialog
 from maeumnarae.views.journals.case_management.hypotheses import Hypotheses
 from maeumnarae.views.journals.case_management.references import ReferencePanel
 from maeumnarae.views.journals.case_management.report_fields import ReportContent, ReportFields
@@ -28,11 +32,14 @@ def open_document(database, case, kind, student):
         return ReportEditor(reports, kind, form=FORMULATION)
     if kind == 'intake':
         return ReportEditor(reports, kind, form=INTAKE, linked={'student_snapshot': student_summary(student)})
-    # 개별 보고서 정의가 없는 동안에도 독립적인 항목별 본문을 작성할 수 있다.
-    form = ReportForm(template_id=f'common.{kind}', template_version=1, name=NAMES[kind], kind=kind,
-                      sections=[dict(id='main', title='보고서', fields=[
-                          dict(id='body', type='multiline', label='본문', searchable=True)])])
-    return ReportEditor(reports, kind, form=form)
+    editor = ReportEditor(reports, kind, form=CLOSING)
+    if not editor.original and isinstance(editor.data, FormData):
+        values = ClosingRepository(database, case).summary() if case else {}
+        try:
+            editor.data = editor.data.updated(dict(values, student=' '.join(student_summary(student).splitlines())))
+        except ValueError:
+            editor.notice = '집계 자료의 형식 또는 분량을 확인해 주세요. 빈 서식에서 필요한 항목을 다시 불러올 수 있습니다.'
+    return editor
 
 
 class ReportDialog:
@@ -46,6 +53,7 @@ class ReportDialog:
         self.generation = cases.database.session_generation
         self.saved_case = None
         self.saved_source = None
+        self.followups_changed = self.managing_followups = False
         self.conflict = False
         self.saving = self.confirming = False
         self.baseline = {'legacy_html': editor.html, 'structured': editor.data}
@@ -54,7 +62,9 @@ class ReportDialog:
         self.choices = {}
         self.kind = editor.legacy.kind
         self.formulation = isinstance(editor.data, FormData) and editor.data.definition == FORMULATION
-        if self.formulation and (editor.original or not editor.html.strip()):
+        self.closing = isinstance(editor.data, FormData) and editor.data.definition in CLOSING_FORMS
+        self.automatic = dict(editor.data.values) if self.closing and not editor.original else {}
+        if (self.formulation or self.closing) and (editor.original or not editor.html.strip()):
             editor.switch('structured')
         self.detail_ids = detail_ids(editor.data)
         self.detailed = bool(self.detail_ids and self.detail_ids.intersection(editor.data.values))
@@ -70,7 +80,8 @@ class ReportDialog:
                 with ui.element('div').classes('writer-main bg-slate-50'):
                     with ui.column().classes('writer-paper w-full gap-3'):
                         if self.kind == 'closing':
-                            ui.label('종결 보고서를 저장해도 사례는 종결되지 않습니다.').classes('text-sm text-slate-500')
+                            ui.label('저장과 작성 완료는 보고서에만 적용됩니다. 사례 종결은 상담 일지의 ‘상태 변경’에서 선택하세요.').classes(
+                                'text-sm text-slate-600')
                         if self.detail_ids:
                             self.scope_note = ui.label(
                                 '간편·상세 접수는 한 문서이며 저장과 미리보기에 상세 내용도 포함됩니다.'
@@ -115,14 +126,35 @@ class ReportDialog:
         with ui.row().classes('writer-bar'):
             panel_button('목차', 'format_list_bulleted', 'outline-pane')
             self.modes = {}
-            modes = ({'legacy_html': '기존 자유 작성', 'simple': '간편 접수', 'detail': '상세 접수'}
-                     if self.detail_ids else {'legacy_html': '기존 자유서식', 'structured': '사례개념화 서식'}
-                     if self.formulation else MODES)
+            modes = MODES
+            if self.detail_ids:
+                modes = {'legacy_html': '기존 자유 작성', 'simple': '간편 접수', 'detail': '상세 접수'}
+            elif self.formulation or self.closing:
+                modes = {'legacy_html': '기존 자유서식', 'structured': '종결보고서 서식' if self.closing else '사례개념화 서식'}
             for key, name in modes.items():
                 self.modes[key] = ui.button(name, on_click=lambda k=key: self.switch(k)).props('dense flat').classes('px-3')
             self.state = ui.label().classes('text-sm text-slate-600').props('role=status')
             ui.space()
+            if self.kind == 'closing':
+                self.followup_button = ui.button('추수 상담 관리', icon='event_repeat',
+                                                 on_click=self.open_followups).props('outline dense')
+                self.followup_button.set_enabled(self.case is not None)
             panel_button('참고자료', 'library_books', 'reference-pane')
+
+    async def open_followups(self):
+        if not self.live() or not self.case or self.managing_followups or self.saving or self.confirming:
+            return
+        self.managing_followups = True
+        with self.card:
+            screen = FollowupDialog(self.cases.database, self.case, self.live)
+        try:
+            await screen.load()
+            if self.live() and await screen.dialog and self.live():
+                self.followups_changed = True
+        finally:
+            self.managing_followups = False
+            if not screen.dialog.is_deleted:
+                screen.dialog.delete()
 
     def choose(self, key):
         if self.live() and not self.saving:
@@ -187,6 +219,8 @@ class ReportDialog:
         if rebuild:
             self.outline.build()
             if isinstance(self.body.content, ReportFields):
+                if self.closing:
+                    self.tools = ClosingTools(self, self.body.content)
                 for control in self.body.content.controls.values():
                     if isinstance(control, Hypotheses):
                         control.open_source = self.references.open_source
@@ -234,6 +268,8 @@ class ReportDialog:
                    if view.groups[f.id].visible and f.type in ('text', 'multiline', 'rich_text')}
         if self.detail_ids and 'presenting_problem' in targets:
             return {'presenting_problem': targets['presenting_problem'], **targets}
+        if self.closing:
+            return {key: item for key, item in targets.items() if item[2] == 'multiline'}
         return targets
 
     async def close(self):
@@ -261,6 +297,19 @@ class ReportDialog:
         if not title.strip() or len(title) > 200:
             self.error.text = '사례명을 1~200자로 입력해 주세요.'
             return
+        if self.closing and source == 'structured':
+            values = self.editor.data.values
+            if values.get('started_on') and values.get('closed_on') and values['started_on'] > values['closed_on']:
+                self.error.text = '상담 종결일은 시작일과 같거나 이후여야 합니다.'
+                return
+            if any(isinstance(values.get(k), float) and not values[k].is_integer() for k in COUNTS):
+                self.error.text = '상담 시간과 횟수는 정수로 입력하세요.'
+                return
+            if not self.editor.original and 'case_title' not in values:
+                self.body.content.controls['case_title'].value = title.strip()
+                if not self.body.capture():
+                    self.error.text = self.body.message.text
+                    return
         if complete and source == 'structured' and isinstance(self.editor.data, FormData):
             missing = self.editor.data.missing()
             if missing:
@@ -268,6 +317,8 @@ class ReportDialog:
                 self.error.text = '작성 완료 전에 입력해 주세요 · ' + ', '.join(labels[:4])
                 return
         status = 'completed' if complete else self.progress_for(source)
+        if self.closing and source == 'structured' and not self.editor.original and not complete and source not in self.choices:
+            status = 'in_progress'
         if (self.case and self.initial_title == title and not self.changed(source)
                 and status == self.status[source] and (source == 'legacy_html' or self.editor.original)):
             self.refresh()
@@ -290,14 +341,22 @@ class ReportDialog:
             if self.title.value == title:
                 self.title.value = saved.title
             self.editor.saved(report)
+            if self.closing and source == 'structured':
+                self.automatic.clear()
             self.baseline[source] = self.editor.html if source == 'legacy_html' else report.data
             self.status[source] = report.status
             self.choices.pop(source, None)
             if first_save:
                 self.heading.text = NAMES[self.kind]
+                if self.kind == 'closing':
+                    self.followup_button.enable()
                 if self.on_created:
                     self.on_created(saved)
                 self.references.reset(self.cases.database, saved)
+                if self.closing and source == 'structured':
+                    for region in self.body.content.actions.values():
+                        region.clear()
+                    self.tools = ClosingTools(self, self.body.content)
         except DatabaseError as error:
             if self.live():
                 self.conflict = isinstance(error, ConflictError)

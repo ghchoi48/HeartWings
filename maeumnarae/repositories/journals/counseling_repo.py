@@ -4,7 +4,7 @@ from datetime import datetime
 
 from pydantic import BaseModel
 
-from maeumnarae.core.database import Database, NotFoundError
+from maeumnarae.core.database import ConflictError, Database, NotFoundError
 from maeumnarae.core.models import Counseling, CounselingInput, StudentTimelineEntry
 from maeumnarae.repositories.journals.case_data_repo import JournalReviews
 from maeumnarae.repositories.journals.attachment_repo import insert_attachments
@@ -20,6 +20,18 @@ class CounselingSummary(BaseModel):
     status: str
     title: str
     counseling_area: str
+    is_followup: bool = False
+
+
+def insert_counseling(connection, data):
+    """검증한 예약·일지를 호출자의 트랜잭션에서 추가한다."""
+    return connection.execute(
+        '''INSERT INTO counseling
+        (student_id, case_id, starts_at, duration_minutes, category, status, title,
+         content_markdown, content_format, counseling_method, counseling_target, counseling_area, follow_up, private_note_html, created_at, updated_at)
+        VALUES (:student_id, :case_id, :starts_at, :duration_minutes, :category, :status, :title,
+                :content_markdown, :content_format, :counseling_method, :counseling_target, :counseling_area,
+                :follow_up, :private_note_html, :created_at, :updated_at)''', data).lastrowid
 
 
 class CounselingRepository:
@@ -38,7 +50,8 @@ class CounselingRepository:
         check_page(limit, offset)
         with self.database.session() as connection:
             rows = connection.execute(
-                '''SELECT id, starts_at, duration_minutes, category, status, title, counseling_area
+                '''SELECT id, starts_at, duration_minutes, category, status, title, counseling_area,
+                          EXISTS(SELECT 1 FROM case_followups WHERE counseling_id=counseling.id) AS is_followup
                    FROM counseling WHERE student_id=? AND case_id=?
                    ORDER BY starts_at DESC, id DESC LIMIT ? OFFSET ?''',
                 (student_id, case_id, limit, offset))
@@ -60,17 +73,11 @@ class CounselingRepository:
                     data['case_id'] = cursor.lastrowid
                 else:
                     data['case_id'] = row['id']
-            cursor = connection.execute(
-                '''INSERT INTO counseling
-                (student_id, case_id, starts_at, duration_minutes, category, status, title,
-                 content_markdown, content_format, counseling_method, counseling_target, counseling_area, follow_up, private_note_html, created_at, updated_at)
-                VALUES (:student_id, :case_id, :starts_at, :duration_minutes, :category, :status, :title,
-                        :content_markdown, :content_format, :counseling_method, :counseling_target, :counseling_area,
-                        :follow_up, :private_note_html, :created_at, :updated_at)''', data)
-            insert_attachments(connection, 'counseling', cursor.lastrowid, attachments)
+            journal_id = insert_counseling(connection, data)
+            insert_attachments(connection, 'counseling', journal_id, attachments)
             for draft in transcripts:
-                insert_transcript(connection, cursor.lastrowid, draft)
-            row = connection.execute('SELECT * FROM counseling WHERE id=?', (cursor.lastrowid,)).fetchone()
+                insert_transcript(connection, journal_id, draft)
+            row = connection.execute('SELECT * FROM counseling WHERE id=?', (journal_id,)).fetchone()
             entry = Counseling.model_validate(dict(row))
             if reviews:
                 reviews.apply(self.database, connection, entry, creating=True)
@@ -102,12 +109,18 @@ class CounselingRepository:
                      limit=limit, offset=offset)).fetchall()
             return [Counseling.model_validate(dict(row)) for row in rows]
 
-    def update(self, counseling_id: int, counseling: CounselingInput, *,
+    def update(self, counseling_id: int, counseling: CounselingInput, *, expected: Counseling | None = None,
                reviews: JournalReviews | None = None) -> Counseling:
         """상담 입력 전체를 교체하고 생성 시각과 ID는 보존한다."""
         data = input_values(counseling, CounselingInput)
         data.update(id=counseling_id, updated_at=now_text())
         with self.database.session(write=True, topic='journal') as connection:
+            if expected:
+                row = connection.execute('SELECT created_at,updated_at FROM counseling WHERE id=?',
+                                         (counseling_id,)).fetchone()
+                if (not row or expected.id != counseling_id or datetime.fromisoformat(row[0]) != expected.created_at
+                        or datetime.fromisoformat(row[1]) != expected.updated_at):
+                    raise ConflictError('다른 화면에서 일정 또는 일지가 변경되었습니다. 일지를 다시 열어 주세요.')
             if reviews and not connection.execute(
                     'SELECT 1 FROM counseling WHERE id=? AND student_id=? AND case_id=?',
                     (counseling_id, reviews.case.student_id, reviews.case.id)).fetchone():

@@ -4,6 +4,8 @@ from nicegui import ui
 
 from maeumnarae.core.report_forms import FormData, FormField
 from maeumnarae.core.rich_text import clean_html
+from maeumnarae.services.case_management.closing import CLOSING_FORMS
+from maeumnarae.services.case_management.closing_render import graph
 from maeumnarae.services.case_management.report_editor import ReportEditor
 from maeumnarae.views.journals.case_management.hypotheses import Hypotheses
 from maeumnarae.views.shared.rich_text_editor import rich_text_editor
@@ -30,19 +32,32 @@ def report_preview(editor: ReportEditor, *, show_empty=False):
 class RepeatedRows:
     """행 추가·삭제 때 다른 행의 입력 컴포넌트와 포커스를 재생성하지 않는다."""
 
-    def __init__(self, field: FormField, value):
+    def __init__(self, field: FormField, value, *, closing=False):
         self.field = field
+        self.closing = closing
         self.rows = {}
         self.changed = None
         self.container = ui.column().classes('w-full gap-2')
         for item in value or ():
             self.add(item)
-        ui.button('행 추가' if field.columns else '항목 추가', icon='add',
+        names = {'plans': '목표 추가', 'outcomes': '평가 추가', 'custom': '비교 항목 추가'} if closing else {}
+        ui.button(names.get(field.id, '행 추가' if field.columns else '항목 추가'), icon='add',
                   on_click=lambda: self.add()).props('flat dense')
 
     def add(self, item=None):
         with self.container, ui.row().classes('w-full items-start gap-2') as row:
-            if self.field.columns:
+            if self.closing:
+                row.classes('closing-row closing-' + self.field.id)
+                cells = self.rows[row] = {}
+                for col in self.field.columns:
+                    with ui.column().classes('w-full min-w-0 gap-1 cell-' + col.id):
+                        cells[col.id] = ui.textarea(col.label, value=(item or {}).get(col.id, '')).props(
+                            'autogrow outlined dense').classes('w-full')
+                        if col.id == 'points':
+                            ui.label('한 줄에 날짜 또는 회기 = 점수 형식으로 입력하세요. 예) 1회기 = 0').classes('text-sm')
+                            plot = ui.html(graph(cells[col.id].value)).classes('w-full')
+                            cells[col.id].on_value_change(lambda e: plot.set_content(graph(e.value or '')))
+            elif self.field.columns:
                 self.rows[row] = {
                     col.id: ui.textarea(col.label, value=(item or {}).get(col.id, '')).props(
                         'autogrow outlined dense').classes('flex-1 min-w-32')
@@ -78,13 +93,13 @@ class RepeatedRows:
         return [cell.value or '' for cell in self.rows.values()]
 
 
-def _control(field, value):
+def _control(field, value, *, closing=False):
     if field.type == 'linked':
         return ui.label(value or '미입력').classes('whitespace-pre-wrap break-words')
     if field.type == 'hypotheses':
         return Hypotheses(field, value)
     if field.type in ('list', 'table'):
-        return RepeatedRows(field, value)
+        return RepeatedRows(field, value, closing=closing)
     if field.type == 'rich_text':
         return report_rich_text(value or '')
     if field.type == 'checkbox':
@@ -114,18 +129,26 @@ class ReportFields:
         self.groups = {}
         self.hidden_ids = set()
         self.sections = {}
+        self.actions = {}
         self.sources = {}
+        closing = self.form in CLOSING_FORMS
         for section, fields in self.form.ordered():
             with ui.column().classes('w-full gap-5 report-section') as block:
                 self.sections[block] = fields
                 ui.label(section.title).classes('text-lg font-semibold')
+                if closing:
+                    block.classes('closing-section closing-' + section.id)
+                    if section.id in ('basic', 'summary', 'intake', 'formulation', 'goals', 'assessment', 'support_plan'):
+                        self.actions[section.id] = ui.column().classes('closing-actions w-full gap-2')
                 for field in fields:
                     with ui.column().classes('w-full gap-1') as group:
                         self.groups[field.id] = group
                         ui.label(field.label + (' (필수)' if field.required else '')).classes('font-medium')
                         if field.hint:
                             ui.label(field.hint).classes('text-sm')
-                        control = _control(field, data.values.get(field.id))
+                        if closing:
+                            group.classes('field-' + field.id)
+                        control = _control(field, data.values.get(field.id), closing=closing)
                         if field.type != 'linked':
                             self.controls[field.id] = control
                         if field.type in ('single', 'multiple', 'checkbox'):

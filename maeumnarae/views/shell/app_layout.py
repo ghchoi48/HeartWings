@@ -29,6 +29,7 @@ from maeumnarae.views.settings.settings_view import build_settings
 from maeumnarae.views.settings.display_settings import DisplaySettings
 from maeumnarae.views.shared.confirm_dialog import confirm_discard
 from maeumnarae.views.shell.auto_lock import AutoLock
+from maeumnarae.views.shell.followup_reminders import FollowupReminders
 from maeumnarae.views.shell.global_search import GlobalSearch, SearchPage
 from maeumnarae.views.shell.automatic_backup import AutomaticBackupMonitor
 from maeumnarae.views.reports.journal_print_view import invalidate_prints
@@ -139,6 +140,8 @@ class AppLayout:
             content.client.on_delete(self.clear_transcripts)
             ui.timer(0, self.prepare_calendar, once=True)
             ui.timer(0.5, self.refresh_students)
+            reminders = FollowupReminders(HomeRepository(self.students.database), lambda: self.active_page != 'locked')
+            self.reminder_timer = ui.timer(60, reminders.check, immediate=True)
             self.automatic_backup = AutomaticBackupMonitor(self.students.database)
             self.automatic_backup.install()
 
@@ -152,6 +155,7 @@ class AppLayout:
         self.calendar_window.prepare(self.calendar_view.anchor if self.calendar_view else today_kst())
 
     async def lock_database(self) -> None:
+        self.reminder_timer.cancel()
         self.automatic_backup.stop()
         try:
             self.active_page = 'locked'

@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 from typing import Literal
 
 from maeumnarae.core.case_models import case_record
-from maeumnarae.core.case_schema import CASE_TABLES, GOAL_ADDITIONS
+from maeumnarae.core.case_schema import CASE_TABLES, FOLLOWUP_DEFAULTS, GOAL_ADDITIONS
 from maeumnarae.core.database import (Database, DatabaseError, SCHEMA, SCHEMA_VERSION,
                                      GOOGLE_CALENDAR_SCHEMA, SCHOOL_CALENDAR_SCHEMA, LEGACY_IMPORT_SCHEMAS)
 from maeumnarae.core.upload_limits import LEGACY_PARTIAL_BYTES as MAX_BACKUP_BYTES
@@ -76,8 +76,9 @@ def _tables(kind):
 
 
 def _missing_case_tables(kind, version):
-    """v11까지는 선택 영역의 사례 확장 자료가 모두 비어 있었다."""
-    return _tables(kind).intersection(CASE_TABLES) if version < 12 else set()
+    """해당 버전에 없었던 표만 빈 상태로 복원한다."""
+    selected = set(CASE_TABLES) if kind == 'full' else _tables(kind).intersection(CASE_TABLES)
+    return {name for name in selected if version < (15 if name == 'case_consultations' else 12)}
 
 
 def _columns(table, kind):
@@ -312,6 +313,9 @@ def read_legacy_partial(source, kind):
         if not isinstance(data, dict) or missing.intersection(data):
             raise DatabaseError('부분 백업 테이블 목록이 올바르지 않습니다.')
         data.update({table: [] for table in missing})
+        if 12 <= rows[0][2] < 16 and kind == 'counseling_school':
+            for row in data['case_followups']:
+                row.extend(FOLLOWUP_DEFAULTS.values())
         if 12 <= rows[0][2] < 14 and kind == 'counseling_school':
             for table, additions in GOAL_ADDITIONS.items():
                 for row in data[table]:

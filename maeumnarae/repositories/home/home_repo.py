@@ -3,9 +3,10 @@
 import json
 from copy import deepcopy
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date, datetime, time, timedelta, timezone
 
 from maeumnarae.core.database import Database, DatabaseError, NotFoundError
+from maeumnarae.core.dates import KST
 from maeumnarae.core.settings_store import SettingsStore
 from maeumnarae.views.home.home_layout import COLUMNS, MIN_HEIGHT, MAX_HEIGHT, GRID_VERSION
 from maeumnarae.views.home import dashboard_layout as dashboard
@@ -30,6 +31,19 @@ class ScheduledJournal:
     starts_at: datetime
     title: str
     display_name: str
+
+
+@dataclass(frozen=True)
+class PendingFollowup:
+    journal_id: int
+    starts_at: datetime
+    name: str
+    postponed: bool
+
+
+_PENDING = """ FROM case_followups f JOIN counseling j ON j.id=f.counseling_id AND j.case_id=f.case_id
+    JOIN counseling_cases c ON c.id=f.case_id AND c.student_id=j.student_id
+    WHERE j.status='scheduled'"""
 
 
 class HomeRepository:
@@ -208,6 +222,21 @@ class HomeRepository:
         size = {'grid': GRID_VERSION, 'width': width, 'height': height}
         state['sizes'].update(dashboard.migrate([], {kind: size}, self.normalize_layout)['sizes'])
         self.save_dashboard(state)
+
+    def pending_followups(self) -> list[PendingFollowup]:
+        with self.database.session() as con:
+            rows = con.execute("""SELECT j.id, j.starts_at, (SELECT name FROM students WHERE id=j.student_id),
+                f.postponed""" + _PENDING + ' ORDER BY j.starts_at,j.id')
+            return [PendingFollowup(key, datetime.fromisoformat(start).astimezone(KST), name, bool(postponed))
+                    for key, start, name, postponed in rows]
+
+    def followup_reminders(self, day: date):
+        """알림에는 중복 확인용 계획 번호만 전달한다."""
+        start = datetime.combine(day, time.min, KST)
+        with self.database.session() as con:
+            return {row[0] for row in con.execute('SELECT f.id' + _PENDING +
+                    ' AND f.reminder=1 AND j.starts_at>=? AND j.starts_at<?',
+                    (utc_text(start), utc_text(start + timedelta(days=1))))}
 
     def scheduled_journals(self, *, now: datetime | None = None) -> list[ScheduledJournal]:
         """현재 시각까지 시작한 예약 일지를 오래된 순으로 조회한다."""

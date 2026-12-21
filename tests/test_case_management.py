@@ -16,12 +16,15 @@ from maeumnarae.core.case_models import (
 from maeumnarae.core.case_schema import CASE_SCHEMA, CASE_TABLES
 from maeumnarae.core.database import ConflictError, Database, DatabaseError, NotFoundError
 from maeumnarae.core.dates import current_school_year
-from maeumnarae.core.models import CounselingCaseInput, CounselingInput, StudentInput
+from maeumnarae.core.models import CounselingCaseInput, CounselingInput, StudentInput, ConsultationInput, TeacherInput
 from maeumnarae.core.search_index import index_exists
 from maeumnarae.repositories.journals.case_data_repo import CaseDataRepository
 from maeumnarae.repositories.journals.case_repo import CaseRepository
 from maeumnarae.repositories.journals.case_report_repo import CaseReportRepository, CaseTemplateRepository
 from maeumnarae.repositories.journals.counseling_repo import CounselingRepository
+from maeumnarae.repositories.journals.closing_repo import ClosingRepository
+from maeumnarae.repositories.journals.consultation_repo import ConsultationRepository
+from maeumnarae.repositories.students.teacher_repo import TeacherRepository
 from maeumnarae.repositories.search_repo import SearchRepository
 from maeumnarae.repositories.shared.deletion_repo import DeletionRepository
 from maeumnarae.repositories.students.student_repo import StudentRepository
@@ -98,7 +101,7 @@ class DatabaseTest(TestCase):
 def old_goal_schema(version):
     ddl = []
     for sql in schema.SCHEMA:
-        if sql.startswith('CREATE TRIGGER case_goal_keep_reviews '):
+        if sql in (*schema.CONSULTATION_SCHEMA, *schema.FOLLOWUP_SCHEMA) or sql.startswith('CREATE TRIGGER case_goal_keep_reviews '):
             continue
         if sql.startswith('CREATE TABLE case_goals '):
             sql = sql[:sql.index('desired_change TEXT')] + 'UNIQUE(case_id,id))'
@@ -120,6 +123,36 @@ def seed_old_goal(db):
 
 
 class MigrationTests(DatabaseTest):
+    def test_upgrade_v14_and_restore_without_consultation_links(self):
+        from maeumnarae.services.data_management import partial_backup_files
+        ddl = tuple(sql for sql in schema.SCHEMA if sql not in (*schema.CONSULTATION_SCHEMA, *schema.FOLLOWUP_SCHEMA))
+        with patch.multiple(schema, SCHEMA=ddl, SCHEMA_VERSION=14), patch.object(live, 'SCHEMA_VERSION', 14), \
+                patch.multiple(partial_backup, SCHEMA_VERSION=14, COLUMNS=full_columns(14)), \
+                patch.object(partial_backup_files, 'SCHEMA_VERSION', 14):
+            old = self.open('old', legacy=True)
+            seed(old)
+            seed_consultation(old)
+            before = snapshot(old, (*LEGACY_TABLES, 'consultations'))
+            path = files.create_local_backup(old, kind='counseling_school')
+            old.lock()
+        target = self.open()
+        seed(target)
+        seed_consultation(target)
+        linked = ClosingRepository(target, CaseRepository(target).summaries(1)[-1])
+        linked.change_consultation(linked.consultations()[0])
+        for kind, source in [('full', old.path), ('counseling_school', path)]:
+            plan = files.prepare_restore(target, source, PASSWORD, expected_kind=kind)
+            try:
+                self.assertIn('사례별 자문 연결 1건', plan.summary['description'])
+                self.integrity(plan.candidate)
+                self.assertEqual(snapshot(plan.candidate, before), before)
+                self.assertEqual(snapshot(plan.candidate, ['case_consultations']), {'case_consultations': []})
+            finally:
+                plan.close()
+        db = self.open('old', create=False, legacy=True)
+        self.integrity(db)
+        self.assertEqual(snapshot(db, before), before)
+
     def test_upgrade_v12_states(self):
         ddl = old_goal_schema(12)
         with patch.multiple(schema, SCHEMA=ddl, SCHEMA_VERSION=12), patch.object(live, 'SCHEMA_VERSION', 12):
@@ -127,7 +160,8 @@ class MigrationTests(DatabaseTest):
             seed(db)
             case = CaseRepository(db).list(1)[0]
             CaseDataRepository(db, case).save_state(CaseStateInput(status='active', status_changed_on='2026-01-01'))
-            before = snapshot(db, (*LEGACY_TABLES, *CASE_TABLES))
+            before = snapshot(db, (*LEGACY_TABLES, *(CASE_TABLES.keys() - {'case_consultations'})))
+            before['case_consultations'] = []
             db.lock()
         db = self.open(create=False)
         self.integrity(db)
@@ -154,11 +188,11 @@ class MigrationTests(DatabaseTest):
     def test_reject_future_version(self):
         db = self.open(legacy=True)
         with db.session(write=True) as con:
-            con.execute('PRAGMA user_version=15')
+            con.execute(f'PRAGMA user_version={schema.SCHEMA_VERSION + 1}')
         with self.assertRaises(DatabaseError):
             db.initialize()
         with db.session() as con:
-            self.assertEqual(con.execute('PRAGMA user_version').fetchone()[0], 15)
+            self.assertEqual(con.execute('PRAGMA user_version').fetchone()[0], schema.SCHEMA_VERSION + 1)
 
     def test_v11_legacy_and_keyslots(self):
         for legacy in (True, False):
@@ -268,6 +302,110 @@ def populate(db, marker):
     repo.link(CaseEvidenceInput(kind='closing', format='structured', counseling_id=1))
     repo.link(CaseEvidenceInput(test_id=1))
     return repo, reports
+
+
+def seed_consultation(db):
+    teacher = TeacherRepository(db).save(TeacherInput(name='가상교사'))
+    return ConsultationRepository(db).save(ConsultationInput(
+        teacher_id=teacher.id, title='자문표식', starts_at=datetime(2026, 1, 4, tzinfo=timezone.utc)))
+
+
+class ClosingTests(DatabaseTest):
+    def setUp(self):
+        super().setUp()
+        self.db = self.open()
+        seed(self.db)
+        self.other, self.case = CaseRepository(self.db).summaries(1)
+        self.repo = ClosingRepository(self.db, self.case)
+        self.data = CaseDataRepository(self.db, self.case)
+
+    def session(self, status, target, method, category='개인상담'):
+        return CounselingRepository(self.db).create(CounselingInput(
+            student_id=1, case_id=1, status=status, counseling_target=target, category=category,
+            counseling_method=method, duration_minutes=25, title='합성',
+            starts_at=datetime(2099 if status == 'scheduled' else 2026, 1, 2, 16, tzinfo=timezone.utc)))
+
+    def test_completed_dates_targets_methods_and_distinct_tests(self):
+        self.session('scheduled', '학생본인', '예약표식')
+        self.session('cancelled', '보호자(가족)', '취소표식')
+        self.session('completed', '보호자(가족)', '전화상담')
+        self.session('completed', '학부모', '전화상담')
+        self.session('completed', '', '면담', '학부모상담')
+        self.session('completed', '학생', '이전매체')
+        self.session('completed', '학생본인', '사이버상담')
+        other = CaseDataRepository(self.db, self.other)
+        other.link(CaseEvidenceInput(test_id=1))
+        self.assertEqual(self.repo.summary()['tests'], '')
+        self.data.link(CaseEvidenceInput(test_id=1))
+        self.data.link(CaseEvidenceInput(kind='intake', format='legacy_html', test_id=1))
+        queries = []
+        from contextlib import nullcontext
+        with self.db.session() as con, patch.object(self.db, 'session', return_value=nullcontext(con)):
+            con.set_trace_callback(queries.append)
+            result = self.repo.summary()
+            con.set_trace_callback(None)
+        self.assertNotIn('private_note', ' '.join(queries))
+        self.assertEqual((result['sessions'], result['minutes'], result['students'], result['guardians']),
+                         (6, 175, 3, 3))
+        self.assertEqual(result['period'], '2026-01-01 ~ 2026-01-03 (3일)')
+        self.assertEqual(result['closed_on'], '2026-01-03')
+        self.assertEqual(result['tests'].count('검사'), 1)
+        self.assertCountEqual(result['methods'].splitlines(), ['전화상담 · 2회', '미입력 · 1회', '면담 · 1회',
+                                                              '이전매체 · 1회', '사이버상담 · 1회'])
+        with self.db.session(write=True) as con:
+            con.execute("UPDATE counseling SET status='cancelled' WHERE case_id=1 AND status='completed'")
+        empty = self.repo.summary()
+        self.assertEqual((empty['sessions'], empty['minutes'], empty['period'], empty['closed_on']), (0, 0, '', ''))
+
+    def test_consultation_explicit_link_conflict_and_cascade(self):
+        seed_consultation(self.db)
+        item, = self.repo.consultations()
+        self.assertEqual(self.repo.summary()['consultations'], 0)
+        self.repo.change_consultation(item)
+        self.assertEqual(self.repo.summary()['consultations'], 1)
+        self.assertEqual(ClosingRepository(self.db, self.other).summary()['consultations'], 0)
+        with self.assertRaises(ConflictError):
+            self.repo.change_consultation(item)
+        self.repo.change_consultation(self.repo.consultations()[0])
+        self.assertEqual(self.repo.summary()['consultations'], 0)
+        self.repo.change_consultation(item)
+        with self.db.session(write=True) as con:
+            con.execute("UPDATE consultations SET status='cancelled'")
+        self.assertEqual(self.repo.summary()['consultations'], 0)
+        with self.db.session(write=True) as con:
+            con.execute('DELETE FROM consultations')
+        self.assertFalse(snapshot(self.db, ['case_consultations'])['case_consultations'])
+        with self.assertRaises(ConflictError):
+            self.repo.change_consultation(item)
+
+    def test_goal_rows_separate_criteria_evaluators_and_unrated(self):
+        from maeumnarae.services.case_management.closing import goal_rows
+        goal = self.data.save_goal(CaseGoalInput(goal='발표', evaluation='ten', intervention='연습'))
+        _, empty = goal_rows(self.repo.goal_history(goal.id))
+        self.assertIn('평가 없음', empty[0]['criteria'])
+        future = self.session('scheduled', '학생본인', '면담')
+        for day, score, evaluator, session in [(1, 0, 'client', 1), (2, 9, 'client', future.id),
+                                               (3, None, 'client', None), (4, 4, 'client', None),
+                                               (5, 3, 'counselor', None)]:
+            self.data.save_review(GoalReviewInput(goal_id=goal.id, reviewed_on=f'2026-01-0{day}', score=score,
+                evaluator=evaluator, counseling_id=session, notes=f'근거{day}', intervention=f'개입{day}', change=f'변화{day}'))
+        self.data.save_goal(CaseGoalInput(goal='발표', evaluation='narrative'), goal.id, revision=1)
+        for day in (6, 7):
+            self.data.save_review(GoalReviewInput(goal_id=goal.id, reviewed_on=f'2026-01-0{day}',
+                                                   evaluator='client', notes=f'서술{day}'))
+        plan, rows = goal_rows(self.repo.goal_history(goal.id))
+        self.assertNotIn('개입2', plan['intervention'])
+        self.assertIn('개입1', plan['intervention'])
+        client, counselor, narrative = rows
+        self.assertTrue(client['initial'].endswith(' · 0'))
+        self.assertTrue(client['final'].endswith(' · 4'))
+        self.assertIn('+4', client['change'])
+        self.assertIn('미평가', client['points'])
+        self.assertNotIn('근거2', client['evidence'])
+        self.assertEqual(counselor['final'], '')
+        self.assertIn('서술6', narrative['initial'])
+        self.assertIn('서술7', narrative['final'])
+        self.assertFalse(narrative['points'])
 
 
 class RepositoryTests(DatabaseTest):
@@ -644,9 +782,18 @@ class BackupTests(DatabaseTest):
         return db
 
     def test_independent_round_trip_and_safety_copy(self):
+        from maeumnarae.core.report_forms import FormData
+        from maeumnarae.services.case_management.closing import CLOSING
+
         source = self.open()
         seed(source)
         repo, reports = populate(source, '원본표식')
+        seed_consultation(source)
+        closing = ClosingRepository(source, CaseRepository(source).summaries(1)[-1])
+        closing.change_consultation(closing.consultations()[0])
+        other = ClosingRepository(source, CaseRepository(source).summaries(1)[0])
+        data = FormData.new(CLOSING).updated(dict(other.summary(), outcomes=[{'points': '1회기 = 0'}]))
+        other.save(CaseReportInput.from_form(data, status='completed'))
         goal = repo.save_goal(CaseGoalInput(goal='빈도', evaluation='frequency', target='0', scale='주간',
                                             status='revised', direction='lower', indicator='늦은 횟수'))
         repo.save_review(GoalReviewInput(goal_id=goal.id, reviewed_on='2026-01-01', evaluator='client',

@@ -39,7 +39,7 @@ def _digest(*parts):
     return hashlib.sha256(json.dumps(parts, ensure_ascii=False).encode()).hexdigest()
 
 
-def _intake_items(data):
+def report_items(data):
     for section, fields in data.visible_sections():
         for field in fields:
             value = data.values.get(field.id)
@@ -49,9 +49,11 @@ def _intake_items(data):
                 # 제공자·내용·출처·확인일은 행 단위로 구분한다.
                 text = '\n\n'.join('\n'.join(f'{col.label} · {row[col.id]}' for col in field.columns
                                             if row.get(col.id)) for row in value)
+            elif field.type == 'hypotheses':
+                text = '\n\n'.join('\n'.join(f'{label} · {line}' for label, line in row.lines()) for row in value)
             else:
                 text = '\n'.join(field.texts(value))
-            yield field.id, f'접수 면접 · {section.title} · {field.label}', text
+            yield field.id, f'{data.definition.name} · {section.title} · {field.label}', text
 
 
 def _title(source, moment, label):
@@ -121,7 +123,7 @@ class CaseReferenceRepository(CaseReportRepository):
         if not isinstance(report.data, FormData):
             return None
         return [Reference('intake', 'structured', label, report.created_at.isoformat(), key)
-                for key, label, _ in _intake_items(report.data)]
+                for key, label, _ in report_items(report.data)]
 
     def read(self, item: Reference):
         snapshot = self.snapshot(item)
@@ -141,7 +143,7 @@ class CaseReferenceRepository(CaseReportRepository):
                 if item.field_id is None:
                     return Snapshot(item, report.data, 'form', _digest(report.revision))
                 if isinstance(report.data, FormData):
-                    for key, title, text in _intake_items(report.data):
+                    for key, title, text in report_items(report.data):
                         if key == item.field_id:
                             return Snapshot(replace(item, title=title), text, 'text',
                                             _digest(report.revision, title, text))

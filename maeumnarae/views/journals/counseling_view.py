@@ -5,10 +5,12 @@ from datetime import date, datetime
 from functools import partial
 
 from maeumnarae.views.shared.scroll_card import scroll_card, shadow_scroll
+from maeumnarae.core.counseling_targets import TARGET_CATEGORIES, TARGET_LABELS, normalize_target
 from maeumnarae.core.dates import KST
 from maeumnarae.core.case_models import CaseSummary, HTML_FIELDS
 from maeumnarae.repositories.journals.case_data_repo import CaseDataRepository
 from maeumnarae.views.journals.case_management.goal_dialog import GoalDialog
+from maeumnarae.views.journals.case_management.followup_dialog import FollowupDialog
 from maeumnarae.views.journals.case_management.journal_goals import JournalGoals
 from maeumnarae.views.journals.case_management.report_dialog import ReportDialog, open_document
 from maeumnarae.views.journals.case_progress import FILTERS, OPTION, SELECTED, case_label, choose_state, transition
@@ -43,13 +45,6 @@ COUNSELING_AREAS = ['학업', '진로', '성격', '성', '대인관계', '가정
                     '학교폭력 가해', '학교폭력 피해', '자해 및 자살', '정신건강',
                     '컴퓨터 및 스마트폰 과사용', '정보제공', '기타']
 STATUSES = {'scheduled': '예약', 'completed': '완료', 'cancelled': '취소'}
-TARGET_CATEGORIES = {'학생본인': '개인상담', '보호자(가족)': '학부모상담'}
-TARGET_LABELS = {'학생본인': '학생', '보호자(가족)': '학부모'}
-
-
-def normalize_target(value):
-    return {'학생': '학생본인', '학부모': '보호자(가족)',
-            '보호자': '보호자(가족)', '보호자(학부모)': '보호자(가족)'}.get(value, value)
 
 
 def counseling_form_input(student_id: int, values: dict) -> CounselingInput:
@@ -88,6 +83,7 @@ class CounselingView:
         if self.case_filter is not None:
             self.state_button.set_enabled(enabled)
             self.goal_button.set_enabled(enabled)
+            self.followup_button.set_enabled(enabled)
         for button in (self.edit_case, self.intake_interview, self.closing_report):
             button.set_enabled(enabled)
 
@@ -193,6 +189,9 @@ class CounselingView:
                         self.closing_report = ui.button('종결 보고서', icon='task_alt',
                                                       on_click=lambda: self.open_case_editor(self.selected_case, 'closing_html')).props('outline')
                         self.closing_report.disable()
+                        self.followup_button = ui.button('추수 상담', icon='event_repeat',
+                                                         on_click=self.open_followups).props('outline')
+                        self.followup_button.disable()
                     ui.separator()
                     with ui.element('div').classes('scroll-frame grid w-full min-w-0'), shadow_scroll().classes('p-5'):
                         self.editor_container = ui.column().classes('w-full min-w-0 gap-4')
@@ -400,6 +399,12 @@ class CounselingView:
         self.report_dialog = None
 
     async def open_goals(self):
+        await self.open_case_tool(GoalDialog)
+
+    async def open_followups(self):
+        await self.open_case_tool(FollowupDialog)
+
+    async def open_case_tool(self, tool):
         case = self.selected_case
         if not case or self.report_open or self.editor_saving or not self.selected or case.student_id != self.selected.id:
             return
@@ -414,19 +419,25 @@ class CounselingView:
             return (self.report_request == request and not client.is_deleted and not database.is_locked
                     and generation == database.session_generation and self.selected_case == case)
 
+        followups_changed = False
         try:
             with client.content:
-                screen = self.report_dialog = GoalDialog(database, case, active)
+                screen = self.report_dialog = tool(database, case, active)
             await screen.load()
             if active() and await screen.dialog and active():
-                panel = self.journal_goals
-                if panel and (panel.loaded or panel.loading):
-                    await panel.refresh_choices()
+                if tool is FollowupDialog:
+                    followups_changed = True
+                else:
+                    panel = self.journal_goals
+                    if panel and (panel.loaded or panel.loading):
+                        await panel.refresh_choices()
         finally:
             self.report_open = False
             if self.report_dialog and not self.report_dialog.dialog.is_deleted:
                 self.report_dialog.dialog.delete()
             self.report_dialog = None
+        if followups_changed and active():
+            await self.refresh_followups()
 
     async def open_case_editor(self, case: CaseSummary | None = None, report_field: str = 'report_html') -> None:
         if self.report_open or self.editor_saving or self.selected is None:
@@ -462,7 +473,7 @@ class CounselingView:
                     and self.selected_case == selected_case)
 
         saved = None
-        conflict = False
+        conflict = followups_changed = False
         try:
             editor = await run.io_bound(open_document, database, case, kind, student)
             if not active():
@@ -471,6 +482,7 @@ class CounselingView:
                 self.report_dialog = ReportDialog(self.cases, student, case, editor, active, on_created=reserve)
             saved = await self.report_dialog.dialog
             conflict = self.report_dialog is not None and self.report_dialog.conflict
+            followups_changed = self.report_dialog is not None and self.report_dialog.followups_changed
         except DatabaseError as error:
             if active():
                 ui.notify(str(error), type='warning')
@@ -481,11 +493,22 @@ class CounselingView:
             if self.report_dialog and not self.report_dialog.dialog.is_deleted:
                 self.report_dialog.dialog.delete()
             self.report_dialog = None
-        if (saved or conflict) and active():
+        if (saved or conflict or followups_changed) and active():
             if case or not saved or self.editor_dirty():
-                await self.refresh_summaries()
+                if followups_changed:
+                    await self.refresh_followups()
+                else:
+                    await self.refresh_summaries()
             else:
                 await self.load_cases(preferred_id=saved.id)
+
+    async def refresh_followups(self):
+        await self.refresh_summaries()
+        await self.load_logs()
+        # 일정 편집 직전의 값으로 다시 저장하지 않도록 깨끗한 편집기만 갱신한다.
+        selected = self.journal_selection.selected_id
+        if selected and not self.editor_open:
+            await self.open_editor(selected)
 
     def _list_logs(self, **kwargs):
         return self.counseling.list_case_summaries(**kwargs)
@@ -501,8 +524,11 @@ class CounselingView:
     def render_logs(self, entries) -> None:
         pdf = list_print_tools(self, self.students.database, 'individual', (self.selected.id, self.selected_case.id))
         for entry in entries:
+            title = entry.counseling_area or '상담 분야 미지정'
+            if entry.is_followup:
+                title = f'추수 상담 · {entry.counseling_area}' if entry.counseling_area else '추수 상담'
             with journal_card(
-                title=entry.counseling_area or '상담 분야 미지정',
+                title=title,
                 details=f'{entry.starts_at.astimezone(KST):%Y.%m.%d %H:%M} · {STATUSES[entry.status]} · {entry.category} · {entry.duration_minutes}분',
                 on_open=lambda entry_id=entry.id: self.open_editor(entry_id),
             ) as row:
@@ -569,7 +595,7 @@ class CounselingView:
                 field.disable()
             message.text = '저장 중입니다…'
             try:
-                save_record = self.counseling.update if entry else self.counseling.create
+                save_record = partial(self.counseling.update, expected=entry) if entry else self.counseling.create
                 if batch:
                     save_record = partial(save_record, reviews=batch)
                 args = (entry.id, value) if entry else (value,)

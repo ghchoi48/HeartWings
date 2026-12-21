@@ -1,4 +1,4 @@
-"""v14 사례 자료. 신규 DB와 기존 DB 업그레이드가 같은 DDL을 사용한다."""
+"""v16 사례 자료. 신규 DB와 기존 DB 업그레이드가 같은 DDL을 사용한다."""
 
 _CASE = 'case_id INTEGER NOT NULL REFERENCES counseling_cases(id) ON DELETE CASCADE'
 _KIND = "kind TEXT NOT NULL CHECK(kind IN ('intake','formulation','closing'))"
@@ -73,6 +73,9 @@ CASE_TABLES = {
     'case_followups': f"""
         id INTEGER PRIMARY KEY AUTOINCREMENT, {_CASE}, planned_on TEXT, plan TEXT NOT NULL,
         {_JOURNAL} UNIQUE, {_STAMP}, CHECK(length(trim(plan))>0 OR planned_on IS NOT NULL)""",
+    'case_consultations': f"""
+        {_CASE}, consultation_id INTEGER NOT NULL REFERENCES consultations(id) ON DELETE CASCADE,
+        created_at TEXT NOT NULL, author TEXT NOT NULL, PRIMARY KEY(case_id,consultation_id)""",
     'case_evidence': f"""
         id INTEGER PRIMARY KEY AUTOINCREMENT, {_CASE},
         kind TEXT, format TEXT, counseling_id INTEGER REFERENCES counseling(id) ON DELETE CASCADE,
@@ -101,7 +104,7 @@ def migrate_case_states(connection):
 def _guards():
     # 복원과 직접 SQL도 동일한 소유 관계를 지켜야 한다.
     for table in CASE_TABLES:
-        if table != 'case_templates':
+        if table not in ('case_templates', 'case_consultations'):
             yield owner_guard(table)
     for event in ('INSERT', 'UPDATE'):
         for table in ('case_goal_reviews', 'case_followups', 'case_evidence'):
@@ -123,8 +126,35 @@ _PROTECT_REVIEWS = """CREATE TRIGGER case_goal_keep_reviews BEFORE DELETE ON cas
     BEGIN SELECT RAISE(ABORT, 'Goal has reviews'); END"""
 
 
+CONSULTATION_SCHEMA = (
+    f"CREATE TABLE case_consultations ({CASE_TABLES['case_consultations']})",
+    'CREATE INDEX case_consultations_source ON case_consultations(consultation_id)',
+    owner_guard('case_consultations'),
+)
+
+# 열 순서는 v12~15 부분 백업에 덧붙이는 기본값 순서와 같다.
+FOLLOWUP_DEFAULTS = dict(request_key=None, method='', reminder=0, postponed=0, notes='', result='')
+FOLLOWUP_SCHEMA = (
+    'ALTER TABLE case_followups ADD COLUMN request_key TEXT',
+    "ALTER TABLE case_followups ADD COLUMN method TEXT NOT NULL DEFAULT ''",
+    'ALTER TABLE case_followups ADD COLUMN reminder INTEGER NOT NULL DEFAULT 0 CHECK(reminder IN (0,1))',
+    'ALTER TABLE case_followups ADD COLUMN postponed INTEGER NOT NULL DEFAULT 0 CHECK(postponed IN (0,1))',
+    "ALTER TABLE case_followups ADD COLUMN notes TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE case_followups ADD COLUMN result TEXT NOT NULL DEFAULT ''",
+    'CREATE UNIQUE INDEX case_followups_request ON case_followups(case_id,request_key)',
+    # 캘린더 이동과 일지 편집도 참고자료의 날짜와 방법에 반영한다.
+    """CREATE TRIGGER case_followups_timing AFTER UPDATE OF starts_at,counseling_method,status ON counseling
+        WHEN OLD.starts_at<>NEW.starts_at OR OLD.counseling_method<>NEW.counseling_method OR OLD.status<>NEW.status
+        BEGIN UPDATE case_followups SET planned_on=date(substr(NEW.starts_at,1,19),'+9 hours'),method=NEW.counseling_method,
+            postponed=CASE WHEN NEW.status='scheduled' THEN postponed ELSE 0 END
+            WHERE counseling_id=NEW.id; END""",
+)
+
+
 CASE_SCHEMA = (
-    *(f'CREATE TABLE {table} ({columns})' for table, columns in CASE_TABLES.items()),
+    *(f'CREATE TABLE {table} ({columns})' for table, columns in CASE_TABLES.items() if table != 'case_consultations'),
+    *CONSULTATION_SCHEMA,
+    *FOLLOWUP_SCHEMA,
     'CREATE INDEX case_goals_position ON case_goals(case_id,position)',
     'CREATE INDEX case_reviews_date ON case_goal_reviews(case_id,goal_id,reviewed_on,id)',
     'CREATE INDEX case_reviews_journal ON case_goal_reviews(counseling_id)',

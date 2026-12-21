@@ -33,6 +33,31 @@ body.body--dark .case-writer [role=alert] { color:#fca5a5; }
 .case-writer .nicegui-html h3 { font-size:1.05rem; }
 .case-writer .nicegui-html :is(th,td) { padding:.5rem; border:1px solid var(--line); }
 .case-writer :focus-visible { outline:2px solid var(--app-primary-accent,var(--q-primary)); outline-offset:2px; }
+.case-writer .closing-section > * { min-width:0; }
+.case-writer :is(.closing-basic,.closing-summary,.closing-comparison,.closing-row) {
+    display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1rem; }
+.case-writer .closing-section > :is(:first-child,.closing-actions),
+.case-writer :is(.field-custom,.field-student,.field-consultations,.cell-goal,.cell-criteria,.cell-points,.cell-evidence) {
+    grid-column:1/-1; }
+.case-writer .closing-row { gap:.75rem; padding-block:.75rem; border-top:1px solid var(--line); }
+.case-writer .closing-row > .q-btn { grid-column:1/-1; justify-self:end; }
+.case-writer .closing-custom .cell-name { grid-column:1/-1; }
+.case-writer .closing-compare { width:100%; table-layout:fixed; }
+.case-writer .closing-compare th:first-child { width:23%; }
+.case-writer .closing-compare td { vertical-align:top; }
+.case-writer .closing-goal { border-top:1px solid var(--line); padding-block:.75rem; }
+.case-writer .closing-goal > div { margin-block:.45rem; }
+.case-writer .closing-graph { font-size:.9rem; font-variant-numeric:tabular-nums; }
+.case-writer .closing-graph > div { display:grid; grid-template-columns:44% 1fr minmax(3em,auto);
+    align-items:center; gap:.6rem; padding-block:.35rem; border-bottom:1px solid var(--line); }
+.case-writer .closing-graph > div > div { background:var(--line); height:.6rem; }
+.case-writer .closing-graph > div > div > span { display:block; height:100%; min-width:2px;
+    background:var(--app-primary-accent,var(--q-primary)); }
+.case-writer .closing-graph strong { text-align:right; overflow-wrap:anywhere; max-width:7em; }
+@media (max-width:650px) {
+    .case-writer :is(.closing-basic,.closing-summary,.closing-plans,.closing-outcomes) { grid-template-columns:1fr; }
+    .case-writer .closing-comparison { gap:.6rem; }
+}
 @media (max-width:1100px) {
     .case-writer .writer-grid > aside { display:none; position:absolute; inset-block:0; z-index:4;
         max-width:95%; box-shadow:0 4px 14px #0002; }

@@ -1,4 +1,4 @@
-"""STEP 4~7. 임시 DB와 합성 자료로 화면, 저장 경계와 사례별 읽기를 검증한다."""
+"""STEP 4~9. 임시 DB와 합성 자료로 화면, 저장 경계와 사례별 읽기를 검증한다."""
 
 import asyncio
 from contextlib import nullcontext
@@ -738,4 +738,277 @@ class ScreenTests(DatabaseTest):
             await save()
             self.assertEqual([r.score for r in self.data.reviews(first.id)], [7, 2])
             self.assertFalse(view.editor_dirty())
+        self.exercise(check)
+
+    def test_closing_completed_snapshot_reopen_reclose_and_edit(self):
+        from maeumnarae.core.case_models import CaseStateInput, GoalReviewInput
+        from maeumnarae.core.models import CounselingInput
+        from maeumnarae.services.case_management.closing import CLOSING
+        from maeumnarae.services.case_management.report_render import render_html
+        from datetime import datetime, timezone
+
+        legacy = self.reports.get('closing', 'legacy_html')
+        self.data.link(CaseEvidenceInput(test_id=1))
+        CounselingRepository(self.db).create(CounselingInput(
+            student_id=1, case_id=1, title='남은 예약', starts_at=datetime(2099, 1, 1, tzinfo=timezone.utc)))
+        goal = self.data.save_goal(CaseGoalInput(goal='발표', evaluation='ten'))
+        review = self.data.save_review(GoalReviewInput(goal_id=goal.id, reviewed_on='2026-01-01',
+                                                      score=0, evaluator='client', counseling_id=1))
+
+        async def check():
+            screen = self.screen('closing')
+            self.assertEqual(screen.editor.mode, 'legacy_html')
+            screen.switch('structured')
+            self.assertFalse(screen.unsaved())
+            fields = screen.body.content.controls
+            self.assertEqual(len(CLOSING.sections), 13)
+            self.assertEqual(len(fields['reasons'].options), 11)
+            self.assertIn(self.student.name, fields['student'].value)
+            self.assertEqual(fields['counselor'].value, '다음작성자')
+            fields['student'].value = '편집한 학생 정보'
+            fields['minutes'].value = 45
+            fields['emotion_before'].value = '긴장'
+            fields['emotion_after'].value = '안정'
+            fields['custom'].add(dict(name='수면', before='5시간', after='7시간'))
+            fields['reasons'].value = ['agreed', 'other']
+            fields['other_reason'].value = '개별 사유'
+            fields['opinion'].value = '종합표식'
+            await screen.tools.goal(self.refs.page('goal')[0], 'goals', ui.label())
+            self.assertEqual(len(fields['plans'].value), 1)
+            self.assertEqual(len(fields['outcomes'].value), 1)
+            await screen.save()
+            self.assertEqual(self.reports.get('closing', 'structured').status, 'in_progress')
+            self.assertIsNone(self.data.state())
+            await screen.save(complete=True)
+            saved = self.reports.get('closing', 'structured')
+            self.assertEqual(saved.status, 'completed')
+            self.assertEqual(saved.data.definition, CLOSING)
+            self.assertIsNone(self.data.state())
+            html = render_html(saved.data)
+            self.assertIn('<td>긴장</td><td>안정</td>', html)
+            self.assertIn('<th>수면</th><td>5시간</td><td>7시간</td>', html)
+            self.assertIn('closing-graph', html)
+            self.assertIn('개별 사유', html)
+            self.assertNotIn('비밀표식', html)
+            self.assertNotIn('종합표식', list(saved.data.texts(searchable_only=True)))
+            with self.db.session(write=True) as con:
+                con.execute("UPDATE counseling SET duration_minutes=12,status='cancelled' WHERE id=1")
+                con.execute("UPDATE psychological_tests SET title='바뀐 검사' WHERE id=1")
+            self.data.delete_review(review.id, review.revision)
+            closed = CaseStateInput(status='closed', status_changed_on='2026-02-01', closed_on='2026-02-01')
+            self.data.save_state(closed)
+            with self.assertRaises(ConflictError):
+                self.data.save_state(closed, revision=0)
+            self.data.save_state(CaseStateInput(status='active', status_changed_on='2026-02-02'), revision=1)
+            self.data.save_state(closed, revision=2)
+            self.case = self.cases.summaries(1)[-1]
+            self.assertEqual((self.case.status, self.case.scheduled_count), ('closed', 1))
+            with patch('maeumnarae.repositories.journals.closing_repo.ClosingRepository.summary',
+                       side_effect=AssertionError('저장한 보고서를 자동 재집계함')):
+                reopened = self.screen('closing')
+            self.assertEqual(reopened.editor.mode, 'structured')
+            self.assertEqual(reopened.editor.data, saved.data)
+            self.assertFalse(reopened.unsaved())
+            reopened.toggle_preview()
+            self.assertEqual(reopened.editor.preview(), html)
+            reopened.toggle_preview()
+            fields = reopened.body.content.controls
+            await reopened.tools.load('summary')
+            self.assertFalse(reopened.tools.can_fill('minutes'))
+            self.assertEqual(fields['minutes'].value, 45)
+            self.assertEqual(fields['sessions'].value, 1)
+            fields['opinion'].value = '종결 후 보완'
+            await reopened.save(complete=True)
+            updated = self.reports.get('closing', 'structured')
+            self.assertEqual(updated.data.values['opinion'], '종결 후 보완')
+            self.assertEqual(self.reports.history('closing', 'structured')[0].data, saved.data)
+            self.assertEqual(self.data.state().status, 'closed')
+            self.assertEqual(self.reports.get('closing', 'legacy_html'), legacy)
+        self.exercise(check)
+
+    def test_closing_optional_sources_and_manual_input(self):
+        from maeumnarae.services.case_management.intake import INTAKE
+        from maeumnarae.services.case_management.formulation import FORMULATION
+
+        intake = FormData.new(INTAKE).updated(dict(referral_types=['guardian'], referral_other='숨은 경위',
+                                                     presenting_problem='초기표식', crisis_facts='위기표식'))
+        form = FormData.new(FORMULATION).updated(dict(approach='five_p', synthesis='종합표식', goals='숨은 목표'))
+        for data in (intake, form):
+            self.reports.save(CaseReportInput.from_form(data))
+
+        async def check():
+            screen = self.screen('closing')
+            screen.switch('structured')
+            fields = screen.body.content.controls
+            tools = screen.tools
+            self.assertFalse(fields['initial_concern'].value)
+            self.assertFalse(fields['understanding'].value)
+            for kind in ('intake', 'formulation'):
+                await tools.load(kind)
+                for target, title, value in tools.repo.excerpts(kind):
+                    self.assertNotIn('숨은', value)
+                    self.assertNotIn('위기표식', value)
+                    if title != '기존 자유서식':
+                        fields[target].value = '직접 작성'
+                        await tools.append(kind, (target, title, value), target, ui.textarea(value=value))
+            self.assertEqual(fields['referral'].value, '직접 작성\n보호자 의뢰')
+            self.assertEqual(fields['initial_concern'].value, '직접 작성\n초기표식')
+            self.assertEqual(fields['understanding'].value, '직접 작성\n종합표식')
+            fields['sessions'].value = 0
+            self.assertFalse(tools.can_fill('sessions'))
+            fields['closed_on'].value = '2025-01-01'
+            await screen.save()
+            self.assertIn('종결일', screen.error.text)
+            self.assertIsNone(self.reports.get('closing', 'structured'))
+            fields['closed_on'].value = '2026-01-01'
+            fields['minutes'].value = 1.5
+            await screen.save()
+            self.assertIn('정수', screen.error.text)
+            fields['minutes'].value = 0
+            fields['outcomes'].add(dict(goal='작성한 목표', points='1회기 = 0\n<예시> = -2'))
+            screen.toggle_preview()
+            self.assertIn('&lt;예시&gt;', screen.editor.preview())
+            screen.toggle_preview()
+            await screen.save()
+            self.assertEqual(self.reports.get('closing', 'structured').data.values['sessions'], 0)
+        self.exercise(check)
+
+    def test_closing_old_form_kept_and_late_request_ignored(self):
+        async def check():
+            screen = self.screen('closing')
+            screen.switch('structured')
+            tools = screen.tools
+
+            async def delayed(callback, *args, **kwargs):
+                screen.switch('legacy_html')
+                return callback(*args, **kwargs)
+            with patch('nicegui.run.io_bound', delayed):
+                await tools.load('intake')
+            self.assertFalse(screen.unsaved())
+            self.assertEqual(screen.editor.mode, 'legacy_html')
+            old = ReportForm(template_id='common.closing', template_version=1, name='종결 보고서', kind='closing',
+                             sections=[dict(id='main', title='보고서', fields=[
+                                 dict(id='body', type='multiline', label='본문', searchable=True)])])
+            self.reports.save(CaseReportInput.from_form(FormData.new(old).updated({'body': '이전 본문'})))
+            screen = self.screen('closing')
+            screen.switch('structured')
+            self.assertFalse(screen.closing)
+            self.assertEqual(screen.body.content.controls['body'].value, '이전 본문')
+        self.exercise(check)
+
+    def test_closing_reload_preserves_edits_and_checks_freshness(self):
+        from maeumnarae.services.case_management.intake import INTAKE
+        report = self.reports.save(CaseReportInput.from_form(FormData.new(INTAKE).updated(
+            dict(presenting_problem='첫 문장'))))
+
+        async def check():
+            screen = self.screen('closing')
+            screen.switch('structured')
+            tools = screen.tools
+            fields = screen.body.content.controls
+            source = tools.repo.excerpts('intake')[0]
+            self.reports.save(CaseReportInput.from_form(report.data.updated(dict(presenting_problem='변경'))),
+                              revision=report.revision)
+            await tools.append('intake', source, 'initial_concern', ui.textarea(value='첫 문장'))
+            self.assertEqual(fields['initial_concern'].value, '')
+            with self.db.session(write=True) as con:
+                con.execute("UPDATE counseling SET duration_minutes=80,counseling_method='면담' WHERE id=1")
+            with patch('nicegui.ui.button', wraps=ui.button) as button:
+                message = ui.label()
+                tools.summary(tools.repo.summary(), message)
+                apply = button.call_args.kwargs['on_click']
+            fields['minutes'].value = 0
+            with self.db.session(write=True) as con:
+                con.execute("UPDATE counseling SET counseling_method='전화상담' WHERE id=1")
+            await apply()
+            self.assertIn('다시 집계', message.text)
+            self.assertNotIn('면담', fields['methods'].value)
+            with patch('nicegui.ui.button', wraps=ui.button) as button:
+                tools.summary(tools.repo.summary(), message)
+                await button.call_args.kwargs['on_click']()
+            self.assertEqual(fields['minutes'].value, 0)
+            self.assertEqual(fields['methods'].value, '전화상담 · 1회')
+            self.assertTrue(screen.unsaved())
+        self.exercise(check)
+
+    def test_closing_followup_choice_v1_and_v2_do_not_create_reservations(self):
+        from maeumnarae.services.case_management.closing import CLOSING_FORMS
+
+        async def check():
+            screen = self.screen('closing')
+            self.assertTrue(screen.followup_button.enabled)
+            screen.switch('structured')
+            controls = screen.body.content.controls
+            controls['followup_needed'].value = 'no'
+            await screen.save()
+            controls['followup_needed'].value = 'yes'
+            controls['follow_up'].value = '추수 계획 서술'
+            await screen.save(complete=True)
+            saved = self.screen('closing')
+            self.assertEqual(saved.body.content.controls['followup_needed'].value, 'yes')
+            self.assertIn('실시 예정', saved.editor.preview())
+            self.assertFalse(self.data.followups())
+            self.assertEqual(CounselingRepository(self.db).count(student_id=1, case_id=1), 1)
+            old = CaseReportRepository(self.db, self.other)
+            old.save(CaseReportInput.from_form(FormData.new(CLOSING_FORMS[0]).updated({'follow_up': '원본'})))
+            self.case = self.other
+            previous = self.screen('closing')
+            self.assertTrue(previous.closing)
+            self.assertNotIn('followup_needed', previous.body.content.controls)
+            self.assertIn('support_plan', previous.body.content.actions)
+            self.assertEqual(previous.body.content.controls['follow_up'].value, '원본')
+        self.exercise(check)
+
+    def test_followup_screen_and_dashboard(self):
+        from datetime import date
+        from maeumnarae.repositories.home.home_repo import HomeRepository
+        from maeumnarae.views.journals.case_management.followup_dialog import FollowupDialog
+        from maeumnarae.widgets import WIDGETS
+
+        async def check():
+            view = FollowupDialog(self.db, self.case, lambda: True)
+            await view.load()
+            await view.edit()
+            view.plan.value = '확인할 사항'
+            await view.save()
+            self.assertTrue(view.message.text)
+            self.assertFalse(self.data.followups())
+            with patch('maeumnarae.views.journals.case_management.followup_dialog.today_kst',
+                       return_value=date(2028, 1, 31)):
+                view.quick('1m')
+                self.assertEqual(view.day.value, '2028-02-29')
+            view.reminder.value = True
+            view.notes.value = '비고'
+            await view.save()
+            await view.save()
+            item, = view.repo.plans()
+            self.assertTrue(item.record.reminder)
+            await view.edit(item)
+            self.assertEqual(view.notes.value, '비고')
+            view.status.value = 'postponed'
+            await view.save()
+            await view.edit()
+            view.day.value = '2028-03-01'
+            await view.save()
+            first, second = view.repo.plans()
+            self.assertEqual(first.status, 'postponed')
+            context = SimpleNamespace(home=HomeRepository(self.db), is_active=lambda: True, on_open=AsyncMock())
+            widget = WIDGETS['followups'](context)
+            widget.build()
+            with patch('maeumnarae.widgets.followups.today_kst', return_value=date(2028, 3, 1)), \
+                    patch('nicegui.ui.button', wraps=ui.button) as buttons:
+                await widget.reload()
+                self.assertEqual(len(buttons.call_args_list), 2)
+                overdue, today = buttons.call_args_list
+                self.assertIn('2028.02.29 09:00 · 연기', overdue.args[0])
+                self.assertIn('2028.03.01 09:00 · 예정', today.args[0])
+                await today.kwargs['on_click']()
+                context.on_open.assert_awaited_once_with(second.journal.id)
+            await view.edit(second)
+            view.status.value = 'completed'
+            view.result.value = '점검 결과'
+            await view.save()
+            self.assertEqual(view.repo.plans()[1].record.result, '점검 결과')
+            self.assertEqual(len(context.home.pending_followups()), 1)
+            self.assertIsNone(self.data.state())
         self.exercise(check)

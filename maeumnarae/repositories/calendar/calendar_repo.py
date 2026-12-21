@@ -142,7 +142,9 @@ class CalendarRepository:
                 UNION ALL
                 SELECT e.id, c.id AS calendar_id, e.title, e.starts_at,
                     e.duration_minutes, e.status, c.source, '상담 일정' AS calendar_name, c.color,
-                    s.name AS student_name, {author}, s.name AS display_name, s.id AS owner_id, '' AS location, '' AS content, 0 AS all_day
+                    s.name AS student_name, {author},
+                    CASE WHEN EXISTS (SELECT 1 FROM case_followups f WHERE f.counseling_id=e.id)
+                         THEN '추수 상담 · ' || s.name ELSE s.name END AS display_name, s.id AS owner_id, '' AS location, '' AS content, 0 AS all_day
                 FROM counseling e JOIN students s ON s.id=e.student_id
                     JOIN calendars c ON c.source='counseling'
                 WHERE c.id IN ({slots}) AND e.starts_at<:end

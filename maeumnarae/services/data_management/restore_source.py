@@ -75,10 +75,11 @@ def open_source(uploaded, credential, operation, *, recovery=False):
 
 def full_columns(version):
     columns = dict(partial.COLUMNS)
-    if version < 12:
-        for table in partial.CASE_TABLES:
-            del columns[table]
-    elif version < 14:
+    for table in partial._missing_case_tables('full', version):
+        del columns[table]
+    if 12 <= version < 16:
+        columns['case_followups'] = tuple(c for c in columns['case_followups'] if c not in partial.FOLLOWUP_DEFAULTS)
+    if 12 <= version < 14:
         for table, additions in partial.GOAL_ADDITIONS.items():
             columns[table] = tuple(c for c in columns[table] if c not in additions)
     if version < 6:

@@ -269,6 +269,12 @@ class FollowupInput(InputModel):
 
 class Followup(FollowupInput, CaseStamp):
     id: Positive
+    request_key: str | None = Field(default=None, pattern=r'^[a-f0-9]{32}$')
+    method: str = Field(default='', max_length=100)
+    reminder: bool = False
+    postponed: bool = False
+    notes: str = Field(default='', max_length=20000)
+    result: str = Field(default='', max_length=20000)
 
 
 class CaseEvidenceInput(InputModel):
@@ -292,6 +298,12 @@ class CaseEvidence(CaseEvidenceInput, AuthoredRecord):
     created_at: datetime
 
 
+class CaseConsultation(AuthoredRecord):
+    case_id: Positive
+    consultation_id: Positive
+    created_at: datetime
+
+
 def _unique_fields(pairs):
     result = dict(pairs)
     if len(result) != len(pairs):
@@ -306,6 +318,7 @@ def decode_json(value):
 
 
 _RECORDS = {
+    'case_consultations': CaseConsultation,
     'case_states': CaseState, 'case_reports': CaseReport, 'case_report_versions': CaseReport,
     'case_report_drafts': ReportDraft, 'case_templates': CaseTemplate, 'case_goals': CaseGoal,
     'case_goal_reviews': GoalReview, 'case_followups': Followup, 'case_evidence': CaseEvidence,
