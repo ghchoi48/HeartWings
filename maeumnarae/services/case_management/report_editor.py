@@ -15,9 +15,10 @@ SEPARATE_SOURCES = '자유서식과 항목별 보고서는 자동 변환되지 �
 class ReportEditor:
     """저장할 때 현재 형식의 입력과 열 때의 수정 번호를 기존 저장소에 전달한다."""
 
-    def __init__(self, reports: CaseReportRepository, kind: ReportKind, *,
+    def __init__(self, reports: CaseReportRepository | None, kind: ReportKind, *,
                  form: ReportForm | None = None, linked: dict[str, str] | None = None):
-        self.legacy = reports.get(kind, 'legacy_html')
+        self.legacy = (reports.get(kind, 'legacy_html') if reports else
+                       CaseReportInput(kind=kind, format='legacy_html', html='', status='not_started'))
         self._initial_html = clean_html(self.legacy.html)
         self._html = self._initial_html
         self._source = 'legacy_html'
@@ -26,7 +27,7 @@ class ReportEditor:
         self.original = None
         self.data = None
         try:
-            self.original = reports.get(kind, 'structured')
+            self.original = reports.get(kind, 'structured') if reports else None
         except ReportReadError as error:
             self.notice = str(error)
             return
@@ -39,6 +40,18 @@ class ReportEditor:
             self.data = FormData.new(form, linked=linked)
 
     @property
+    def source(self):
+        return self._source
+
+    def saved(self, report):
+        """이전에 캡처한 원본만 갱신한다. 다른 형식과 저장 중 추가 입력은 유지한다."""
+        if report.format == 'legacy_html':
+            self.legacy = report
+            self._initial_html = clean_html(report.html)
+        else:
+            self.original = report
+
+    @property
     def html(self):
         """편집기에는 정제한 표시본만 전달한다."""
         return self._html
@@ -46,7 +59,7 @@ class ReportEditor:
     @property
     def revision(self):
         if self._source == 'legacy_html':
-            return self.legacy.revision
+            return getattr(self.legacy, 'revision', 1)
         return self.original.revision if self.original else 0
 
     def switch(self, mode: Mode) -> str:

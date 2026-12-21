@@ -10,6 +10,8 @@ from maeumnarae.views.shared.rich_text_editor import rich_text_editor
 
 def report_rich_text(value: str):
     editor = rich_text_editor(value=clean_html(value)).classes('w-full').props('min-height=140px')
+    editor.props['toolbar'] = [['bold', 'italic', 'underline', 'strike'], ['unordered', 'ordered'],
+                               ['indent', 'outdent'], ['link'], ['left', 'center', 'right'], ['undo', 'redo']]
     # 정제 전 웹뷰가 클립보드의 외부 리소스를 읽지 않게 한다.
     editor.on('paste.capture', js_handler="""event => {
         event.preventDefault();
@@ -30,6 +32,7 @@ class RepeatedRows:
     def __init__(self, field: FormField, value):
         self.field = field
         self.rows = {}
+        self.changed = None
         self.container = ui.column().classes('w-full gap-2')
         for item in value or ():
             self.add(item)
@@ -48,9 +51,24 @@ class RepeatedRows:
                 self.rows[row] = ui.textarea(value=item or '').props('autogrow outlined dense').classes('flex-1')
             ui.button(icon='delete_outline', on_click=lambda: self.remove(row)).props('flat dense').tooltip('삭제')
 
+        if self.changed:
+            self._watch(self.rows[row])
+            self.changed()
+
+    def _watch(self, item):
+        for control in (item.values() if self.field.columns else [item]):
+            control.on_value_change(self.changed)
+
+    def on_value_change(self, changed):
+        self.changed = changed
+        for item in self.rows.values():
+            self._watch(item)
+
     def remove(self, row):
         del self.rows[row]
         row.delete()
+        if self.changed:
+            self.changed()
 
     @property
     def value(self):
@@ -78,7 +96,7 @@ def _control(field, value):
         if field.type == 'scale':
             control.label = f'{field.minimum}~{field.maximum}'
     elif field.type == 'multiline':
-        control = ui.textarea(value=value or '').props('autogrow')
+        control = ui.textarea(value=value or '').props('autogrow rows=6').classes('report-multiline')
     else:
         control = ui.input(value=value or '')
         if field.type == 'date':
@@ -94,7 +112,7 @@ class ReportFields:
         self.sections = {}
         self.sources = {}
         for section, fields in self.form.ordered():
-            with ui.column().classes('w-full gap-3') as block:
+            with ui.column().classes('w-full gap-5 report-section') as block:
                 self.sections[block] = fields
                 ui.label(section.title).classes('text-lg font-semibold')
                 for field in fields:
@@ -109,6 +127,8 @@ class ReportFields:
                         if field.type in ('single', 'multiple', 'checkbox'):
                             self.sources[field.id] = control
                             control.on_value_change(self.refresh_visibility)
+        if len(self.groups) == 1 and isinstance(next(iter(self.controls.values()), None), ui.textarea):
+            next(iter(self.groups.values())).classes('report-single-body')
         self.refresh_visibility()
         self.initial = self._values()
 
@@ -146,7 +166,7 @@ class ReportContent:
 
     def __init__(self, editor: ReportEditor):
         self.editor = editor
-        self.message = ui.label().classes('text-sm')
+        self.message = ui.label().classes('text-sm empty:hidden').props('role=status')
         self.region = ui.column().classes('w-full')
         self._show()
 
@@ -155,16 +175,23 @@ class ReportContent:
         self.region.clear()
         with self.region:
             if self.editor.mode == 'legacy_html':
-                self.content = report_rich_text(self.editor.html)
+                self.content = report_rich_text(self.editor.html).classes('report-free')
+                self.captured_html = self.content.value
             elif self.editor.mode == 'structured' and isinstance(self.editor.data, FormData):
                 self.content = ReportFields(self.editor.data)
             else:
                 self.content = report_preview(self.editor)
 
+    def pending(self):
+        if isinstance(self.content, ReportFields):
+            return bool(self.content.changes())
+        return self.editor.mode == 'legacy_html' and self.content.value != self.captured_html
+
     def capture(self):
         try:
             if self.editor.mode == 'legacy_html':
                 self.editor.set_html(self.content.value or '')
+                self.captured_html = self.content.value
             elif isinstance(self.content, ReportFields):
                 self.content.apply(self.editor)
         except ValueError:

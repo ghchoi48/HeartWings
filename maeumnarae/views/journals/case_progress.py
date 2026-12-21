@@ -37,6 +37,9 @@ def case_label(case: CaseSummary) -> str:
         f'접수 {DOCUMENTS.get(case.intake, "미지정")}',
         f'개념화 {DOCUMENTS.get(case.formulation, "미지정")}',
         f'종결 {DOCUMENTS.get(case.closing, "미지정")}',
+        *(f'{name} 항목별 {DOCUMENTS[status]}' for name, status in (
+            ('접수', case.structured_intake), ('개념화', case.structured_formulation),
+            ('종결', case.structured_closing)) if status),
     ])
 
 

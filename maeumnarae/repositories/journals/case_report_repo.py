@@ -93,29 +93,36 @@ def archive_html_change(con, student_id, case_id, field, html, *, status=None, r
 class CaseReportRepository(CaseScope):
     def get(self, kind, mode) -> CaseReport | None:
         with self._session() as con:
-            row = _current(con, self.case_id, kind, mode)
-            return _read(row) if row else None
+            return self.get_in_session(con, kind, mode)
+
+    def get_in_session(self, con, kind, mode):
+        row = _current(con, self.case_id, kind, mode)
+        return _read(row) if row else None
 
     def save(self, value: CaseReportInput, *, revision=0, draft: ReportDraft | None = None) -> CaseReport:
         """항목별 원본 또는 자유서식 작성 상태 저장. 기존 본문 편집은 CaseRepository에서만 한다."""
+        with self._session(write=True) as con:
+            return self.save_in_session(con, value, revision=revision, draft=draft)
+
+    def save_in_session(self, con, value, *, revision, draft=None):
+        """소유 관계를 확인한 같은 트랜잭션에서 사례명과 본문을 함께 저장한다."""
         data = self._input(value, CaseReportInput)
         key = self.case_id, data['kind'], data['format']
-        with self._session(write=True) as con:
-            previous = _current(con, *key)
-            if revision != (previous['revision'] if previous else 0):
-                raise ConflictError('보고서가 변경되었습니다. 다시 열어 주세요.')
-            if value.format == 'legacy_html' and previous['html'] != data['html']:
-                raise ValueError('기존 자유서식의 본문이 다릅니다.')
-            if previous and value.format == 'structured':
-                _check_update(previous, data['data'])
-            _content(data)
-            if draft:
-                if (draft.case_id, draft.kind, draft.format) != key or draft.base_revision != revision:
-                    raise ConflictError('임시본의 원본이 다릅니다.')
-                self._discard(con, key, draft.session_id, draft.revision)
-            if not previous or any(previous.get(name) != field for name, field in data.items()):
-                _replace(con, key, previous, data)
-            return case_record('case_reports', _current(con, *key))
+        previous = _current(con, *key)
+        if revision != (previous['revision'] if previous else 0):
+            raise ConflictError('보고서가 변경되었습니다. 다시 열어 주세요.')
+        if value.format == 'legacy_html' and previous['html'] != data['html']:
+            raise ValueError('기존 자유서식의 본문이 다릅니다.')
+        if previous and value.format == 'structured':
+            _check_update(previous, data['data'])
+        _content(data)
+        if draft:
+            if (draft.case_id, draft.kind, draft.format) != key or draft.base_revision != revision:
+                raise ConflictError('임시본의 원본이 다릅니다.')
+            self._discard(con, key, draft.session_id, draft.revision)
+        if not previous or any(previous.get(name) != field for name, field in data.items()):
+            _replace(con, key, previous, data)
+        return case_record('case_reports', _current(con, *key))
 
     def delete_structured(self, kind, revision):
         key = self.case_id, kind, 'structured'

@@ -49,6 +49,9 @@ class CaseSummary(CaseStateInput):
     intake: ReportStatus | None
     formulation: ReportStatus | None
     closing: ReportStatus | None
+    structured_intake: ReportStatus | None = None
+    structured_formulation: ReportStatus | None = None
+    structured_closing: ReportStatus | None = None
     completed_count: int
     last_completed: datetime | None
     scheduled_count: int

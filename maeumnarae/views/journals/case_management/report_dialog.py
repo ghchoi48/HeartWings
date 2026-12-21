@@ -1,0 +1,253 @@
+"""접수·개념화·종결 보고서에 공통인 작성 대화상자."""
+
+from nicegui import run, ui
+
+from maeumnarae.core.case_models import ReportData
+from maeumnarae.core.database import ConflictError, DatabaseError
+from maeumnarae.core.report_forms import FormData, ReportForm
+from maeumnarae.repositories.journals.case_report_repo import CaseReportRepository
+from maeumnarae.services.case_management.report_editor import ReportEditor
+from maeumnarae.views.journals.case_management.references import ReferencePanel
+from maeumnarae.views.journals.case_management.report_fields import ReportContent, ReportFields
+from maeumnarae.views.journals.case_management.report_layout import CSS, Outline, panel_button
+from maeumnarae.views.journals.case_progress import DOCUMENTS
+from maeumnarae.views.shared.confirm_dialog import confirm_discard
+
+NAMES = {'intake': '접수 면접', 'formulation': '사례 개념화 보고서', 'closing': '종결 보고서'}
+MODES = {'legacy_html': '자유서식', 'structured': '항목별'}
+
+
+def open_document(database, case, kind):
+    # 개별 보고서 정의가 없는 동안에도 독립적인 항목별 본문을 작성할 수 있다.
+    form = ReportForm(template_id=f'common.{kind}', template_version=1, name=NAMES[kind], kind=kind,
+                      sections=[dict(id='main', title='보고서', fields=[
+                          dict(id='body', type='multiline', label='본문', searchable=True)])])
+    reports = CaseReportRepository(database, case) if case else None
+    return ReportEditor(reports, kind, form=form)
+
+
+class ReportDialog:
+    def __init__(self, cases, student, case, editor, active, *, on_created=None):
+        self.on_created = on_created
+        self.cases = cases
+        self.student = student
+        self.case = case
+        self.editor = editor
+        self.active = active
+        self.generation = cases.database.session_generation
+        self.saved_case = None
+        self.saved_source = None
+        self.conflict = False
+        self.saving = self.confirming = False
+        self.baseline = {'legacy_html': editor.html, 'structured': editor.data}
+        self.status = {'legacy_html': editor.legacy.status,
+                       'structured': editor.original.status if editor.original else 'not_started'}
+        self.choices = {}
+        self.kind = editor.legacy.kind
+        self.initial_title = case.title if case else ''
+        self.dialog = ui.dialog().props('persistent maximized')
+        with self.dialog, ui.card().classes('case-writer bg-white') as self.card:
+            ui.add_css(CSS)
+            self.toolbar()
+            self.error = ui.label().props('role=alert').classes('px-4 empty:hidden')
+            with ui.element('div').classes('writer-grid'):
+                with ui.element('aside').classes('outline-pane bg-white'):
+                    menu = ui.column().classes('w-full gap-3')
+                with ui.element('div').classes('writer-main bg-slate-50'):
+                    with ui.column().classes('writer-paper w-full gap-3'):
+                        if self.kind == 'closing':
+                            ui.label('종결 보고서를 저장해도 사례는 종결되지 않습니다.').classes('text-sm text-slate-500')
+                        self.body = ReportContent(editor)
+                        self.body.region.classes('bg-white rounded-2xl p-5 border border-slate-200')
+                with ui.element('aside').classes('reference-pane bg-white'):
+                    self.references = ReferencePanel(cases.database, case, self.live, self.targets)
+            self.outline = Outline(menu, self.body, self.refresh)
+            self.card.on('vnodeMounted', js_handler='''({el}) => {
+                el.leave = event => {
+                    if (el.hasAttribute('data-unsaved')) { event.preventDefault(); event.returnValue = ''; }
+                };
+                window.addEventListener('beforeunload', el.leave);
+            }''')
+            self.card.on('vnodeBeforeUnmount', js_handler='({el}) => window.removeEventListener("beforeunload", el.leave)')
+            self.title.on_value_change(self.refresh)
+            self.show_mode()
+
+    def live(self):
+        return self.active() and not self.dialog.is_deleted
+
+    def toolbar(self):
+        with ui.row().classes('writer-bar'):
+            name = NAMES[self.kind]
+            self.heading = ui.label(name if self.case else f'새 상담 사례 · {name}').classes('text-xl font-bold')
+            ui.label(self.student.name).classes('max-w-40 truncate text-slate-600').tooltip(self.student.name)
+            self.title = ui.input('사례명', value=self.initial_title).props('outlined dense maxlength=200').classes(
+                'flex-1 min-w-40')
+            self.progress = ui.button(icon='edit_note', color=None).props('flat dense icon-right=arrow_drop_down')
+            self.progress.tooltip('작성 상태 변경')
+            with self.progress, ui.menu():
+                for key in ('not_started', 'in_progress'):
+                    ui.menu_item(DOCUMENTS[key], on_click=lambda k=key: self.choose(k))
+            self.preview = ui.button('미리보기', icon='visibility', on_click=self.toggle_preview).props('flat')
+            self.save_button = ui.button('저장', icon='save', on_click=self.save)
+            self.complete = ui.button('작성 완료', icon='task_alt', on_click=lambda: self.save(complete=True)).props('outline')
+            self.complete.tooltip('현재 형식을 작성 완료로 저장')
+            self.close_button = ui.button('닫기', icon='close', color=None, on_click=self.close).props('flat')
+        with ui.row().classes('writer-bar'):
+            panel_button('목차', 'format_list_bulleted', 'outline-pane')
+            self.modes = {}
+            for key, name in MODES.items():
+                self.modes[key] = ui.button(name, on_click=lambda k=key: self.switch(k)).props('dense flat').classes('px-3')
+            self.state = ui.label().classes('text-sm text-slate-600').props('role=status')
+            ui.space()
+            panel_button('참고자료', 'library_books', 'reference-pane')
+
+    def choose(self, key):
+        if self.live() and not self.saving:
+            self.choices[self.editor.source] = key
+            self.refresh()
+
+    def changed(self, source):
+        current = self.editor.html if source == 'legacy_html' else self.editor.data
+        return (current != self.baseline[source] or
+                (source == self.editor.source and self.body.pending()))
+
+    def progress_for(self, source):
+        if source in self.choices:
+            return self.choices[source]
+        return 'in_progress' if self.changed(source) else self.status[source]
+
+    def unsaved(self):
+        names = ['사례명'] if self.title.value != self.initial_title else []
+        for key, name in MODES.items():
+            if self.changed(key) or self.progress_for(key) != self.status[key]:
+                names.append(name)
+        return names
+
+    def refresh(self):
+        if not self.live():
+            return
+        dirty = self.unsaved()
+        messages = []
+        if self.saved_source and MODES[self.saved_source] not in dirty:
+            messages.append(f'{MODES[self.saved_source]} 저장됨')
+        if dirty:
+            messages.append('미저장 · ' + ', '.join(dirty))
+        self.state.text = ' / '.join(messages)
+        self.card.props.set_bool('data-unsaved', bool(dirty))
+        self.progress.text = DOCUMENTS.get(self.progress_for(self.editor.source), '미지정')
+        self.outline.refresh()
+        self.references.refresh_targets()
+
+    def show_mode(self):
+        mode = self.editor.mode
+        preview = mode == 'preview'
+        readonly = preview or (mode == 'structured' and isinstance(self.editor.data, ReportData))
+        self.preview.text = '작성으로 돌아가기' if preview else '미리보기'
+        self.preview.set_icon('edit' if preview else 'visibility')
+        for key, button in self.modes.items():
+            selected = self.editor.source == key
+            button.classes(remove='app-primary-soft')
+            if selected:
+                button.classes(add='app-primary-soft')
+            button.props(f'aria-pressed={str(selected).lower()}')
+            button.set_enabled(key != 'structured' or self.editor.data is not None)
+        for control in (self.title, self.progress, self.save_button, self.complete):
+            control.set_enabled(not readonly)
+        self.outline.build()
+        self.refresh()
+
+    def toggle_preview(self):
+        self.switch(self.editor.source if self.editor.mode == 'preview' else 'preview')
+
+    def switch(self, mode):
+        if not self.live() or self.saving or self.confirming or self.editor.mode == mode:
+            return
+        if self.body.switch(mode):
+            self.error.text = ''
+            self.show_mode()
+        else:
+            self.error.text = self.body.message.text
+
+    def targets(self):
+        if self.editor.mode == 'legacy_html':
+            return {'body': ('보고서 본문', self.body.content, 'rich_text')}
+        view = self.body.content
+        if not isinstance(view, ReportFields):
+            return {}
+        return {f.id: (f.label, view.controls[f.id], f.type) for _, fields in view.form.ordered() for f in fields
+                if view.groups[f.id].visible and f.type in ('text', 'multiline', 'rich_text')}
+
+    async def close(self):
+        if not self.live() or self.saving or self.confirming:
+            return
+        self.confirming = True
+        try:
+            names = self.unsaved()
+            if names and not await confirm_discard(f'{", ".join(names)}의 저장하지 않은 변경 내용을 버릴까요?'):
+                return
+            if self.live():
+                self.dialog.submit(self.saved_case)
+        finally:
+            self.confirming = False
+
+    async def save(self, *, complete=False):
+        if not self.live() or self.saving or self.confirming or not self.save_button.enabled:
+            return
+        self.error.text = ''
+        if not self.body.capture():
+            self.error.text = self.body.message.text
+            return
+        source = self.editor.source
+        title = self.title.value or ''
+        if not title.strip() or len(title) > 200:
+            self.error.text = '사례명을 1~200자로 입력해 주세요.'
+            return
+        if complete and source == 'structured' and isinstance(self.editor.data, FormData):
+            missing = self.editor.data.missing()
+            if missing:
+                labels = [f.label for f in self.editor.data.definition.fields() if f.id in missing]
+                self.error.text = '작성 완료 전에 입력해 주세요 · ' + ', '.join(labels[:4])
+                return
+        status = 'completed' if complete else self.progress_for(source)
+        if (self.case and self.initial_title == title and not self.changed(source)
+                and status == self.status[source] and (source == 'legacy_html' or self.editor.original)):
+            self.refresh()
+            ui.notify('현재 문서에 저장할 변경 내용이 없습니다.')
+            return
+        self.saving = True
+        self.card.props('inert')
+        self.state.text = '저장 중…'
+        try:
+            value = self.editor.for_save(status=status)
+            saved, report = await run.io_bound(self.cases.save_document, self.student, title, value,
+                                               expected=self.case, revision=self.editor.revision,
+                                               generation=self.generation)
+            if not self.live():
+                return
+            first_save = self.case is None
+            self.case = self.saved_case = saved
+            self.saved_source = source
+            self.initial_title = saved.title
+            if self.title.value == title:
+                self.title.value = saved.title
+            self.editor.saved(report)
+            self.baseline[source] = self.editor.html if source == 'legacy_html' else report.data
+            self.status[source] = report.status
+            self.choices.pop(source, None)
+            if first_save:
+                self.heading.text = NAMES[self.kind]
+                if self.on_created:
+                    self.on_created(saved)
+                self.references.reset(self.cases.database, saved)
+        except DatabaseError as error:
+            if self.live():
+                self.conflict = isinstance(error, ConflictError)
+                self.error.text = f'{error} 작성한 내용은 유지됩니다.'
+        except (ValueError, OSError):
+            if self.live():
+                self.error.text = '저장하지 못했습니다. 입력 형식과 길이, 저장 공간을 확인해 주세요. 작성한 내용은 유지됩니다.'
+        finally:
+            self.saving = False
+            if self.live():
+                self.card.props(remove='inert')
+                self.refresh()

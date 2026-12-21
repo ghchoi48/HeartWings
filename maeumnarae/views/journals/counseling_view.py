@@ -7,8 +7,8 @@ from maeumnarae.views.shared.scroll_card import scroll_card, shadow_scroll
 from maeumnarae.core.dates import KST
 from maeumnarae.core.case_models import CaseSummary, HTML_FIELDS
 from maeumnarae.repositories.journals.case_data_repo import CaseDataRepository
-from maeumnarae.repositories.journals.case_report_repo import CaseReportRepository
-from maeumnarae.views.journals.case_progress import DOCUMENTS, FILTERS, OPTION, SELECTED, case_label, choose_state, transition
+from maeumnarae.views.journals.case_management.report_dialog import ReportDialog, open_document
+from maeumnarae.views.journals.case_progress import FILTERS, OPTION, SELECTED, case_label, choose_state, transition
 from maeumnarae.views.journals.journal_card import journal_card
 from maeumnarae.views.journals.journal_list import JournalList
 
@@ -26,12 +26,15 @@ from maeumnarae.views.shared.delete_action import delete_button
 from pydantic import ValidationError
 
 from maeumnarae.core.database import DatabaseError
-from maeumnarae.core.models import Counseling, CounselingInput, Student, CounselingCaseInput, GUARDIAN_COUNSELING_AREAS
+from maeumnarae.core.models import Counseling, CounselingInput, Student, GUARDIAN_COUNSELING_AREAS
 from maeumnarae.repositories.journals.case_repo import CaseRepository
 from maeumnarae.repositories.journals.counseling_repo import CounselingRepository
 from maeumnarae.repositories.students.student_repo import StudentRepository
 from maeumnarae.views.journals.counseling_content import clean_html, editor_html
 from maeumnarae.views.shared.time_inputs import parse_time, time_input
+
+# NiceGUI 이벤트 루프에서 열린 문서 키만 공유한다. 학생 정보와 편집 객체는 각 화면에 둔다.
+_OPEN_REPORTS = set()
 
 COUNSELING_AREAS = ['학업', '진로', '성격', '성', '대인관계', '가정 및 가족관계', '일탈 및 비행',
                     '학교폭력 가해', '학교폭력 피해', '자해 및 자살', '정신건강',
@@ -100,6 +103,8 @@ class CounselingView:
         self.selected: Student | None = None
         self.student_request = 0
         self.report_open = False
+        self.report_dialog = None
+        self.report_request = 0
         self.journal_selection = JournalSelection()
         self.editor_saving = False
         self.editor_request = 0
@@ -377,99 +382,71 @@ class CounselingView:
         self.add.enable()
         await self.load_logs()
 
+    def close_reports(self):
+        """잠금 직후 이전 창의 읽기·쓰기 응답이 다시 나타나지 않게 한다."""
+        self.report_request += 1
+        if self.report_dialog and not self.report_dialog.dialog.is_deleted:
+            self.report_dialog.dialog.delete()
+        self.report_dialog = None
+
     async def open_case_editor(self, case: CaseSummary | None = None, report_field: str = 'report_html') -> None:
         if self.report_open or self.editor_saving or self.selected is None:
             return
-        if case is not None and case.student_id != self.selected.id:
+        if case and (case.student_id != self.selected.id or case != self.selected_case):
             return
-        report_name, placeholder = {
-            'report_html': ('사례 개념화 보고서', '주호소, 배경, 사례 이해, 상담 목표와 개입 계획 등을 작성하세요.'),
-            'intake_html': ('접수 면접', '상담 신청 경위, 주호소, 배경 정보와 초기 면접 내용을 작성하세요.'),
-            'closing_html': ('종결 보고서', '상담 진행 요약, 목표 달성 정도, 종결 사유와 추후 계획을 작성하세요.'),
-        }[report_field]
+        kind = next(k for k, field in HTML_FIELDS.items() if field == report_field)
+        client = ui.context.client
+        database = self.cases.database
+        generation = database.session_generation
+        student, selected_case = self.selected, self.selected_case
+        key = None
+
+        def reserve(target):
+            nonlocal key
+            candidate = (database.path, generation, target.id, target.created_at, kind)
+            if candidate in _OPEN_REPORTS:
+                return False
+            key = candidate
+            _OPEN_REPORTS.add(key)
+            return True
+
+        if case and not reserve(case):
+            ui.notify('다른 창에서 이미 작성 중인 보고서입니다.', type='warning')
+            return
+        self.report_request += 1
+        request = self.report_request
         self.report_open = True
-        student = self.selected
-        dialog = None
+
+        def active():
+            return (self.report_request == request and not client.is_deleted and not database.is_locked
+                    and generation == database.session_generation and self.selected == student
+                    and self.selected_case == selected_case)
+
+        saved = None
+        conflict = False
         try:
-            source = None
-            if case:
-                kind = next(k for k, field in HTML_FIELDS.items() if field == report_field)
-                try:
-                    source = await run.io_bound(CaseReportRepository(self.cases.database, case).get, kind, 'legacy_html')
-                except DatabaseError as error:
-                    ui.notify(str(error), type='warning')
-                    return
-            with ui.context.client.content:
-                with ui.dialog().props('persistent') as dialog, ui.card().classes('w-full max-w-6xl p-6 gap-4'):
-                    ui.label(report_name if case else f'새 상담 사례 · {report_name}').classes('text-2xl font-bold')
-                    ui.label(student.name).classes('text-slate-500')
-                    title = ui.input('사례명', value=case.title if case else '').props('outlined maxlength=200').classes('w-full')
-                    with ui.row().classes('w-full items-center justify-between'):
-                        ui.label(report_name).classes('font-semibold')
-                        progress = ui.select(DOCUMENTS, label='작성 상태',
-                                             value=source.status if source else 'not_started').props('outlined dense').classes('w-36')
-                        if source and source.status is None:
-                            progress.props('placeholder=미지정')
-                    if report_field == 'closing_html':
-                        ui.label('보고서를 저장해도 사례는 종결되지 않습니다.').classes('text-sm')
-                    report = rich_text_editor(value=clean_html(source.html) if source else '',
-                                       placeholder=placeholder).classes('w-full').props("""min-height=360px :toolbar='[["bold", "italic", "underline", "strike"], ["unordered", "ordered"], ["indent", "outdent"], ["link"], ["left", "center", "right"], ["undo", "redo"]]'""")
-                    message = ui.label().classes('text-sm text-red-700')
-                    with ui.row().classes('w-full justify-end'):
-                        cancel_button = ui.button('취소').props('flat')
-                        save_button = ui.button('사례 저장', icon='save')
-            original = (title.value, report.value, progress.value)
-            saving = False
-
-            async def cancel():
-                if saving:
-                    return
-                if (title.value, report.value, progress.value) != original:
-                    if not await confirm_discard():
-                        return
-                dialog.submit(None)
-
-            async def save():
-                nonlocal saving
-                if saving:
-                    return
-                try:
-                    value = CounselingCaseInput(student_id=student.id, title=title.value,
-                                                **{report_field: source.html if source and original[1] == report.value
-                                                   else clean_html(report.value or '')})
-                except (ValueError, TypeError):
-                    message.text = '사례명(1~200자)과 보고서 길이(최대 200,000자)를 확인해 주세요.'
-                    return
-                saving = True
-                for field in (title, report, progress, save_button, cancel_button):
-                    field.disable()
-                try:
-                    saved = await run.io_bound(self.cases.save, value, case.id if case else None, report_field,
-                                               status=progress.value, expected=case, register=case is None,
-                                               revision=source.revision if source else None)
-                    dialog.submit(saved)
-                except DatabaseError as error:
-                    message.text = str(error)
-                finally:
-                    saving = False
-                    for field in (title, report, progress, save_button, cancel_button):
-                        field.enable()
-
-            cancel_button.on_click(cancel)
-            save_button.on_click(save)
-            saved = await dialog
-            self.report_open = False
-            if saved:
-                ui.notify(f'상담 사례와 {report_name} 내용을 저장했습니다.', type='positive')
-                if self.selected and self.selected.id == student.id:
-                    if case:
-                        await self.refresh_summaries()
-                    else:
-                        await self.load_cases(preferred_id=saved.id)
+            editor = await run.io_bound(open_document, database, case, kind)
+            if not active():
+                return
+            with client.content:
+                self.report_dialog = ReportDialog(self.cases, student, case, editor, active, on_created=reserve)
+            saved = await self.report_dialog.dialog
+            conflict = self.report_dialog is not None and self.report_dialog.conflict
+        except DatabaseError as error:
+            if active():
+                ui.notify(str(error), type='warning')
         finally:
+            if key is not None:
+                _OPEN_REPORTS.discard(key)
             self.report_open = False
-            if dialog is not None and not dialog.is_deleted:
-                dialog.delete()
+            if self.report_dialog and not self.report_dialog.dialog.is_deleted:
+                self.report_dialog.dialog.delete()
+            self.report_dialog = None
+        if (saved or conflict) and active():
+            if case or not saved or self.editor_dirty():
+                await self.refresh_summaries()
+            else:
+                await self.load_cases(preferred_id=saved.id)
 
     def _list_logs(self, **kwargs):
         return self.counseling.list_case_summaries(**kwargs)

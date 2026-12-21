@@ -1,8 +1,8 @@
 # 마음나래 상담 사례관리 구조와 호환성
 
-2026-12-21 · 3단계 · 기준 `main`의 `a13c64d`와 2단계 작업 트리 · 앱 1.5.4 · DB 스키마 13 · [단계별 계획](PLAN.md) · [진행 기록](PROGRESS.md)
+2026-12-21 · 4단계 · 기준 `main`의 `191db47` · 앱 1.5.4 · DB 스키마 13 · [단계별 계획](PLAN.md) · [진행 기록](PROGRESS.md)
 
-**사례의 기준 키는 `counseling_cases.id`다.** 1단계에서 저장소, 2단계에서 사례 상태와 요약, 3단계에서 [공통 보고서 작성 엔진](#공통-보고서-작성-엔진)을 구현했다. 현재 상담 일지의 세 진입점은 자유서식 편집기를 사용한다. 전체 작성 화면과 문서별 기본 서식은 후속 단계에서 연결한다.
+**사례의 기준 키는 `counseling_cases.id`다.** 1단계에서 저장소, 2단계에서 사례 상태와 요약, 3단계에서 [공통 보고서 작성 엔진](#공통-보고서-작성-엔진)을 구현했다. 4단계에서 상담 일지의 세 진입점을 [공통 작성 화면](#화면과-비동기-처리)에 연결했다. 문서별 기본 서식은 5·6·8단계에 추가한다.
 
 [현재 코드](#현재-코드와-데이터-흐름) · [데이터 설계](#사례-데이터-구조) · [모듈과 화면](#모듈과-화면-구성) · [검색과 삭제](#검색과-삭제의-정합성) · [마이그레이션과 백업](#마이그레이션과-백업-호환성) · [개인정보와 출력](#개인정보-보호와-출력)
 
@@ -30,7 +30,7 @@
 | [core/models.py](../../maeumnarae/core/models.py) | `CounselingCaseInput`은 양수 `student_id`, 사례명 1~200자, 각 200,000자 이하의 세 HTML을 받는다. 기본 본문은 빈 문자열이고 HTML은 양끝 공백을 제거하지 않는다. `CounselingCase`에 `id`, `created_at`, `updated_at`, `author`가 더해진다. | `InputModel`은 `extra='forbid'`, `frozen=True`다. 열을 늘리면서 전체 행을 기존 모델에 전달하면 검증이 실패할 수 있다. |
 | [core/database.py](../../maeumnarae/core/database.py) | `counseling_cases`의 `id`는 정수 기본 키다. `student_id`는 `students.id`를 참조하고 학생 삭제 시 연쇄 삭제된다. 제목 공백을 금지하며 세 본문은 `TEXT NOT NULL DEFAULT ''`다. `counseling_cases_snapshot_author`가 등록 당시 상담교사 이름을 남긴다. | 상태·목표·보고서 메타데이터와 이력은 별도 표에서 관리한다. `author`는 최초 작성자이며 접근 권한이나 현재 편집자를 나타내지 않는다. |
 | [repositories/journals/case_repo.py](../../maeumnarae/repositories/journals/case_repo.py) | 상담 화면은 `summaries`로 학생별 요약만 읽는다. `list`는 기존 본문까지 읽는다. `save`는 등록 시 세 본문을, 수정 시 제목과 지정한 한 열, 수정 시각을 쓴다. | 기존 사례 편집기는 `expected`와 `revision`을 넘겨 소유 관계, 생성·수정 시각과 문서 수정 번호를 확인한다. 본문 또는 작성 상태가 바뀌면 직전 원본을 같은 트랜잭션에서 보존한다. |
-| [views/journals/counseling_view.py](../../maeumnarae/views/journals/counseling_view.py) | `CounselingView.build` → `open_case_editor`에서 닫힘을 제어하는 대화상자, 사례명과 편집기 하나를 연다. `report_open`으로 중복 열기를 막고 변경 취소를 확인한다. 성공 시 `load_cases(preferred_id=...)`로 선택을 복구한다. | `student_request`, `case_request`, `editor_request`로 늦은 응답을 거른다. 일지 편집·미저장 첨부와 보고서의 변경 상태를 각각 보호해야 한다. |
+| [views/journals/counseling_view.py](../../maeumnarae/views/journals/counseling_view.py) | `CounselingView.build` → `open_case_editor`에서 선택한 종류의 두 형식을 읽고 `ReportDialog`를 연다. 같은 화면에서 `report_open`, 같은 앱 프로세스에서 DB·세대·사례 ID·생성 시각·문서 종류 키로 중복 열기를 막는다. | 기존 사례는 저장 후 닫을 때 `refresh_summaries`로 일지와 첨부 입력을 유지한다. 신규 등록도 미저장 일지가 있으면 기존 선택을 우선한다. |
 
 | 화면 | 기존 원본 | 보고서 종류 키 |
 |---|---|---|
@@ -125,8 +125,9 @@
 
 1. [ReportEditor](../../maeumnarae/services/case_management/report_editor.py)는 사례 범위가 정해진 저장소와 문서 종류로 두 원본을 읽는다. `form`과 `linked`는 항목식 현재본이 없을 때만 사용한다. 1단계의 평면 `ReportData`는 유형을 추정하지 않고 읽기 전용으로 보여 준다. 알 수 없는 구조는 원본을 보존하고 안내한다. 자유서식은 계속 편집할 수 있다. 백업 검증 실패 시 적용 전에 중단한다.
 2. [ReportContent](../../maeumnarae/views/journals/case_management/report_fields.py)의 `switch`는 현재 입력을 검증한 뒤 `legacy_html`, `structured`, `preview`로 전환한다. 실패하면 기존 입력기를 유지한다. 두 작성 모드의 편집 내용은 독립적이며 전환할 때 자동 변환하지 않는다는 문구를 표시한다. 미리보기는 직전 형식의 작성 중인 문서를 읽기만 한다. 전환·취소만으로 DB에 쓰지 않는다.
-3. 4단계 화면은 저장 전에 `capture()` 성공을 확인하고 `editor.for_save(status=...)`와 해당 형식의 `editor.revision`을 함께 가져온다. 항목식은 `CaseReportRepository.save`에 전달한다. 자유서식은 기존 `CaseRepository.save`에 사례명, 대상 열, `expected`, `revision`과 작성 상태를 전달한다. 표시본이 처음과 같으면 원래 HTML을 사용한다. 충돌 시 두 편집 내용을 모두 유지한다. 저장한 문서의 수정 번호를 다음 편집에 재사용하지 않는다.
-4. 한 형식의 저장은 다른 형식의 변경을 저장하지 않는다. 전체 작성 화면에서 두 형식의 미저장 여부와 이탈 확인을 함께 처리한다. 임시본 복구·버전 비교는 10단계에서 연결한다.
+3. [작성 대화상자](../../maeumnarae/views/journals/case_management/report_dialog.py)는 기존 HTML을 먼저 연다. 항목별 현재본이 없을 때만 공통 본문 한 칸을 가진 `common.{kind}` v1을 쓴다. 이 정의로 저장한 문서도 이후 자동 교체하지 않는다. 구체적인 접수·개념화·종결 항목은 별도 단계에서 신규 문서에 제공한다.
+4. 저장 전에 `capture()` 성공을 확인하고 `editor.for_save(status=...)`와 현재 형식의 `editor.revision`을 가져온다. `CaseRepository.save_document`에서 학생과 세션 세대, 기존 사례의 생성·수정 시각을 확인한다. 신규 등록 또는 사례명 변경과 현재 형식의 저장을 한 트랜잭션에서 처리하기 위해 기존 `save`와 내부 쓰기 코드를 공유한다. 자유서식은 표시본이 처음과 같으면 원래 HTML을 쓰고 항목식은 `CaseReportRepository.save_in_session`에서 정의와 수정 번호를 대조한다. 성공 시 반환된 사례와 해당 문서의 새 수정 번호만 다음 저장에 반영한다.
+5. 본문을 바꾸면 기본 저장 상태를 ‘작성 중’으로 표시한다. 상태 메뉴에서 ‘미작성’이나 ‘작성 중’을 지정할 수 있다. 제목만 수정하면 기존 작성 상태를 유지한다. ‘작성 완료’로 저장할 때만 표시된 필수 항목을 확인한다. 종결 보고서를 저장해도 사례 상태는 유지한다. 한 형식의 저장은 다른 형식의 변경을 저장하지 않는다. 닫기 확인에는 제목과 두 형식의 미저장 변경을 포함한다. 임시본 복구·버전 비교는 10단계에서 연결한다.
 
 ## 모듈과 화면 구성
 
@@ -147,9 +148,9 @@
 ### 화면과 비동기 처리
 
 - **현재** · [AppLayout](../../maeumnarae/views/shell/app_layout.py)은 ‘상담 일지’와 ‘심리 검사’ 탭을 한 페이지에 두고 학생 선택을 연결한다. `navigate`는 보고서가 열린 동안 다른 페이지 이동을 막고 두 탭의 미저장 입력을 확인한다. 상담 화면은 큰 창에서 사례·일지 목록과 편집 영역을 3 대 7 비율로 배치하고 작은 창에서 한 열로 바꾼다.
-- **제안** · 기존 ‘접수 면접’, ‘사례 개념화 보고서’, ‘종결 보고서’ 버튼에서 같은 작성 화면을 연다. 상단에 학생·사례명과 상태, 본문에 현재 항목, 하단에 ‘취소’와 ‘저장’을 둔다. 넓은 창에서는 옆에 ‘참고자료’를 열고 작은 창에서는 접는다. 좁을 때 본문과 저장 버튼이 화면 밖으로 밀리지 않게 한다.
-- **참고자료** · ‘이 사례의 상담 일지’는 학생·사례 두 키를 모두 검사한다. ‘이 학생의 심리검사’는 해당 학생의 검사일·제목·대상을 먼저 보여 준다. 같은 학생의 다른 사례 일지, 비밀 메모, 첨부 본문, 녹음은 가져오지 않는다. 선택 시 소유자를 재검사하고 필요한 본문만 읽는다. `SELECT *`로 가져와 화면에서 숨기는 방식을 피한다.
-- **반영** · 열람은 읽기 전용이다. 교사가 선택한 문구와 출처를 미리 확인한 뒤 지정한 항목에만 넣는다. 원자료 전체나 자동으로 만든 연결을 저장하지 않는다. 사용자가 반영해 저장한 문장은 해당 보고서의 일부가 되므로 원자료를 지워도 남는다는 점을 안내한다. 이후 원자료가 바뀌어도 보고서를 자동 갱신하지 않는다.
+- **작성 화면** · 상단에 학생·사례명, 문서 종류·상태, 작성 형식과 미저장 표시, 미리보기·저장·작성 완료·닫기를 둔다. [목차와 본문](../../maeumnarae/views/journals/case_management/report_layout.py), 참고자료는 따로 스크롤한다. 목차는 현재 보이는 항목과 입력 여부를 표시하고 선택한 입력칸으로 초점을 옮긴다. 1,100px 이하는 양쪽 패널을 접고 한 번에 한쪽을 펼친다.
+- **참고자료** · [사례별 조회](../../maeumnarae/repositories/journals/case_reference_repo.py)는 유형 선택 시 목록을 8건씩, 자료 선택 시 본문을 읽는다. 접수와 개념화는 저장된 형식별로 읽는다. 일지와 후속 조치는 학생·사례 두 키로 제한하고 목표와 추수 계획은 검증된 사례에서만 찾는다. 학생별로 관리하는 검사 중 `case_evidence`에 현재 사례와 연결된 검사만 보여 준다. 같은 검사의 연결이 여러 개여도 한 번만 표시한다. 비공개 메모·첨부·녹음·축어록을 조회하지 않는다.
+- **반영** · [참고자료 패널](../../maeumnarae/views/journals/case_management/references.py)에서 출처와 문구를 확인하고 필요한 부분만 남긴 뒤 ‘본문에 삽입’을 누른다. 연결과 원문, 입력 위치가 여전히 같은지 확인한 뒤 선택한 텍스트 항목 또는 자유서식 끝에 덧붙인다. 원자료와 연결은 변경하지 않는다. 저장한 문장은 원자료를 바꾸거나 지워도 보고서에 남는다.
 - **오류와 이탈** · `run.io_bound` 전후로 클라이언트, 세션 세대, 요청 번호, 학생·사례·문서 키와 편집기 생존을 확인한다. 선택이 바뀌면 이전 내용을 즉시 숨기고 늦은 성공과 실패를 모두 버린다. 저장 중 중복 클릭을 막고 실패 시 입력을 유지한다. 보고서 저장이 미저장 일지를 초기화하지 않도록 목록 갱신과 편집기 초기화를 분리한다.
 - **자동 저장** · 10단계에서 `views/journals/transcript_autosave.py`의 지연 저장, 잠금, 요청 번호와 쓰기 중 추가 입력 처리 방식을 참고한다. 잠금 요청 시 새 작업을 막고 진행 중인 쓰기를 정리한 뒤 메모리 참조와 대화상자를 해제한다. 잠금 뒤 도착한 콜백은 쓰기와 표시를 모두 금지한다. 백그라운드 저장은 사용자 활동으로 보지 않는다.
 - **화면 규칙** · [display_settings.py](../../maeumnarae/views/settings/display_settings.py)의 사용자 기본색, `--q-primary`, `--app-primary-accent`, `--app-font`와 `app-primary-soft`를 쓴다. [scroll_card](../../maeumnarae/views/shared/scroll_card.py), `shadow_scroll`, `JournalList`, `journal_card`, `JournalSelection`, `confirm_discard`, `delete_button`을 재사용한다. `rounded-2xl` 카드, `p-5` 본문, `gap-4` 간격, 기존 Material 아이콘과 `outline`·`flat` 동작을 따른다. [motion.css](../../resources/motion.css)의 동작 감소 설정을 존중한다. 상태를 글자로도 표시하고 초점 이동, Enter·Space, 한글 입력, 확대 글꼴과 두 테마를 확인한다.

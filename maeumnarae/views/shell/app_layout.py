@@ -155,6 +155,8 @@ class AppLayout:
         self.automatic_backup.stop()
         try:
             self.active_page = 'locked'
+            if self.counseling_view:
+                self.counseling_view.close_reports()
             self.search.lock()
             if self.search_page.active:
                 self.search_page.lock()
