@@ -20,6 +20,13 @@ def _field_html(field: FormField, value: Value) -> str:
         return clean_html(value)
     if field.type in ('list', 'multiple'):
         return _list(field.texts(value))
+    if field.type == 'hypotheses':
+        items = []
+        for row in value:
+            lines = ''.join(f'<div><strong>{label}</strong> · {_plain(text)}</div>' for label, text in row.lines())
+            if lines:
+                items.append(f'<li>{lines}</li>')
+        return '<ol>' + ''.join(items) + '</ol>'
     if field.type == 'table':
         header = ''.join(f'<th>{escape(c.label)}</th>' for c in field.columns)
         rows = []

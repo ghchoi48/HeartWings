@@ -1,4 +1,4 @@
-"""STEP 4~5. 임시 DB와 합성 자료로 화면, 저장 경계와 사례별 읽기를 검증한다."""
+"""STEP 4~6. 임시 DB와 합성 자료로 화면, 저장 경계와 사례별 읽기를 검증한다."""
 
 import asyncio
 from contextlib import nullcontext
@@ -426,3 +426,213 @@ class ScreenTests(DatabaseTest):
             self.assertEqual(saved.definition, form)
             self.assertEqual(saved.values, {'body': '수정 본문'})
         self.exercise(check)
+
+    def test_formulation_switch_all_preserve_shared_and_legacy(self):
+        from maeumnarae.services.case_management.formulation import APPROACHES, goal_candidate
+
+        async def check():
+            screen = self.screen('formulation')
+            screen.body.content.value = '별개 자유서식'
+            screen.switch('structured')
+            view = screen.body.content
+            fields = view.controls
+            self.assertEqual(fields['approach'].value, 'integrated')
+            self.assertEqual(len(fields['approach'].options), 8)
+            fields['facts'].value = '관찰한 사실'
+            fields['interpretation'].value = '해석한 내용'
+            fields['goals'].value = '합의한 목표'
+            for key, (_, items) in APPROACHES.items():
+                fields['approach'].value = key
+                self.assertEqual({k for k, g in view.groups.items() if g.visible},
+                                 {'approach', 'facts', 'interpretation', 'hypotheses', *(i[0] for i in items)})
+                self.assertEqual(screen.targets().keys(), {
+                    'facts', 'interpretation', *(i[0] for i in items if i[0] not in ('core_beliefs', 'defenses'))})
+                fields[items[0][0]].value = f'본문{key}'
+            self.assertFalse(screen.outline.buttons['goals'][0].visible)
+            screen.toggle_preview()
+            self.assertNotIn('합의한 목표', screen.editor.preview())
+            self.assertIn('본문free', screen.editor.preview())
+            screen.toggle_preview()
+            await screen.save(complete=True)
+            self.assertFalse(screen.error.text)
+            self.assertEqual(screen.unsaved(), ['자유서식'])
+            self.assertIn('개념원문', self.reports.get('formulation', 'legacy_html').html)
+            reopened = self.screen('formulation')
+            self.assertEqual(reopened.editor.mode, 'structured')
+            self.assertFalse(reopened.unsaved())
+            self.assertEqual(reopened.editor.data.values['approach'], 'free')
+            for key, (_, items) in APPROACHES.items():
+                self.assertIn('본문' + key, reopened.editor.data.values[items[0][0]])
+            reopened.body.content.controls['approach'].value = 'integrated'
+            reopened.toggle_preview()
+            self.assertEqual(goal_candidate(reopened.editor.data), ('goals', '합의한 목표'))
+            self.assertIn('관찰한 사실', reopened.editor.preview())
+            self.assertIn('해석한 내용', reopened.editor.preview())
+            self.assertNotIn('본문free', reopened.editor.preview())
+        self.exercise(check)
+
+    def test_hypothesis_sources_dates_reopen_and_changes(self):
+        from maeumnarae.services.case_management.intake import INTAKE
+
+        intake = FormData.new(INTAKE).updated({
+            'presenting_problem': '부담', 'treatment_status': 'absent', 'treatment_content': '숨은 값',
+            'statements': [dict(provider='보호자', statement='달라짐', source='전화', confirmed_on='2026-12-20')]})
+        self.reports.save(CaseReportInput.from_form(intake))
+        with self.db.session(write=True) as con:
+            con.execute("UPDATE counseling SET content_markdown='회기 원본' WHERE id=1")
+        journal, = self.refs.page('journal')
+        items = {i.field_id: i for i in self.refs.intake_items()}
+        self.assertNotIn('treatment_content', items)
+        statement = items['statements']
+        text = reference_text(self.refs, statement)
+        for word in ('보호자', '달라짐', '전화', '2026-12-20'):
+            self.assertIn(word, text)
+        self.assertNotIn('부담', text)
+
+        async def check():
+            screen = self.screen('formulation')
+            screen.switch('structured')
+            panel = screen.references
+            control = screen.body.content.controls['hypotheses']
+            a, b = control.add(), control.add()
+            a.inputs['content'].value = '가설 <1>'
+            b.inputs['content'].value = '다른 가설'
+            a.inputs['questions'].value = '후속 질문'
+            a.inputs['reviewed_on'].value = '2026-12-21'
+            a.inputs['revised_on'].value = '2026-02-30'
+            await screen.save()
+            self.assertTrue(screen.error.text)
+            a.inputs['revised_on'].value = '2026-12-21'
+            await panel.detail('intake', 0, self.refs.page('intake')[1])
+            self.assertIsNone(panel.target)
+            for item, role in [(statement, 'support'), (journal, 'against')]:
+                await panel.detail(item.source, 0, item)
+                self.assertEqual(len(panel.link_target.options), 2)
+                self.assertIsNone(panel.link_target.value)
+                panel.link_target.value = a.region.id
+                panel.role.value = role
+                snap = self.refs.snapshot(item)
+                if item == statement:
+                    self.assertFalse(screen.body.content.controls['facts'].value)
+                    excerpt = next(e for e in panel.region if isinstance(e, ui.textarea))
+                    await panel.insert(panel.request, item, text, excerpt, ui.label(), snapshot=snap)
+                await panel.attach(panel.request, snap, ui.label())
+                await panel.attach(panel.request, snap, ui.label())
+            self.assertEqual(len(a.links), 2)
+            self.assertFalse(b.links)
+            await screen.save()
+            self.assertFalse(screen.error.text)
+            saved = self.reports.get('formulation', 'structured').data
+            self.assertIn('보호자', saved.values['facts'])
+            self.assertNotIn('회기 원본', saved.model_dump_json())
+            self.assertNotIn('비밀표식', saved.model_dump_json())
+            self.assertIn('가설 &lt;1&gt;', screen.editor.preview())
+            self.assertNotIn('fingerprint', screen.editor.preview())
+            self.assertNotIn('가설', ''.join(saved.texts(searchable_only=True)))
+            with self.db.session(write=True) as con:
+                con.execute("UPDATE counseling SET content_markdown='수정한 회기' WHERE id=1")
+            self.reports.delete_structured('intake', 1)
+            reopened = self.screen('formulation')
+            panel = reopened.references
+            await panel.check_links()
+            row, other = reopened.body.content.controls['hypotheses'].rows
+            self.assertEqual(row.value, a.value)
+            self.assertEqual(other.value, b.value)
+            first, second = row.links
+            self.assertIn('삭제', row.links[first][1].text)
+            self.assertIn('수정', row.links[second][1].text)
+            await panel.open_source(row, second)
+            self.assertTrue(any(isinstance(e, ui.label) and e.text == '수정한 회기' for e in panel.region))
+            self.assertFalse(reopened.unsaved())
+            self.assertEqual(reopened.editor.data, saved)
+            row.detach(second)
+            self.assertTrue(reopened.unsaved())
+            await reopened.save()
+            self.assertEqual(self.reports.history('formulation', 'structured')[0].data, saved)
+        self.exercise(check)
+
+    def test_guardian_test_connection_scope_reuse_and_late_attach(self):
+        with self.db.session(write=True) as con:
+            con.execute("UPDATE psychological_tests SET content='검사 결과',target='보호자(학부모)' WHERE id=1")
+        candidate, = self.refs.page('unlinked_test')
+        self.assertIn('보호자', candidate.title)
+        self.assertEqual(candidate.key, 1)
+        with self.assertRaises(ValueError):
+            self.refs.read(candidate)
+        generation = self.db.session_generation
+        with self.assertRaises(NotFoundError):
+            self.refs.connect_test(candidate, generation + 1)
+        self.refs.connect_test(candidate, generation)
+        with self.assertRaises(NotFoundError):
+            self.refs.connect_test(candidate, generation)
+        test, = self.refs.page('test')
+        snap = self.refs.snapshot(test)
+        self.assertEqual(snap.value, '검사 결과')
+        other = CaseReferenceRepository(self.db, self.other)
+        link = snap.link('related')
+        self.assertIsNone(other.inspect_link(link)[1])
+        journal = self.refs.snapshot(self.refs.page('journal')[0]).link('related')
+        self.assertIsNone(other.inspect_link(journal)[1])
+
+        async def check():
+            screen = self.screen('formulation')
+            screen.switch('structured')
+            fields = screen.body.content.controls
+            fields['approach'].value = 'cbt'
+            row = fields['core_beliefs'].add()
+            row.inputs['content'].value = '신념 가설'
+            panel = screen.references
+            await panel.detail('test', 0, test)
+            panel.link_target.value = row.region.id
+            with self.db.session(write=True) as con:
+                con.execute("UPDATE psychological_tests SET content='바뀐 내용' WHERE id=1")
+            message = ui.label()
+            await panel.attach(panel.request, snap, message)
+            self.assertIn('변경', message.text)
+            self.assertFalse(row.links)
+            fields['approach'].value = 'dynamic'
+            self.assertFalse(panel.link_box.visible)
+            fields['defenses'].add().inputs['content'].value = '방어 가설'
+            self.assertNotIn(row.region.id, panel.link_target.options)
+            await screen.save()
+            self.assertFalse(screen.error.text)
+            self.assertIn('방어 가설', screen.editor.preview())
+            self.assertNotIn('신념 가설', screen.editor.preview())
+        self.exercise(check)
+        self.assertIn('수정', self.refs.inspect_link(link)[0])
+        with self.db.session(write=True) as con:
+            con.execute("UPDATE psychological_tests SET created_at='2026-12-21T12:00:00+00:00' WHERE id=1")
+        self.assertIsNone(self.refs.inspect_link(link)[1])
+        self.assertIsNone(self.refs.inspect_link(journal.model_copy(update={'key': 2}))[1])
+
+    def test_formulation_restore_and_hidden_source(self):
+        from maeumnarae.services.case_management.formulation import FORMULATION
+        from maeumnarae.services.case_management.intake import INTAKE
+        from maeumnarae.services.data_management import backup_files as files
+        from tests.test_case_management import PASSWORD
+
+        source = self.open('backup', legacy=True)
+        seed(source)
+        case = CaseRepository(source).summaries(1)[1]
+        refs = CaseReferenceRepository(source, case)
+        intake = FormData.new(INTAKE).updated({'treatment_status': 'present', 'treatment_content': '숨김치료경험표식-6401'})
+        refs.save(CaseReportInput.from_form(intake))
+        item = next(i for i in refs.intake_items() if i.field_id == 'treatment_content')
+        link = refs.snapshot(item).link('related')
+        data = FormData.new(FORMULATION).updated({
+            'approach': 'free', 'core_beliefs': [dict(content='가설', links=[link])]})
+        refs.save(CaseReportInput.from_form(data))
+        refs.save(CaseReportInput.from_form(intake.updated({'treatment_status': 'unknown'})), revision=1)
+        path = files.create_local_backup(source, kind='counseling_school')
+        plan = files.prepare_restore(self.db, path, PASSWORD, expected_kind='counseling_school')
+        try:
+            restored = CaseReferenceRepository(plan.candidate, CaseRepository(plan.candidate).summaries(1)[1])
+            saved = restored.get('formulation', 'structured').data
+            self.assertEqual(saved, data)
+            self.assertNotIn('가설', ''.join(saved.texts()))
+            status, snapshot = restored.inspect_link(saved.values['core_beliefs'][0].links[0])
+            self.assertIn('수정', status)
+            self.assertFalse(snapshot.value)
+            self.assertNotIn('숨김치료경험표식-6401', saved.model_dump_json())
+        finally:
+            plan.close()

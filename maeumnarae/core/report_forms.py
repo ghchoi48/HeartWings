@@ -18,9 +18,51 @@ Positive = Annotated[int, Field(strict=True, gt=0, le=2**63 - 1)]
 VersionOne = Annotated[int, Field(strict=True, ge=1, le=1)]
 Text = Annotated[str, StringConstraints(strip_whitespace=False, max_length=MAX_TEXT)]
 Label = Annotated[str, StringConstraints(min_length=1, max_length=200)]
-Value = Text | StrictInt | StrictFloat | StrictBool | tuple[Text, ...] | tuple[dict[Identifier, Text], ...] | None
+
+EVIDENCE_ROLES = {'support': '가설을 뒷받침하는 기록', 'against': '가설과 일치하지 않는 기록', 'related': '관련 기록'}
+
+
+class EvidenceLink(InputModel):
+    role: Literal['support', 'against', 'related']
+    source: Literal['intake', 'journal', 'test']
+    key: Positive | Literal['legacy_html', 'structured']
+    created: str = Field(min_length=1, max_length=80)
+    field_id: Identifier | None = None
+    title: str = Field(min_length=1, max_length=500)
+    fingerprint: str = Field(pattern=r'^[a-f0-9]{64}$')
+
+    @model_validator(mode='after')
+    def check_target(self):
+        if (self.source == 'intake') != isinstance(self.key, str) or (
+                self.field_id is not None and self.key != 'structured'):
+            raise ValueError('근거의 종류와 원본 위치를 확인하세요.')
+        return self
+
+
+class Hypothesis(InputModel):
+    model_config = ConfigDict(str_strip_whitespace=False)
+    content: Text = ''
+    supporting: Text = ''
+    conflicting: Text = ''
+    questions: Text = ''
+    reviewed_on: Text = ''
+    revised_on: Text = ''
+    links: tuple[EvidenceLink, ...]
+
+    def lines(self):
+        for label, text in [('가설 내용', self.content), ('뒷받침하는 기록', self.supporting),
+                            ('일치하지 않는 기록', self.conflicting), ('추가 확인이 필요한 사항', self.questions),
+                            ('검토일', self.reviewed_on), ('수정일', self.revised_on)]:
+            if text.strip():
+                yield label, text
+        for link in self.links:
+            yield EVIDENCE_ROLES[link.role], link.title
+
+
+Value = (Text | StrictInt | StrictFloat | StrictBool | tuple[Text, ...] | tuple[dict[Identifier, Text], ...]
+         | tuple[Hypothesis, ...] | None)
 FieldType = Literal['text', 'multiline', 'rich_text', 'single', 'multiple', 'checkbox',
-                    'date', 'number', 'scale', 'list', 'table', 'linked']
+                    'date', 'number', 'scale', 'list', 'table', 'linked', 'hypotheses']
 
 
 class NamedItem(InputModel):
@@ -67,6 +109,8 @@ class FormField(NamedItem):
                 raise ValueError('허용 범위를 확인하세요.')
         if self.type == 'linked' and self.default is not None:
             raise ValueError('연동 정보는 문서를 만들 때 지정하세요.')
+        if self.type == 'hypotheses' and (self.default is not None or self.searchable):
+            raise ValueError('가설은 기본값과 검색 대상에서 제외하세요.')
         self.check(self.default)
         return self
 
@@ -100,6 +144,13 @@ class FormField(NamedItem):
                      and len(set(value)) == len(value) and set(value) <= self.options.keys())
         elif self.type == 'list':
             valid = isinstance(value, tuple) and all(isinstance(v, str) and len(v) <= self.max_length for v in value)
+        elif self.type == 'hypotheses':
+            valid = isinstance(value, tuple) and all(isinstance(row, Hypothesis) for row in value)
+            if valid:
+                for row in value:
+                    for day in (row.reviewed_on, row.revised_on):
+                        if day and date.fromisoformat(day).isoformat() != day:
+                            raise ValueError('검토일과 수정일을 확인하세요.')
         else:
             columns = {column.id for column in self.columns}
             valid = isinstance(value, tuple) and all(
@@ -124,6 +175,10 @@ class FormField(NamedItem):
             yield '예' if value else '아니요'
         elif self.type == 'list':
             yield from value
+        elif self.type == 'hypotheses':
+            for row in value:
+                for _, text in row.lines():
+                    yield text
         elif self.type == 'table':
             for row in value:
                 for column in self.columns:
@@ -206,6 +261,8 @@ def _length(value):
     if isinstance(value, str):
         return len(value)
     if isinstance(value, tuple):
+        if value and isinstance(value[0], Hypothesis):
+            return sum(len(text) for row in value for _, text in row.lines())
         return sum(len(v) if isinstance(v, str) else sum(map(len, v.values())) for v in value)
     return 0
 
@@ -237,6 +294,8 @@ class FormData(InputModel):
         # 빈 행도 표시할 때 입력 요소가 생긴다. 희소한 표의 모든 빈 열까지 센다.
         cells = sum(len(value) * (len(fields[key].columns) or 1)
                     for key, value in self.values.items() if isinstance(value, tuple))
+        cells += sum(5 + len(row.links) for key, rows in self.values.items()
+                     if fields[key].type == 'hypotheses' for row in rows or ())
         if cells > 10000:
             raise ValueError('보고서의 반복 항목과 표 셀이 너무 많습니다.')
         if len(self.model_dump_json().encode()) > MAX_JSON_BYTES:

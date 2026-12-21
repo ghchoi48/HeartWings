@@ -5,6 +5,7 @@ from nicegui import ui
 from maeumnarae.core.report_forms import FormData, FormField
 from maeumnarae.core.rich_text import clean_html
 from maeumnarae.services.case_management.report_editor import ReportEditor
+from maeumnarae.views.journals.case_management.hypotheses import Hypotheses
 from maeumnarae.views.shared.rich_text_editor import rich_text_editor
 
 
@@ -80,6 +81,8 @@ class RepeatedRows:
 def _control(field, value):
     if field.type == 'linked':
         return ui.label(value or '미입력').classes('whitespace-pre-wrap break-words')
+    if field.type == 'hypotheses':
+        return Hypotheses(field, value)
     if field.type in ('list', 'table'):
         return RepeatedRows(field, value)
     if field.type == 'rich_text':
@@ -89,7 +92,7 @@ def _control(field, value):
     if field.type == 'multiple':
         control = ui.select(field.options, value=list(value or ()), multiple=True, clearable=True)
     elif field.type == 'single':
-        control = ui.select(field.options, value=value, clearable=True)
+        control = ui.select(field.options, value=value, clearable=not field.required)
     elif field.type in ('number', 'scale'):
         # QInput의 범위 밖 자동 보정을 피하고 원래 입력을 모델에서 검증한다.
         control = ui.number(value=value, step=1 if field.type == 'scale' else None)

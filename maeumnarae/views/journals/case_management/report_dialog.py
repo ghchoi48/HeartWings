@@ -6,8 +6,10 @@ from maeumnarae.core.case_models import ReportData
 from maeumnarae.core.database import ConflictError, DatabaseError
 from maeumnarae.core.report_forms import FormData, ReportForm
 from maeumnarae.repositories.journals.case_report_repo import CaseReportRepository
+from maeumnarae.services.case_management.formulation import FORMULATION
 from maeumnarae.services.case_management.intake import INTAKE, detail_ids, student_summary
 from maeumnarae.services.case_management.report_editor import ReportEditor
+from maeumnarae.views.journals.case_management.hypotheses import Hypotheses
 from maeumnarae.views.journals.case_management.references import ReferencePanel
 from maeumnarae.views.journals.case_management.report_fields import ReportContent, ReportFields
 from maeumnarae.views.journals.case_management.report_layout import CSS, Outline, panel_button
@@ -20,9 +22,11 @@ MODES = {'legacy_html': '자유서식', 'structured': '항목별'}
 
 def open_document(database, case, kind, student):
     reports = CaseReportRepository(database, case) if case else None
+    if case and case.student_id != student.id:
+        raise ValueError('학생과 상담 사례가 일치하지 않습니다.')
+    if kind == 'formulation':
+        return ReportEditor(reports, kind, form=FORMULATION)
     if kind == 'intake':
-        if case and case.student_id != student.id:
-            raise ValueError('학생과 상담 사례가 일치하지 않습니다.')
         return ReportEditor(reports, kind, form=INTAKE, linked={'student_snapshot': student_summary(student)})
     # 개별 보고서 정의가 없는 동안에도 독립적인 항목별 본문을 작성할 수 있다.
     form = ReportForm(template_id=f'common.{kind}', template_version=1, name=NAMES[kind], kind=kind,
@@ -49,6 +53,9 @@ class ReportDialog:
                        'structured': editor.original.status if editor.original else 'not_started'}
         self.choices = {}
         self.kind = editor.legacy.kind
+        self.formulation = isinstance(editor.data, FormData) and editor.data.definition == FORMULATION
+        if self.formulation and (editor.original or not editor.html.strip()):
+            editor.switch('structured')
         self.detail_ids = detail_ids(editor.data)
         self.detailed = bool(self.detail_ids and self.detail_ids.intersection(editor.data.values))
         self.initial_title = case.title if case else ''
@@ -71,7 +78,8 @@ class ReportDialog:
                         self.body = ReportContent(editor)
                         self.body.region.classes('bg-white rounded-2xl p-5 border border-slate-200')
                 with ui.element('aside').classes('reference-pane bg-white'):
-                    self.references = ReferencePanel(cases.database, case, self.live, self.targets)
+                    self.references = ReferencePanel(cases.database, case, self.live, self.targets,
+                                                     hypotheses=self.hypotheses if self.formulation else None)
             self.outline = Outline(menu, self.body, self.refresh)
             self.card.on('vnodeMounted', js_handler='''({el}) => {
                 el.leave = event => {
@@ -108,7 +116,8 @@ class ReportDialog:
             panel_button('목차', 'format_list_bulleted', 'outline-pane')
             self.modes = {}
             modes = ({'legacy_html': '기존 자유 작성', 'simple': '간편 접수', 'detail': '상세 접수'}
-                     if self.detail_ids else MODES)
+                     if self.detail_ids else {'legacy_html': '기존 자유서식', 'structured': '사례개념화 서식'}
+                     if self.formulation else MODES)
             for key, name in modes.items():
                 self.modes[key] = ui.button(name, on_click=lambda k=key: self.switch(k)).props('dense flat').classes('px-3')
             self.state = ui.label().classes('text-sm text-slate-600').props('role=status')
@@ -177,6 +186,14 @@ class ReportDialog:
             self.body.content.refresh_visibility()
         if rebuild:
             self.outline.build()
+            if isinstance(self.body.content, ReportFields):
+                for control in self.body.content.controls.values():
+                    if isinstance(control, Hypotheses):
+                        control.open_source = self.references.open_source
+                if self.formulation:
+                    self.body.content.controls['approach'].on_value_change(self.references.check_links)
+                if self.formulation and any(row.links for row in self.hypotheses().values()):
+                    ui.timer(0.1, self.references.check_links, once=True)
         self.refresh()
 
     def toggle_preview(self):
@@ -199,6 +216,13 @@ class ReportDialog:
             self.show_mode()
         else:
             self.error.text = self.body.message.text
+
+    def hypotheses(self):
+        view = self.body.content
+        if not isinstance(view, ReportFields):
+            return {}
+        return {row.region.id: row for key, control in view.controls.items()
+                if isinstance(control, Hypotheses) and view.groups[key].visible for row in control.rows}
 
     def targets(self):
         if self.editor.mode == 'legacy_html':
