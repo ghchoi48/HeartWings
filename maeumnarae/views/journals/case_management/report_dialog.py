@@ -6,6 +6,7 @@ from maeumnarae.core.case_models import ReportData
 from maeumnarae.core.database import ConflictError, DatabaseError
 from maeumnarae.core.report_forms import FormData, ReportForm
 from maeumnarae.repositories.journals.case_report_repo import CaseReportRepository
+from maeumnarae.services.case_management.intake import INTAKE, detail_ids, student_summary
 from maeumnarae.services.case_management.report_editor import ReportEditor
 from maeumnarae.views.journals.case_management.references import ReferencePanel
 from maeumnarae.views.journals.case_management.report_fields import ReportContent, ReportFields
@@ -17,12 +18,16 @@ NAMES = {'intake': '접수 면접', 'formulation': '사례 개념화 보고서',
 MODES = {'legacy_html': '자유서식', 'structured': '항목별'}
 
 
-def open_document(database, case, kind):
+def open_document(database, case, kind, student):
+    reports = CaseReportRepository(database, case) if case else None
+    if kind == 'intake':
+        if case and case.student_id != student.id:
+            raise ValueError('학생과 상담 사례가 일치하지 않습니다.')
+        return ReportEditor(reports, kind, form=INTAKE, linked={'student_snapshot': student_summary(student)})
     # 개별 보고서 정의가 없는 동안에도 독립적인 항목별 본문을 작성할 수 있다.
     form = ReportForm(template_id=f'common.{kind}', template_version=1, name=NAMES[kind], kind=kind,
                       sections=[dict(id='main', title='보고서', fields=[
                           dict(id='body', type='multiline', label='본문', searchable=True)])])
-    reports = CaseReportRepository(database, case) if case else None
     return ReportEditor(reports, kind, form=form)
 
 
@@ -44,6 +49,8 @@ class ReportDialog:
                        'structured': editor.original.status if editor.original else 'not_started'}
         self.choices = {}
         self.kind = editor.legacy.kind
+        self.detail_ids = detail_ids(editor.data)
+        self.detailed = bool(self.detail_ids and self.detail_ids.intersection(editor.data.values))
         self.initial_title = case.title if case else ''
         self.dialog = ui.dialog().props('persistent maximized')
         with self.dialog, ui.card().classes('case-writer bg-white') as self.card:
@@ -57,6 +64,10 @@ class ReportDialog:
                     with ui.column().classes('writer-paper w-full gap-3'):
                         if self.kind == 'closing':
                             ui.label('종결 보고서를 저장해도 사례는 종결되지 않습니다.').classes('text-sm text-slate-500')
+                        if self.detail_ids:
+                            self.scope_note = ui.label(
+                                '간편·상세 접수는 한 문서이며 저장과 미리보기에 상세 내용도 포함됩니다.'
+                            ).classes('text-sm text-slate-600')
                         self.body = ReportContent(editor)
                         self.body.region.classes('bg-white rounded-2xl p-5 border border-slate-200')
                 with ui.element('aside').classes('reference-pane bg-white'):
@@ -79,7 +90,8 @@ class ReportDialog:
         with ui.row().classes('writer-bar'):
             name = NAMES[self.kind]
             self.heading = ui.label(name if self.case else f'새 상담 사례 · {name}').classes('text-xl font-bold')
-            ui.label(self.student.name).classes('max-w-40 truncate text-slate-600').tooltip(self.student.name)
+            student_label = '현재 학생 · ' + student_summary(self.student) if self.detail_ids else self.student.name
+            ui.label(student_label).classes('max-w-52 truncate text-slate-600').tooltip(student_label)
             self.title = ui.input('사례명', value=self.initial_title).props('outlined dense maxlength=200').classes(
                 'flex-1 min-w-40')
             self.progress = ui.button(icon='edit_note', color=None).props('flat dense icon-right=arrow_drop_down')
@@ -95,7 +107,9 @@ class ReportDialog:
         with ui.row().classes('writer-bar'):
             panel_button('목차', 'format_list_bulleted', 'outline-pane')
             self.modes = {}
-            for key, name in MODES.items():
+            modes = ({'legacy_html': '기존 자유 작성', 'simple': '간편 접수', 'detail': '상세 접수'}
+                     if self.detail_ids else MODES)
+            for key, name in modes.items():
                 self.modes[key] = ui.button(name, on_click=lambda k=key: self.switch(k)).props('dense flat').classes('px-3')
             self.state = ui.label().classes('text-sm text-slate-600').props('role=status')
             ui.space()
@@ -138,14 +152,19 @@ class ReportDialog:
         self.outline.refresh()
         self.references.refresh_targets()
 
-    def show_mode(self):
+    def show_mode(self, *, rebuild=True):
         mode = self.editor.mode
         preview = mode == 'preview'
         readonly = preview or (mode == 'structured' and isinstance(self.editor.data, ReportData))
         self.preview.text = '작성으로 돌아가기' if preview else '미리보기'
         self.preview.set_icon('edit' if preview else 'visibility')
+        active = self.editor.source
+        if self.detail_ids:
+            self.scope_note.set_visibility(active == 'structured')
+            if active == 'structured':
+                active = 'detail' if self.detailed else 'simple'
         for key, button in self.modes.items():
-            selected = self.editor.source == key
+            selected = active == key
             button.classes(remove='app-primary-soft')
             if selected:
                 button.classes(add='app-primary-soft')
@@ -153,7 +172,11 @@ class ReportDialog:
             button.set_enabled(key != 'structured' or self.editor.data is not None)
         for control in (self.title, self.progress, self.save_button, self.complete):
             control.set_enabled(not readonly)
-        self.outline.build()
+        if self.detail_ids and isinstance(self.body.content, ReportFields):
+            self.body.content.hidden_ids = set() if self.detailed else self.detail_ids
+            self.body.content.refresh_visibility()
+        if rebuild:
+            self.outline.build()
         self.refresh()
 
     def toggle_preview(self):
@@ -161,6 +184,15 @@ class ReportDialog:
 
     def switch(self, mode):
         if not self.live() or self.saving or self.confirming or self.editor.mode == mode:
+            return
+        if mode in ('simple', 'detail'):
+            rebuild = self.editor.mode != 'structured'
+            if rebuild and not self.body.switch('structured'):
+                self.error.text = self.body.message.text
+                return
+            self.detailed = mode == 'detail'
+            self.error.text = ''
+            self.show_mode(rebuild=rebuild)
             return
         if self.body.switch(mode):
             self.error.text = ''
@@ -174,8 +206,11 @@ class ReportDialog:
         view = self.body.content
         if not isinstance(view, ReportFields):
             return {}
-        return {f.id: (f.label, view.controls[f.id], f.type) for _, fields in view.form.ordered() for f in fields
-                if view.groups[f.id].visible and f.type in ('text', 'multiline', 'rich_text')}
+        targets = {f.id: (f.label, view.controls[f.id], f.type) for _, fields in view.form.ordered() for f in fields
+                   if view.groups[f.id].visible and f.type in ('text', 'multiline', 'rich_text')}
+        if self.detail_ids and 'presenting_problem' in targets:
+            return {'presenting_problem': targets['presenting_problem'], **targets}
+        return targets
 
     async def close(self):
         if not self.live() or self.saving or self.confirming:

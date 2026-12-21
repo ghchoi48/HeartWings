@@ -1,4 +1,4 @@
-"""STEP 4. 임시 DB와 합성 자료로 화면, 저장 경계와 사례별 읽기를 검증한다."""
+"""STEP 4~5. 임시 DB와 합성 자료로 화면, 저장 경계와 사례별 읽기를 검증한다."""
 
 import asyncio
 from contextlib import nullcontext
@@ -9,7 +9,7 @@ from nicegui import Client, ui
 
 from maeumnarae.core.case_models import CaseEvidenceInput, CaseGoalInput, CaseReportInput, FollowupInput
 from maeumnarae.core.database import ConflictError, DatabaseError, NotFoundError
-from maeumnarae.core.report_forms import FormData
+from maeumnarae.core.report_forms import FormData, ReportForm
 from maeumnarae.repositories.journals.case_data_repo import CaseDataRepository
 from maeumnarae.repositories.journals.case_reference_repo import CaseReferenceRepository
 from maeumnarae.repositories.journals.case_repo import CaseRepository
@@ -53,7 +53,7 @@ class ScreenTests(DatabaseTest):
 
     def screen(self, kind='intake', new=False):
         case = None if new else self.case
-        return ReportDialog(self.cases, self.student, case, open_document(self.db, case, kind), lambda: True)
+        return ReportDialog(self.cases, self.student, case, open_document(self.db, case, kind, self.student), lambda: True)
 
     def test_reference_scope_and_private_columns(self):
         with self.db.session(write=True) as con:
@@ -117,13 +117,13 @@ class ScreenTests(DatabaseTest):
             self.assertIn('&lt;b&gt;문구&lt;/b&gt;', screen.body.content.value)
             self.assertNotIn('문구', self.reports.get('intake', 'legacy_html').html)
             screen.switch('structured')
-            self.assertEqual(panel.target.value, 'body')
+            self.assertEqual(panel.target.value, 'presenting_problem')
             await panel.insert(panel.request, item, excerpt.value, excerpt, message)
-            self.assertEqual(screen.body.content.controls['body'].value, '<b>문구</b>')
+            self.assertEqual(screen.body.content.controls['presenting_problem'].value, '<b>문구</b>')
             self.data.delete_goal(item.key, 1)
             await panel.insert(panel.request, item, excerpt.value, excerpt, message)
             self.assertIsNone(panel.add)
-            self.assertEqual(screen.body.content.controls['body'].value, '<b>문구</b>')
+            self.assertEqual(screen.body.content.controls['presenting_problem'].value, '<b>문구</b>')
 
             async def late(*args, **kwargs):
                 panel.home()
@@ -213,11 +213,11 @@ class ScreenTests(DatabaseTest):
             screen.title.value = '신규'
             screen.body.content.value = '저장 전'
             screen.switch('structured')
-            screen.body.content.controls['body'].value = '한 줄'
+            screen.body.content.controls['presenting_problem'].value = '한 줄'
             await screen.save()
             repo = CaseReportRepository(self.db, screen.case)
             self.assertEqual(repo.get('intake', 'legacy_html').html, '')
-            self.assertEqual(repo.get('intake', 'structured').data.values, {'body': '한 줄'})
+            self.assertEqual(repo.get('intake', 'structured').data.values['presenting_problem'], '한 줄')
             screen.switch('legacy_html')
             await screen.save()
             self.assertEqual(repo.get('intake', 'legacy_html').html, '저장 전')
@@ -334,4 +334,95 @@ class ScreenTests(DatabaseTest):
             with patch('nicegui.run.io_bound', stale):
                 await view.open_case_editor(self.case)
             self.assertIsNone(view.report_dialog)
+        self.exercise(check)
+
+    def test_intake_expand_collapse_and_reopen(self):
+        async def check():
+            screen = self.screen()
+            screen.switch('simple')
+            view = screen.body.content
+            self.assertEqual(len(view.form.sections), 17)
+            self.assertFalse(screen.unsaved())
+            self.assertNotIn('onset', screen.targets())
+            self.assertFalse(screen.outline.buttons['onset'][0].visible)
+            self.assertEqual(set(screen.editor.data.values), {'student_snapshot'})
+            controls = view.controls
+            controls['presenting_problem'].value = '발표 부담'
+            controls['received_on'].value = '2026-12-20'
+            controls['referral_types'].value = ['friend', 'other']
+            self.assertTrue(view.groups['referral_other'].visible)
+            controls['referral_other'].value = '안내문'
+            controls['statements'].add(dict(provider='보호자', topic='경과', statement='최근 변화',
+                                            source='전화', confirmed_on='2026-12-21'))
+            screen.switch('detail')
+            self.assertIn('onset', screen.targets())
+            self.assertEqual(controls['presenting_problem'].value, '발표 부담')
+            self.assertIsNone(controls['crisis_status'].value)
+            self.assertIsNone(controls['treatment_status'].value)
+            self.assertFalse(view.groups['treatment_provider'].visible)
+            controls['treatment_status'].value = 'present'
+            self.assertTrue(view.groups['treatment_provider'].visible)
+            controls['treatment_provider'].value = '상담기관'
+            controls['treatment_status'].value = 'declined'
+            controls['family_members'].add(dict(relationship='부', cohabitation='미확인'))
+            controls['family_members'].add(dict(relationship='모'))
+            controls['crisis_status'].value = 'unknown'
+            controls['strengths'].value = '꾸준함'
+            screen.switch('simple')
+            self.assertNotIn('strengths', screen.targets())
+            screen.toggle_preview()
+            self.assertIn('꾸준함', screen.editor.preview())
+            self.assertNotIn('상담기관', screen.editor.preview())
+            screen.toggle_preview()
+            await screen.save(complete=True)
+            self.assertFalse(screen.error.text)
+            self.assertFalse(screen.unsaved())
+            self.student = self.student.model_copy(update={'name': '변경된 이름'})
+            reopened = self.screen()
+            reopened.switch('structured')
+            self.assertTrue(reopened.detailed)
+            values = reopened.editor.data.values
+            self.assertNotIn('변경된 이름', values['student_snapshot'])
+            self.assertEqual(values['student_snapshot'], screen.editor.data.values['student_snapshot'])
+            self.assertEqual(values['statements'][0]['provider'], '보호자')
+            self.assertEqual(len(values['family_members']), 2)
+            self.assertEqual(values['presenting_problem'], '발표 부담')
+            self.assertEqual(values['referral_other'], '안내문')
+            self.assertEqual(values['crisis_status'], 'unknown')
+            self.assertEqual(values['treatment_status'], 'declined')
+            reopened.body.content.controls['treatment_status'].value = 'present'
+            self.assertEqual(reopened.body.content.controls['treatment_provider'].value, '상담기관')
+            self.assertIsNone(self.data.state())
+        self.exercise(check)
+
+    def test_intake_simple_only_reopens_without_detail(self):
+        async def check():
+            screen = self.screen()
+            screen.switch('simple')
+            screen.body.content.controls['initial_plan'].value = '재면접'
+            await screen.save()
+            reopened = self.screen()
+            reopened.switch('structured')
+            self.assertFalse(reopened.detailed)
+            reopened.switch('detail')
+            self.assertEqual(reopened.body.content.controls['initial_plan'].value, '재면접')
+            self.assertFalse(reopened.unsaved())
+        self.exercise(check)
+
+    def test_saved_common_intake_keeps_definition(self):
+        form = ReportForm(template_id='common.intake', template_version=1, name='접수 면접', kind='intake',
+                          sections=[dict(id='main', title='보고서', fields=[
+                              dict(id='body', type='multiline', label='본문', searchable=True)])])
+        self.reports.save(CaseReportInput.from_form(FormData.new(form).updated({'body': '기존 본문'})))
+
+        async def check():
+            screen = self.screen()
+            self.assertEqual(set(screen.modes), {'structured', 'legacy_html'})
+            screen.switch('structured')
+            self.assertEqual(screen.body.content.controls['body'].value, '기존 본문')
+            screen.body.content.controls['body'].value = '수정 본문'
+            await screen.save()
+            saved = self.reports.get('intake', 'structured').data
+            self.assertEqual(saved.definition, form)
+            self.assertEqual(saved.values, {'body': '수정 본문'})
         self.exercise(check)

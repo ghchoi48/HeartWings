@@ -125,7 +125,7 @@
 
 1. [ReportEditor](../../maeumnarae/services/case_management/report_editor.py)는 사례 범위가 정해진 저장소와 문서 종류로 두 원본을 읽는다. `form`과 `linked`는 항목식 현재본이 없을 때만 사용한다. 1단계의 평면 `ReportData`는 유형을 추정하지 않고 읽기 전용으로 보여 준다. 알 수 없는 구조는 원본을 보존하고 안내한다. 자유서식은 계속 편집할 수 있다. 백업 검증 실패 시 적용 전에 중단한다.
 2. [ReportContent](../../maeumnarae/views/journals/case_management/report_fields.py)의 `switch`는 현재 입력을 검증한 뒤 `legacy_html`, `structured`, `preview`로 전환한다. 실패하면 기존 입력기를 유지한다. 두 작성 모드의 편집 내용은 독립적이며 전환할 때 자동 변환하지 않는다는 문구를 표시한다. 미리보기는 직전 형식의 작성 중인 문서를 읽기만 한다. 전환·취소만으로 DB에 쓰지 않는다.
-3. [작성 대화상자](../../maeumnarae/views/journals/case_management/report_dialog.py)는 기존 HTML을 먼저 연다. 항목별 현재본이 없을 때만 공통 본문 한 칸을 가진 `common.{kind}` v1을 쓴다. 이 정의로 저장한 문서도 이후 자동 교체하지 않는다. 구체적인 접수·개념화·종결 항목은 별도 단계에서 신규 문서에 제공한다.
+3. [작성 대화상자](../../maeumnarae/views/journals/case_management/report_dialog.py)는 기존 HTML을 먼저 연다. 항목별 현재본이 없는 접수 면접에는 [학교 접수 서식](../../maeumnarae/services/case_management/intake.py) `school.intake` v1을 제공한다. 간편·상세는 같은 문서의 표시 범위다. 간편 화면에서 접은 상세 내용도 저장·미리보기 대상이며, 응답 조건으로 숨은 값은 보존하되 출력하지 않는다. 개념화·종결은 신규 문서에 `common.{kind}` v1을 쓴다. 기존 `common.intake` 등 저장된 정의는 교체하지 않는다.
 4. 저장 전에 `capture()` 성공을 확인하고 `editor.for_save(status=...)`와 현재 형식의 `editor.revision`을 가져온다. `CaseRepository.save_document`에서 학생과 세션 세대, 기존 사례의 생성·수정 시각을 확인한다. 신규 등록 또는 사례명 변경과 현재 형식의 저장을 한 트랜잭션에서 처리하기 위해 기존 `save`와 내부 쓰기 코드를 공유한다. 자유서식은 표시본이 처음과 같으면 원래 HTML을 쓰고 항목식은 `CaseReportRepository.save_in_session`에서 정의와 수정 번호를 대조한다. 성공 시 반환된 사례와 해당 문서의 새 수정 번호만 다음 저장에 반영한다.
 5. 본문을 바꾸면 기본 저장 상태를 ‘작성 중’으로 표시한다. 상태 메뉴에서 ‘미작성’이나 ‘작성 중’을 지정할 수 있다. 제목만 수정하면 기존 작성 상태를 유지한다. ‘작성 완료’로 저장할 때만 표시된 필수 항목을 확인한다. 종결 보고서를 저장해도 사례 상태는 유지한다. 한 형식의 저장은 다른 형식의 변경을 저장하지 않는다. 닫기 확인에는 제목과 두 형식의 미저장 변경을 포함한다. 임시본 복구·버전 비교는 10단계에서 연결한다.
 

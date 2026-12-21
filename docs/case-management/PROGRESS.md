@@ -2,11 +2,11 @@
 
 ## 현재 재개 지점
 
-**2026-12-21 · 4단계 완료 · 5~15단계 미착수.** 기준 커밋은 `191db47`, 앱은 1.5.4, DB는 v13이다. [4단계 구현과 검증](#4단계-구현과-검증)과 [화면과 비동기 처리](ARCHITECTURE.md#화면과-비동기-처리)를 참고한다.
+**2026-12-21 · 5단계 완료 · 6~15단계 미착수.** 기준 커밋은 `a8c669a`, 앱은 1.5.4, DB는 v13이다. [5단계 구현과 검증](#5단계-구현과-검증)과 [화면과 비동기 처리](ARCHITECTURE.md#화면과-비동기-처리)를 참고한다.
 
 1. 재개 시 브랜치·변경 파일·신규 파일과 `SCHEMA_VERSION`을 확인한다.
 2. `TMPDIR=/private/tmp .venv/bin/python -B -m unittest discover -s tests -v`로 [사례 저장소](../../tests/test_case_management.py), [공통 엔진](../../tests/test_report_engine.py), [작성 화면](../../tests/test_report_screen.py)을 검증한다.
-3. 다음 요청은 5단계 접수 면접이다. `open_document`에서 신규 항목별 접수 문서에만 기본 서식을 제공한다. 기존 HTML과 저장된 항목별 정의는 유지하고 사례명만으로 등록하는 경로를 계속 확인한다.
+3. 다음 작업은 6단계 사례개념화다. 접수 원본의 서식과 버전, 표시 조건, 정보 제공자를 확인하고 사용자가 선택한 내용만 반영한다.
 
 ## 단계별 현황
 
@@ -19,7 +19,7 @@
 | 2 | 사례 상태 관리 | 완료 | [변경 파일과 검증](#2단계-구현과-검증) | 전체 28건·선별 회귀 4건 통과 | 웹뷰 실기와 두 테마의 배지 배치 확인 필요 |
 | 3 | 공통 보고서 작성 엔진 | 완료 | [변경 파일과 검증](#3단계-구현과-검증) | 전체 43건·선별 회귀 23건 통과 | 화면 연결 및 웹뷰 실기, 문서별 기본 서식은 후속 단계 |
 | 4 | 보고서 작성 화면 및 참고자료 패널 | 완료 | [변경 파일과 검증](#4단계-구현과-검증) | 전체 53건·선별 회귀 27건 통과, Chrome 화면 확인 | 실제 문서별 서식, 네이티브 웹뷰 실기, 임시본 복구는 후속 단계 |
-| 5 | 접수 면접 | 미착수 | — | 미실행 | 사례명만 등록, 기존 접수 자료 수정, 선택 항목 |
+| 5 | 접수 면접 | 완료 | [변경 파일과 검증](#5단계-구현과-검증) | 전체 55건 통과 후 화면 13건 통과 | 후속 보고서에서 출처와 확인일 구분 |
 | 6 | 사례개념화 | 미착수 | — | 미실행 | 원자료·교사 가설 구분, 참고 문구의 명시적 반영 |
 | 7 | 상담 목표 및 성과 관리 | 미착수 | — | 미실행 | 평가 척도, 기준 변경과 일지 연결 해제 |
 | 8 | 종결보고서 | 미착수 | — | 미실행 | 저장과 종결 구분, 집계 기준 시점과 미래 예약 |
@@ -30,6 +30,17 @@
 | 13 | 사례개념화 시각화 및 가계도 | 미착수 | — | 미실행 | 가족 원본 보존, 수동 입력, 도식 공개 범위 |
 | 14 | 로컬 AI 작성 지원 | 미착수 | — | 미실행 | 선택한 자료만 사용, 오프라인·취소·교사 확인 |
 | 15 | 통합 검증 및 최적화 | 미착수 | — | 미실행 | Windows 업무용 PC·macOS 실기, 장기 사용·패키지 검증 |
+
+## 5단계 구현과 검증
+
+2026-12-21, 로컬 `main`의 `a8c669a`에서 변경 파일 없이 시작했다. 앱 1.5.4와 DB v13을 유지했다.
+
+- [intake.py](../../maeumnarae/services/case_management/intake.py)에 `school.intake` v1의 17개 섹션을 정의했다. 모두 선택 입력이며 치료 경험과 위기 정보는 미입력에서 시작한다. 없음·있음·미확인·응답하지 않음을 구분하고 자동 판정하지 않는다. 전역 검색은 주호소 내용만 허용했다.
+- [counseling_view.py](../../maeumnarae/views/journals/counseling_view.py)에서 선택 학생을 전달한다. [report_dialog.py](../../maeumnarae/views/journals/case_management/report_dialog.py)는 신규 항목별 접수에만 이름과 학년도·학년·반·번호를 읽기 전용 `student_snapshot`으로 복사한다. 상단의 현재 학생과 구분하며 이전 HTML과 저장된 서식은 교체하지 않는다.
+- [report_fields.py](../../maeumnarae/views/journals/case_management/report_fields.py)에서 간편 6개와 상세 17개 섹션의 표시 범위를 목차·참고자료 삽입 위치와 함께 바꾼다. 상세 값이 저장된 문서는 항목별 재개 시 상세로 표시한다. [ARCHITECTURE.md](ARCHITECTURE.md#기존-html과-새-보고서의-공존)에 보존 원칙을 반영했다.
+- 후속 문서에서 `presenting_problem`, `client_expectations`, `initial_plan`, `strengths`, `protective_resources`, `support_network`, `initial_impression`, `future_plan` 등을 ID로 참조한다. `statements` 행은 제공자·주제·진술·출처·확인일을 함께 보존한다. 반복 표의 확인일과 동거 여부는 자유 입력이다.
+- 합성 자료로 `TMPDIR=/private/tmp .venv/bin/python -B -m unittest discover -s tests -v` 55건 통과(54.375초). 안내 문구와 삽입 기본 위치를 보완하고 이전 공통 서식 수정 검사를 추가한 후 `TMPDIR=/private/tmp .venv/bin/python -B -m unittest tests.test_report_screen` [화면 검사](../../tests/test_report_screen.py) 13건 통과(6.111초). 두 실행 모두 실패·오류·건너뜀 0건. 전환·재개, 조건부 값 복원, 반복 행, 학생 이름 변경 후 최초 정보 유지, 기존 HTML 독립 저장과 사례명 수정을 확인했다. `git diff --check` 통과.
+- 실제 웹뷰·두 테마, 캘린더에서 만든 동명 사례의 화면 진입, Windows 패키지는 이번 단계에서 직접 확인하지 않았다.
 
 ## 4단계 구현과 검증
 

@@ -109,6 +109,7 @@ class ReportFields:
         self.form = data.definition
         self.controls = {}
         self.groups = {}
+        self.hidden_ids = set()
         self.sections = {}
         self.sources = {}
         for section, fields in self.form.ordered():
@@ -135,9 +136,9 @@ class ReportFields:
     def refresh_visibility(self):
         visible = self.form.visible_ids({key: control.value for key, control in self.sources.items()})
         for key, group in self.groups.items():
-            group.set_visibility(key in visible)
+            group.set_visibility(key in visible and key not in self.hidden_ids)
         for block, fields in self.sections.items():
-            block.set_visibility(any(f.id in visible for f in fields))
+            block.set_visibility(any(self.groups[f.id].visible for f in fields))
 
     def _values(self):
         values = {}

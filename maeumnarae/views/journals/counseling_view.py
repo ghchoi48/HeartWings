@@ -425,7 +425,7 @@ class CounselingView:
         saved = None
         conflict = False
         try:
-            editor = await run.io_bound(open_document, database, case, kind)
+            editor = await run.io_bound(open_document, database, case, kind, student)
             if not active():
                 return
             with client.content:
