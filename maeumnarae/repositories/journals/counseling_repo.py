@@ -6,6 +6,7 @@ from pydantic import BaseModel
 
 from maeumnarae.core.database import Database, NotFoundError
 from maeumnarae.core.models import Counseling, CounselingInput, StudentTimelineEntry
+from maeumnarae.repositories.journals.case_data_repo import JournalReviews
 from maeumnarae.repositories.journals.attachment_repo import insert_attachments
 from maeumnarae.repositories.journals.transcript_repo import insert_transcript
 from maeumnarae.repositories.shared._support import check_page, input_values, now_text, utc_text
@@ -43,7 +44,8 @@ class CounselingRepository:
                 (student_id, case_id, limit, offset))
             return [CounselingSummary.model_validate(dict(row)) for row in rows]
 
-    def create(self, counseling: CounselingInput, *, attachments=(), transcripts=()) -> Counseling:
+    def create(self, counseling: CounselingInput, *, attachments=(), transcripts=(),
+               reviews: JournalReviews | None = None) -> Counseling:
         """존재하는 학생의 상담을 추가한다. 마크다운 원문을 보존한다."""
         data = input_values(counseling, CounselingInput)
         data['created_at'] = data['updated_at'] = now_text()
@@ -69,7 +71,10 @@ class CounselingRepository:
             for draft in transcripts:
                 insert_transcript(connection, cursor.lastrowid, draft)
             row = connection.execute('SELECT * FROM counseling WHERE id=?', (cursor.lastrowid,)).fetchone()
-            return Counseling.model_validate(dict(row))
+            entry = Counseling.model_validate(dict(row))
+            if reviews:
+                reviews.apply(self.database, connection, entry, creating=True)
+            return entry
 
     def get(self, counseling_id: int) -> Counseling | None:
         """ID로 조회하며 없으면 None을 반환한다."""
@@ -97,11 +102,16 @@ class CounselingRepository:
                      limit=limit, offset=offset)).fetchall()
             return [Counseling.model_validate(dict(row)) for row in rows]
 
-    def update(self, counseling_id: int, counseling: CounselingInput) -> Counseling:
+    def update(self, counseling_id: int, counseling: CounselingInput, *,
+               reviews: JournalReviews | None = None) -> Counseling:
         """상담 입력 전체를 교체하고 생성 시각과 ID는 보존한다."""
         data = input_values(counseling, CounselingInput)
         data.update(id=counseling_id, updated_at=now_text())
         with self.database.session(write=True, topic='journal') as connection:
+            if reviews and not connection.execute(
+                    'SELECT 1 FROM counseling WHERE id=? AND student_id=? AND case_id=?',
+                    (counseling_id, reviews.case.student_id, reviews.case.id)).fetchone():
+                raise NotFoundError('이 사례의 상담 일지를 다시 확인하세요.')
             cursor = connection.execute(
                 '''UPDATE counseling SET student_id=:student_id, case_id=coalesce(:case_id, case_id), starts_at=:starts_at,
                 duration_minutes=:duration_minutes, category=:category, status=:status,
@@ -111,7 +121,10 @@ class CounselingRepository:
             if cursor.rowcount == 0:
                 raise NotFoundError('상담 기록을 찾을 수 없습니다.')
             row = connection.execute('SELECT * FROM counseling WHERE id=?', (counseling_id,)).fetchone()
-            return Counseling.model_validate(dict(row))
+            entry = Counseling.model_validate(dict(row))
+            if reviews:
+                reviews.apply(self.database, connection, entry, creating=False)
+            return entry
 
     def delete(self, counseling_id: int) -> None:
         """해당 상담만 삭제한다. UI에서는 명시적인 삭제 확인 후 호출한다."""

@@ -1,4 +1,4 @@
-"""v13 사례 자료. 신규 DB와 기존 DB 업그레이드가 같은 DDL을 사용한다."""
+"""v14 사례 자료. 신규 DB와 기존 DB 업그레이드가 같은 DDL을 사용한다."""
 
 _CASE = 'case_id INTEGER NOT NULL REFERENCES counseling_cases(id) ON DELETE CASCADE'
 _KIND = "kind TEXT NOT NULL CHECK(kind IN ('intake','formulation','closing'))"
@@ -19,6 +19,24 @@ _CONTENT_CHECK = """CHECK(
      AND data_json IS NOT NULL AND json_valid(data_json) AND json_type(data_json)='object'))"""
 _SNAPSHOT = f"""{_REPORT}, html TEXT, {_STAMP},
     CHECK((format='legacy_html')=(html IS NOT NULL)), {_CONTENT_CHECK}"""
+
+# v12·13의 열 순서를 유지하고 부분 백업에도 같은 기본값을 붙인다.
+GOAL_ADDITIONS = {
+    'case_goals': {
+        'desired_change': '', 'agreed_goal': '', 'indicator': '', 'intervention': '',
+        'set_on': None, 'review_on': None, 'evaluation': 'legacy', 'evidence': '',
+        'scale_min': None, 'scale_max': None, 'direction': None,
+    },
+    'case_goal_reviews': {'evaluator': 'unknown', 'change': '', 'intervention': '', 'next_plan': ''},
+}
+
+
+def _added_columns(table):
+    for name, default in GOAL_ADDITIONS[table].items():
+        kind = 'INTEGER' if name in ('scale_min', 'scale_max') else 'TEXT'
+        suffix = '' if default is None else f" NOT NULL DEFAULT '{default}'"
+        yield f'{name} {kind}{suffix}'
+
 
 CASE_TABLES = {
     'case_states': f"""
@@ -45,12 +63,13 @@ CASE_TABLES = {
         id INTEGER PRIMARY KEY AUTOINCREMENT, {_CASE}, position INTEGER NOT NULL CHECK(position>=0),
         goal TEXT NOT NULL CHECK(length(trim(goal))>0), method TEXT NOT NULL,
         baseline TEXT NOT NULL, target TEXT NOT NULL, scale TEXT NOT NULL,
-        status TEXT NOT NULL CHECK(status IN ('active','ended')), {_STAMP}, UNIQUE(case_id,id)""",
+        status TEXT NOT NULL CHECK(status IN ('planned','active','achieved','paused','revised','ended')),
+        {_STAMP}, {','.join(_added_columns('case_goals'))}, UNIQUE(case_id,id)""",
     'case_goal_reviews': f"""
         id INTEGER PRIMARY KEY AUTOINCREMENT, case_id INTEGER NOT NULL, goal_id INTEGER NOT NULL,
         {_JOURNAL}, reviewed_on TEXT NOT NULL, score INTEGER, notes TEXT NOT NULL,
         criteria_json TEXT NOT NULL CHECK(json_valid(criteria_json) AND json_type(criteria_json)='object'),
-        {_STAMP}, FOREIGN KEY(case_id,goal_id) REFERENCES case_goals(case_id,id) ON DELETE CASCADE""",
+        {_STAMP}, {','.join(_added_columns('case_goal_reviews'))}, FOREIGN KEY(case_id,goal_id) REFERENCES case_goals(case_id,id) ON DELETE CASCADE""",
     'case_followups': f"""
         id INTEGER PRIMARY KEY AUTOINCREMENT, {_CASE}, planned_on TEXT, plan TEXT NOT NULL,
         {_JOURNAL} UNIQUE, {_STAMP}, CHECK(length(trim(plan))>0 OR planned_on IS NOT NULL)""",
@@ -98,6 +117,12 @@ def _guards():
             BEGIN SELECT RAISE(ABORT, 'Invalid case test'); END"""
 
 
+_PROTECT_REVIEWS = """CREATE TRIGGER case_goal_keep_reviews BEFORE DELETE ON case_goals
+    WHEN EXISTS(SELECT 1 FROM counseling_cases WHERE id=OLD.case_id)
+        AND EXISTS(SELECT 1 FROM case_goal_reviews WHERE case_id=OLD.case_id AND goal_id=OLD.id)
+    BEGIN SELECT RAISE(ABORT, 'Goal has reviews'); END"""
+
+
 CASE_SCHEMA = (
     *(f'CREATE TABLE {table} ({columns})' for table, columns in CASE_TABLES.items()),
     'CREATE INDEX case_goals_position ON case_goals(case_id,position)',
@@ -108,6 +133,7 @@ CASE_SCHEMA = (
     'CREATE INDEX case_evidence_journal ON case_evidence(counseling_id)',
     'CREATE INDEX case_evidence_test ON case_evidence(test_id)',
     *_guards(),
+    _PROTECT_REVIEWS,
     """CREATE TRIGGER case_linked_journal BEFORE UPDATE OF case_id,student_id ON counseling
         WHEN (OLD.case_id IS NOT NEW.case_id OR OLD.student_id IS NOT NEW.student_id) AND (
             EXISTS(SELECT 1 FROM case_goal_reviews WHERE counseling_id=OLD.id) OR
@@ -118,3 +144,20 @@ CASE_SCHEMA = (
         WHEN OLD.student_id IS NOT NEW.student_id AND EXISTS(SELECT 1 FROM case_evidence WHERE test_id=OLD.id)
         BEGIN SELECT RAISE(ABORT, 'Linked test cannot change student'); END""",
 )
+
+
+def migrate_goals(connection):
+    """v12·13 목표의 상태 제약을 넓히고 기존 평가 사본과 외래 키를 보존한다."""
+    sequence = connection.execute("SELECT seq FROM sqlite_sequence WHERE name='case_goals'").fetchone()
+    columns = 'id,case_id,position,goal,method,baseline,target,scale,status,revision,created_at,updated_at,author'
+    connection.execute(f"CREATE TABLE goals_v14 ({CASE_TABLES['case_goals']})")
+    connection.execute(f'INSERT INTO goals_v14 ({columns}) SELECT {columns} FROM case_goals')
+    connection.execute('DROP TABLE case_goals')
+    connection.execute('ALTER TABLE goals_v14 RENAME TO case_goals')
+    if sequence:
+        connection.execute("UPDATE sqlite_sequence SET seq=max(seq,?) WHERE name='case_goals'", (sequence[0],))
+    connection.execute(owner_guard('case_goals'))
+    connection.execute(_PROTECT_REVIEWS)
+    connection.execute('CREATE INDEX case_goals_position ON case_goals(case_id,position)')
+    for column in _added_columns('case_goal_reviews'):
+        connection.execute(f'ALTER TABLE case_goal_reviews ADD COLUMN {column}')

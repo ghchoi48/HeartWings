@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 from typing import Literal
 
 from maeumnarae.core.case_models import case_record
-from maeumnarae.core.case_schema import CASE_TABLES
+from maeumnarae.core.case_schema import CASE_TABLES, GOAL_ADDITIONS
 from maeumnarae.core.database import (Database, DatabaseError, SCHEMA, SCHEMA_VERSION,
                                      GOOGLE_CALENDAR_SCHEMA, SCHOOL_CALENDAR_SCHEMA, LEGACY_IMPORT_SCHEMAS)
 from maeumnarae.core.upload_limits import LEGACY_PARTIAL_BYTES as MAX_BACKUP_BYTES
@@ -312,6 +312,10 @@ def read_legacy_partial(source, kind):
         if not isinstance(data, dict) or missing.intersection(data):
             raise DatabaseError('부분 백업 테이블 목록이 올바르지 않습니다.')
         data.update({table: [] for table in missing})
+        if 12 <= rows[0][2] < 14 and kind == 'counseling_school':
+            for table, additions in GOAL_ADDITIONS.items():
+                for row in data[table]:
+                    row.extend(additions.values())
         if rows[0][2] < 11 and kind == 'counseling_school':
             for enrollment in data['student_enrollments']:
                 enrollment.append('[]')

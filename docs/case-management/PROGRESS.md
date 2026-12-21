@@ -2,11 +2,11 @@
 
 ## 현재 재개 지점
 
-**2026-12-21 · 6단계 완료 · 7~15단계 미착수.** 기준 커밋은 `a138094`, 앱은 1.5.4, DB는 v13이다. [6단계 구현과 검증](#6단계-구현과-검증)과 [사례개념화와 근거 원본](ARCHITECTURE.md#사례개념화와-근거-원본)을 참고한다.
+**2026-12-21 · 7단계 완료 · 8~15단계 미착수.** 작업 시작 커밋은 `48d6670`, 앱은 1.5.4, DB는 v14다. [7단계 구현과 검증](#7단계-구현과-검증)과 [상담 목표와 평가](ARCHITECTURE.md#상담-목표와-평가)를 참고한다.
 
 1. 재개 시 브랜치·변경 파일·신규 파일과 `SCHEMA_VERSION`을 확인한다.
 2. `TMPDIR=/private/tmp .venv/bin/python -B -m unittest discover -s tests -v`로 [사례 저장소](../../tests/test_case_management.py), [공통 엔진](../../tests/test_report_engine.py), [작성 화면](../../tests/test_report_screen.py)을 검증한다.
-3. 7단계 상담 목표 및 성과 관리는 미착수다. 6단계의 목표·계획 항목은 상담자가 검토할 후보이며 목표를 생성하거나 변경하지 않는다.
+3. 8단계 종결보고서는 `goal_history`와 `GoalHistory`를 재사용한다. 집계 시점과 완료 회기 범위를 명시하고 보고서 저장과 사례 종결을 구분한다.
 
 ## 단계별 현황
 
@@ -21,7 +21,7 @@
 | 4 | 보고서 작성 화면 및 참고자료 패널 | 완료 | [변경 파일과 검증](#4단계-구현과-검증) | 전체 53건·선별 회귀 27건 통과, Chrome 화면 확인 | 실제 문서별 서식, 네이티브 웹뷰 실기, 임시본 복구는 후속 단계 |
 | 5 | 접수 면접 | 완료 | [변경 파일과 검증](#5단계-구현과-검증) | 전체 55건 통과 후 화면 13건 통과 | 후속 보고서에서 출처와 확인일 구분 |
 | 6 | 사례개념화 | 완료 | [변경 파일과 검증](#6단계-구현과-검증) | 전체 60건 통과(신규 4건 포함), Chrome 화면 확인 | 기존 서식 보존, 근거와 복사한 문장 구분 |
-| 7 | 상담 목표 및 성과 관리 | 미착수 | — | 미실행 | 평가 척도, 기준 변경과 일지 연결 해제 |
+| 7 | 상담 목표 및 성과 관리 | 완료 | [변경 파일과 검증](#7단계-구현과-검증) | 전체 67건 통과(신규 7건 포함), Chrome 화면 확인 | DB v14, 평가 당시 기준과 주체별 비교 유지 |
 | 8 | 종결보고서 | 미착수 | — | 미실행 | 저장과 종결 구분, 집계 기준 시점과 미래 예약 |
 | 9 | 추수 상담 | 미착수 | — | 미실행 | 일지·예약을 한 번만 생성, 중복 요청과 실적 |
 | 10 | 임시저장 및 버전 관리 | 미착수 | — | 미실행 | 충돌 복구, 보존 범위와 백업 크기, 캐시 무효화 |
@@ -30,6 +30,18 @@
 | 13 | 사례개념화 시각화 및 가계도 | 미착수 | — | 미실행 | 가족 원본 보존, 수동 입력, 도식 공개 범위 |
 | 14 | 로컬 AI 작성 지원 | 미착수 | — | 미실행 | 선택한 자료만 사용, 오프라인·취소·교사 확인 |
 | 15 | 통합 검증 및 최적화 | 미착수 | — | 미실행 | Windows 업무용 PC·macOS 실기, 장기 사용·패키지 검증 |
+
+## 7단계 구현과 검증
+
+2026-12-21, 로컬 `main`의 `48d6670`에서 변경 파일 없이 시작했다. 앱 1.5.4, 의존성과 배포 설정은 유지했다. DB는 v13에서 v14로 올렸다. 운영 DB와 실제 상담 자료는 사용하지 않았다.
+
+- [case_models.py](../../maeumnarae/core/case_models.py), [case_schema.py](../../maeumnarae/core/case_schema.py), [database.py](../../maeumnarae/core/database.py)에 목표 상태 6개와 평가 방식 5개, 개선 방향과 범위, 평가 주체·변화·개입·계획을 추가했다. 기준 사본과 기존 점수를 보존한다. 평가 이력이 있는 목표는 개별 삭제를 차단하고 종료할 수 있다.
+- [restore_source.py](../../maeumnarae/services/data_management/restore_source.py), [partial_backup.py](../../maeumnarae/services/data_management/partial_backup.py), [partial_backup_files.py](../../maeumnarae/services/data_management/partial_backup_files.py)에 구버전 열과 기본값을 반영했다. v12·13 목표의 방식과 평가 주체는 추정하지 않는다. [마이그레이션과 복구](ARCHITECTURE.md#7단계-마이그레이션과-복구)를 참고한다.
+- [case_data_repo.py](../../maeumnarae/repositories/journals/case_data_repo.py), [counseling_repo.py](../../maeumnarae/repositories/journals/counseling_repo.py)에서 일지와 변경된 평가를 한 트랜잭션으로 저장한다. [goals.py](../../maeumnarae/services/case_management/goals.py)와 [case_reference_repo.py](../../maeumnarae/repositories/journals/case_reference_repo.py)는 사례개념화·종결보고서에서 동일한 목표와 기록을 참조하도록 연결했다. 목표나 평가에서 보고서 본문과 사례 상태를 자동 변경하지 않는다.
+- [counseling_view.py](../../maeumnarae/views/journals/counseling_view.py), [goal_dialog.py](../../maeumnarae/views/journals/case_management/goal_dialog.py), [goal_fields.py](../../maeumnarae/views/journals/case_management/goal_fields.py), [journal_goals.py](../../maeumnarae/views/journals/case_management/journal_goals.py)에 사례별 목표 관리와 일지의 선택 입력 영역을 추가했다. 사례개념화의 저장된 목표·계획 후보는 수동 검토용이다. 목표 영역을 펼치지 않거나 평가 없이도 일지를 저장할 수 있다. 평가 주체와 기준별로 초기·최근 값을 비교하며 수치는 내장 ECharts로 그린다. 점을 누르거나 기록 목록을 펼쳐 상세를 확인한다.
+- [test_case_management.py](../../tests/test_case_management.py)에 신규 5건과 기존 마이그레이션·백업 검사 보완, [test_report_screen.py](../../tests/test_report_screen.py)에 신규 2건을 반영했다. v13 검색 인덱스가 있는 DB 업그레이드, v12 전체·부분 복원, v14 세 백업 영역, 점수 범위·0·미평가, 척도 변경과 삭제, 동시각 회기 번호, 일지 연결 해제, 저장 충돌 롤백, 복수 목표·평가 주체 재편집과 두 보고서 참조를 검사했다.
+- macOS arm64, Python 3.14.7, NiceGUI 3.18.0, Pydantic 2.14.2, 임시 SQLCipher DB에서 상단 명령으로 변경 전 60건, 최종 **67건 모두 통과**했다(62.722초, 실패·오류·건너뜀 0건). 변경한 Python 파일의 구문, 두 문서의 내부 링크와 `git diff --check`를 확인했다.
+- Playwright와 Chrome 159에서 합성 사례로 목표 생성, 회기 외 0점과 일지 4점 저장, 목표선과 초기·최근 비교, 척도 변경 뒤 달성 여부와 기존 평가의 분리, 미평가 구간과 그래프 점 상세를 확인했다. 1366×768과 390×750, 라이트·다크 모드에서 목표 창을 확인했다. 다크 모드 축 글자 대비를 개선했다. 네이티브 웹뷰, Windows 패키지, 대량 이력의 장시간 사용은 미검증이다.
 
 ## 6단계 구현과 검증
 

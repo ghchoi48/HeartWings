@@ -156,6 +156,9 @@ class CaseReferenceRepository(CaseReportRepository):
                 dict(case=self.case_id, student=self.student_id, key=item.key, created=item.created)).fetchone()
             if row:
                 label = _title(item.source, row[2], row[3])
+                if item.source == 'goal':
+                    text = self._goal_history(con, item.key).report_text()
+                    return Snapshot(replace(item, title=label), text, 'text', _digest(*row, text))
                 return Snapshot(replace(item, title=label), row[0], row[1], _digest(*row))
         raise NotFoundError('원본이 삭제되었거나 연결이 해제되었습니다.')
 

@@ -177,17 +177,55 @@ class CaseTemplate(CaseTemplateInput, AuthoredRecord):
                           kind=self.kind, name=self.name, sections=self.definition)
 
 
+GoalText = Annotated[str, Field(max_length=2000)]
+ScaleLimit = Annotated[StrictInt, Field(ge=-(2**31), le=2**31 - 1)]
+
+
 class GoalCriteria(InputModel):
     goal: str = Field(min_length=1, max_length=2000)
-    method: str = Field(default='', max_length=2000)
-    baseline: str = Field(default='', max_length=2000)
-    target: str = Field(default='', max_length=2000)
-    scale: str = Field(default='', max_length=2000)
+    method: GoalText = ''
+    baseline: GoalText = ''
+    target: GoalText = ''
+    scale: GoalText = ''
+
+    desired_change: GoalText = ''
+    agreed_goal: GoalText = ''
+    indicator: GoalText = ''
+    intervention: GoalText = ''
+    set_on: date | None = None
+    review_on: date | None = None
+    evaluation: Literal['legacy', 'narrative', 'ten', 'custom', 'binary', 'frequency'] = 'legacy'
+    evidence: GoalText = ''
+    scale_min: ScaleLimit | None = None
+    scale_max: ScaleLimit | None = None
+    direction: Literal['higher', 'lower'] | None = None
+
+    @property
+    def bounds(self):
+        return {'ten': (0, 10), 'custom': (self.scale_min, self.scale_max),
+                'binary': (0, 1), 'frequency': (0, 2**31 - 1)}.get(self.evaluation)
+
+    def validate_score(self, score):
+        if score is None or self.evaluation == 'legacy':
+            return
+        if not self.bounds or not self.bounds[0] <= score <= self.bounds[1]:
+            raise ValueError('평가 방식과 척도 범위에 맞는 값을 입력하세요.')
+
+    @model_validator(mode='after')
+    def check_criteria(self):
+        if self.evaluation == 'custom':
+            if self.scale_min is None or self.scale_max is None or self.scale_min >= self.scale_max:
+                raise ValueError('척도 최솟값은 최댓값보다 작아야 합니다.')
+        elif self.scale_min is not None or self.scale_max is not None:
+            raise ValueError('사용자 지정 척도에만 범위를 입력하세요.')
+        if self.target and self.bounds:
+            self.validate_score(int(self.target))
+        return self
 
 
 class CaseGoalInput(GoalCriteria):
     position: int = Field(default=0, ge=0, strict=True)
-    status: Literal['active', 'ended'] = 'active'
+    status: Literal['planned', 'active', 'achieved', 'paused', 'revised', 'ended'] = 'active'
 
 
 class CaseGoal(CaseGoalInput, CaseStamp):
@@ -201,10 +239,20 @@ class GoalReviewInput(InputModel):
     score: StrictInt | None = Field(default=None, ge=-(2**63), le=2**63 - 1)
     notes: str = Field(default='', max_length=20000)
 
+    evaluator: Literal['unknown', 'client', 'counselor', 'other'] = 'unknown'
+    change: str = Field(default='', max_length=20000)
+    intervention: str = Field(default='', max_length=20000)
+    next_plan: str = Field(default='', max_length=20000)
+
 
 class GoalReview(GoalReviewInput, CaseStamp):
     id: Positive
     criteria: GoalCriteria
+
+    @model_validator(mode='after')
+    def check_measurement(self):
+        self.criteria.validate_score(self.score)
+        return self
 
 
 class FollowupInput(InputModel):

@@ -78,6 +78,9 @@ def full_columns(version):
     if version < 12:
         for table in partial.CASE_TABLES:
             del columns[table]
+    elif version < 14:
+        for table, additions in partial.GOAL_ADDITIONS.items():
+            columns[table] = tuple(c for c in columns[table] if c not in additions)
     if version < 6:
         del columns['transcripts'], columns['transcript_audio']
     elif version < 9:

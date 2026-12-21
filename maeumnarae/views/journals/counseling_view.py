@@ -2,11 +2,14 @@
 
 from collections.abc import Awaitable, Callable
 from datetime import date, datetime
+from functools import partial
 
 from maeumnarae.views.shared.scroll_card import scroll_card, shadow_scroll
 from maeumnarae.core.dates import KST
 from maeumnarae.core.case_models import CaseSummary, HTML_FIELDS
 from maeumnarae.repositories.journals.case_data_repo import CaseDataRepository
+from maeumnarae.views.journals.case_management.goal_dialog import GoalDialog
+from maeumnarae.views.journals.case_management.journal_goals import JournalGoals
 from maeumnarae.views.journals.case_management.report_dialog import ReportDialog, open_document
 from maeumnarae.views.journals.case_progress import FILTERS, OPTION, SELECTED, case_label, choose_state, transition
 from maeumnarae.views.journals.journal_card import journal_card
@@ -84,6 +87,7 @@ class CounselingView:
     def set_case_actions_enabled(self, enabled: bool) -> None:
         if self.case_filter is not None:
             self.state_button.set_enabled(enabled)
+            self.goal_button.set_enabled(enabled)
         for button in (self.edit_case, self.intake_interview, self.closing_report):
             button.set_enabled(enabled)
 
@@ -110,6 +114,7 @@ class CounselingView:
         self.editor_request = 0
         self.editor_fields = {}
         self.editor_original = {}
+        self.journal_goals = None
         self.editor_attachments = None
         self.transcripts = None
         self.logs = JournalList(
@@ -124,7 +129,9 @@ class CounselingView:
         return self.report_open or self.editor_saving or self.editor_dirty()
 
     def editor_dirty(self) -> bool:
-        return bool(self.editor_attachments and self.editor_attachments.pending) or self.editor_original != {key: field.value for key, field in self.editor_fields.items()}
+        return (bool(self.editor_attachments and self.editor_attachments.pending)
+                or bool(self.journal_goals and self.journal_goals.changed())
+                or self.editor_original != {key: field.value for key, field in self.editor_fields.items()})
 
     async def confirm_editor_discard(self) -> bool:
         if self.editor_saving or self.report_open:
@@ -138,6 +145,7 @@ class CounselingView:
         self.editor_request += 1
         self.editor_fields = {}
         self.editor_original = {}
+        self.journal_goals = None
         self.editor_attachments = None
         self.editor_container.clear()
         with self.editor_container:
@@ -180,6 +188,8 @@ class CounselingView:
                         self.edit_case = ui.button('사례 개념화 보고서', icon='description',
                                                    on_click=lambda: self.open_case_editor(self.selected_case)).props('outline')
                         self.edit_case.disable()
+                        self.goal_button = ui.button('상담 목표', icon='flag', on_click=self.open_goals).props('outline')
+                        self.goal_button.disable()
                         self.closing_report = ui.button('종결 보고서', icon='task_alt',
                                                       on_click=lambda: self.open_case_editor(self.selected_case, 'closing_html')).props('outline')
                         self.closing_report.disable()
@@ -389,6 +399,35 @@ class CounselingView:
             self.report_dialog.dialog.delete()
         self.report_dialog = None
 
+    async def open_goals(self):
+        case = self.selected_case
+        if not case or self.report_open or self.editor_saving or not self.selected or case.student_id != self.selected.id:
+            return
+        database = self.cases.database
+        generation = database.session_generation
+        client = ui.context.client
+        self.report_request += 1
+        request = self.report_request
+        self.report_open = True
+
+        def active():
+            return (self.report_request == request and not client.is_deleted and not database.is_locked
+                    and generation == database.session_generation and self.selected_case == case)
+
+        try:
+            with client.content:
+                screen = self.report_dialog = GoalDialog(database, case, active)
+            await screen.load()
+            if active() and await screen.dialog and active():
+                panel = self.journal_goals
+                if panel and (panel.loaded or panel.loading):
+                    await panel.refresh_choices()
+        finally:
+            self.report_open = False
+            if self.report_dialog and not self.report_dialog.dialog.is_deleted:
+                self.report_dialog.dialog.delete()
+            self.report_dialog = None
+
     async def open_case_editor(self, case: CaseSummary | None = None, report_field: str = 'report_html') -> None:
         if self.report_open or self.editor_saving or self.selected is None:
             return
@@ -497,13 +536,14 @@ class CounselingView:
         self.editor_container.clear()
         with self.editor_container:
             _, fields, message, save_button = self.build_editor(entry)
+        goals = self.journal_goals
         self.editor_fields = fields
         self.editor_attachments = save_button.attachments
         self.editor_original = {key: field.value for key, field in fields.items()}
 
         async def save() -> None:
             nonlocal entry
-            if self.editor_saving or request != self.editor_request:
+            if self.editor_saving or self.report_open or request != self.editor_request or not goals.active():
                 return
             target = fields['counseling_target'].value
             if target not in TARGET_CATEGORIES:
@@ -516,18 +556,36 @@ class CounselingView:
             except (ValueError, ValidationError, TypeError):
                 message.text = '상담 유형, 날짜·시각, 상담 시간(1~1440분)을 확인해 주세요. 입력 길이 제한도 확인해 주세요.'
                 return
+            try:
+                batch = goals.batch(fields['starts_on'].value)
+            except (ValueError, TypeError) as error:
+                message.text = (str(error) if type(error) is ValueError
+                                else '목표 평가일과 정수 점수, 입력 길이를 확인하세요.')
+                goals.panel.value = True
+                return
             self.editor_saving = True
+            goals.freeze(True)
             for field in (*fields.values(), save_button):
                 field.disable()
             message.text = '저장 중입니다…'
             try:
-                if entry is None:
-                    entry = await save_button.attachments.save_record(self.counseling.create, value)
-                else:
-                    entry = await save_button.attachments.save_record(self.counseling.update, entry.id, value)
+                save_record = self.counseling.update if entry else self.counseling.create
+                if batch:
+                    save_record = partial(save_record, reviews=batch)
+                args = (entry.id, value) if entry else (value,)
+                entry = await save_button.attachments.save_record(save_record, *args)
             except DatabaseError as error:
-                message.text = str(error)
+                if goals.active():
+                    message.text = str(error)
+            except ValueError:
+                if goals.active():
+                    message.text = '평가 기준과 입력값을 확인하세요.'
             else:
+                if not goals.active():
+                    return
+                await goals.saved(entry)
+                if not goals.active():
+                    return
                 self.journal_selection.select(entry.id)
                 self.editor_original = {key: field.value for key, field in fields.items()}
                 message.text = ''
@@ -538,6 +596,8 @@ class CounselingView:
                     await self.on_saved(student.id)
             finally:
                 self.editor_saving = False
+                if goals.active():
+                    goals.freeze(False)
                 for field in (*fields.values(), save_button):
                     field.enable()
 
@@ -644,6 +704,7 @@ class CounselingView:
                         placeholder='비밀 메모를 입력하세요.',
                     ).classes('w-full').props("""min-height=320px :toolbar='[["bold", "italic", "underline", "strike"], ["unordered", "ordered"], ["indent", "outdent"], ["link"], ["left", "center", "right"], ["undo", "redo"]]'""")
             fields['follow_up'] = ui.textarea('후속 조치', value=initial['follow_up']).props('outlined rows=2 maxlength=20000').classes('w-full')
+            self.journal_goals = JournalGoals(self.counseling.database, self.selected_case, entry)
             message = ui.label().classes('text-sm text-red-700')
             for field in fields.values():
                 field.on_value_change(lambda: message.set_text(''))

@@ -1,6 +1,7 @@
 """선택한 학생과 사례에 한정한 상태·목표·평가·추수 계획·근거 저장소."""
 
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime
 
 from maeumnarae.core.case_models import (
@@ -9,6 +10,7 @@ from maeumnarae.core.case_models import (
 )
 from maeumnarae.core.database import ConflictError, Database, NotFoundError
 from maeumnarae.core.models import CounselingCase
+from maeumnarae.services.case_management.goals import GoalHistory, Observation
 from maeumnarae.repositories.shared._support import check_page, input_values, now_text
 
 
@@ -35,15 +37,49 @@ class CaseScope:
         self.student_id = case.student_id
         self.case_id = case.id
         self.created_at = case.created_at
+        self.generation = database.session_generation
 
     @contextmanager
     def _session(self, *, write=False):
         with self.database.session(write=write) as con:
-            row = con.execute('SELECT created_at FROM counseling_cases WHERE id=? AND student_id=?',
-                              (self.case_id, self.student_id)).fetchone()
-            if not row or datetime.fromisoformat(row[0]) != self.created_at:
-                raise NotFoundError('상담 사례를 다시 선택하세요.')
+            self._check_case(con)
             yield con
+
+    def _check_case(self, con):
+        if self.database.session_generation != self.generation:
+            raise ConflictError('세션이 변경되었습니다. 상담 사례를 다시 선택하세요.')
+        row = con.execute('SELECT created_at FROM counseling_cases WHERE id=? AND student_id=?',
+                          (self.case_id, self.student_id)).fetchone()
+        if not row or datetime.fromisoformat(row[0]) != self.created_at:
+            raise NotFoundError('상담 사례를 다시 선택하세요.')
+
+    def goal_history(self, goal_id) -> GoalHistory:
+        with self._session() as con:
+            return self._goal_history(con, goal_id)
+
+    def _goal_history(self, con, goal_id):
+        goal = con.execute('SELECT * FROM case_goals WHERE id=? AND case_id=?',
+                           (goal_id, self.case_id)).fetchone()
+        if not goal:
+            raise NotFoundError('이 사례의 목표를 찾을 수 없습니다.')
+        rows = con.execute("""
+            WITH sessions AS (
+                SELECT id,starts_at,status,
+                    CASE WHEN status='completed' THEN
+                        sum(status='completed') OVER (ORDER BY starts_at,id) END AS number
+                FROM counseling WHERE case_id=? AND student_id=?)
+            SELECT r.*,s.starts_at,s.status,s.number FROM case_goal_reviews r
+            LEFT JOIN sessions s ON s.id=r.counseling_id
+            WHERE r.case_id=? AND r.goal_id=?
+            ORDER BY r.reviewed_on,s.starts_at,s.id,r.id""",
+            (self.case_id, self.student_id, self.case_id, goal_id))
+        records = []
+        for row in rows:
+            data = dict(row)
+            start, status, number = data.pop('starts_at'), data.pop('status'), data.pop('number')
+            records.append(Observation(case_record('case_goal_reviews', data),
+                                       datetime.fromisoformat(start) if start else None, status, number))
+        return GoalHistory(case_record('case_goals', goal), tuple(records))
 
     def _input(self, value, model):
         if getattr(value, 'case_id', self.case_id) != self.case_id:
@@ -77,8 +113,11 @@ class CaseDataRepository(CaseScope):
 
     def goals(self) -> list[CaseGoal]:
         with self._session() as con:
-            return [case_record('case_goals', row) for row in con.execute(
-                'SELECT * FROM case_goals WHERE case_id=? ORDER BY position,id', (self.case_id,))]
+            return self._goals(con)
+
+    def _goals(self, con):
+        return [case_record('case_goals', row) for row in con.execute(
+            'SELECT * FROM case_goals WHERE case_id=? ORDER BY position,id', (self.case_id,))]
 
     def save_goal(self, value: CaseGoalInput, goal_id=None, *, revision=0) -> CaseGoal:
         return self._save('case_goals', self._input(value, CaseGoalInput), goal_id, revision)
@@ -87,7 +126,7 @@ class CaseDataRepository(CaseScope):
         with self._session(write=True) as con:
             if con.execute('SELECT 1 FROM case_goal_reviews WHERE case_id=? AND goal_id=?',
                            (self.case_id, goal_id)).fetchone():
-                raise ConflictError('평가가 있는 목표는 종료 처리하거나 평가를 먼저 삭제하세요.')
+                raise ConflictError('평가 이력이 있는 목표는 삭제할 수 없습니다. 목표 상태를 종료로 변경하세요.')
             require_change(con.execute('DELETE FROM case_goals WHERE case_id=? AND id=? AND revision=?',
                                        (self.case_id, goal_id, revision)))
 
@@ -98,8 +137,36 @@ class CaseDataRepository(CaseScope):
                 '''SELECT * FROM case_goal_reviews WHERE case_id=? AND goal_id=?
                    ORDER BY reviewed_on DESC,id DESC LIMIT ? OFFSET ?''', (self.case_id, goal_id, limit, offset))]
 
-    def save_review(self, value: GoalReviewInput, review_id=None, *, revision=0) -> GoalReview:
-        return self._save('case_goal_reviews', self._input(value, GoalReviewInput), review_id, revision)
+    def journal_goals(self, entry):
+        with self._session() as con:
+            goals = self._goals(con)
+            if entry is None:
+                return goals, []
+            journal = con.execute('SELECT created_at FROM counseling WHERE id=? AND case_id=? AND student_id=?',
+                                  (entry.id, self.case_id, self.student_id)).fetchone()
+            if not journal or datetime.fromisoformat(journal[0]) != entry.created_at:
+                raise NotFoundError('이 사례의 상담 일지를 다시 확인하세요.')
+            reviews = [case_record('case_goal_reviews', row) for row in con.execute(
+                'SELECT * FROM case_goal_reviews WHERE case_id=? AND counseling_id=? ORDER BY id',
+                (self.case_id, entry.id))]
+            return goals, reviews
+
+    def save_review(self, value: GoalReviewInput, review_id=None, *, revision=0, goal_revision=None) -> GoalReview:
+        with self._session(write=True) as con:
+            return self._review(con, value, review_id, revision, goal_revision)
+
+    def _review(self, con, value, review_id, revision, goal_revision):
+        data = self._input(value, GoalReviewInput)
+        if review_id is None:
+            row = con.execute('SELECT * FROM case_goals WHERE case_id=? AND id=?',
+                              (self.case_id, data['goal_id'])).fetchone()
+            if not row:
+                raise NotFoundError('이 사례의 목표를 찾을 수 없습니다.')
+            if goal_revision is not None and row['revision'] != goal_revision:
+                raise ConflictError('목표가 변경되었습니다. 평가 기준을 다시 확인하세요.')
+            criteria = GoalCriteria(**{key: row[key] for key in GoalCriteria.model_fields})
+            data['criteria_json'] = criteria.model_dump_json()
+        return self._write(con, 'case_goal_reviews', data, review_id, revision)
 
     def delete_review(self, review_id, revision):
         with self._session(write=True) as con:
@@ -122,36 +189,32 @@ class CaseDataRepository(CaseScope):
     def _save(self, table, data, record_id, revision):
         """신규는 revision=0, 수정은 조회한 번호로 제한한다. 평가 기준은 최초 저장 때 고정한다."""
         with self._session(write=True) as con:
-            self._check_source(con, data)
-            keys = {'case_id': self.case_id}
-            if table == 'case_goal_reviews':
-                goal = con.execute('SELECT goal,method,baseline,target,scale FROM case_goals WHERE case_id=? AND id=?',
-                                   (self.case_id, data['goal_id'])).fetchone()
-                if not goal:
-                    raise NotFoundError('이 사례의 목표를 찾을 수 없습니다.')
-                if record_id is None:
-                    data['criteria_json'] = GoalCriteria(**dict(goal)).model_dump_json()
-                else:
-                    keys['goal_id'] = data.pop('goal_id')
-            if table != 'case_states' and record_id is not None:
-                keys['id'] = record_id
-            if not revision and record_id is None:
-                if table == 'case_states' and con.execute(
-                        'SELECT 1 FROM case_states WHERE case_id=?', (self.case_id,)).fetchone():
-                    raise ConflictError('사례 상태가 변경되었습니다. 다시 열어 주세요.')
-                new_id = insert(con, table, dict(**keys, **data, **stamp(con), revision=1))
-                if table != 'case_states':
-                    keys['id'] = new_id
-            elif revision > 0 and (record_id is not None or table == 'case_states'):
-                data['updated_at'] = now_text()
-                fields = ','.join(f'{field}=?' for field in data)
-                where = ' AND '.join(f'{field}=?' for field in keys)
-                require_change(con.execute(f'UPDATE {table} SET {fields},revision=revision+1 WHERE {where} AND revision=?',
-                                           (*data.values(), *keys.values(), revision)))
-            else:
-                raise ValueError('수정할 자료와 수정 번호를 확인하세요.')
+            return self._write(con, table, data, record_id, revision)
+
+    def _write(self, con, table, data, record_id, revision):
+        self._check_source(con, data)
+        keys = {'case_id': self.case_id}
+        if table == 'case_goal_reviews' and record_id is not None:
+            keys['goal_id'] = data.pop('goal_id')
+        if table != 'case_states' and record_id is not None:
+            keys['id'] = record_id
+        if not revision and record_id is None:
+            if table == 'case_states' and con.execute(
+                    'SELECT 1 FROM case_states WHERE case_id=?', (self.case_id,)).fetchone():
+                raise ConflictError('사례 상태가 변경되었습니다. 다시 열어 주세요.')
+            new_id = insert(con, table, dict(**keys, **data, **stamp(con), revision=1))
+            if table != 'case_states':
+                keys['id'] = new_id
+        elif revision > 0 and (record_id is not None or table == 'case_states'):
+            data['updated_at'] = now_text()
+            fields = ','.join(f'{field}=?' for field in data)
             where = ' AND '.join(f'{field}=?' for field in keys)
-            return case_record(table, con.execute(f'SELECT * FROM {table} WHERE {where}', tuple(keys.values())).fetchone())
+            require_change(con.execute(f'UPDATE {table} SET {fields},revision=revision+1 WHERE {where} AND revision=?',
+                                       (*data.values(), *keys.values(), revision)))
+        else:
+            raise ValueError('수정할 자료와 수정 번호를 확인하세요.')
+        where = ' AND '.join(f'{field}=?' for field in keys)
+        return case_record(table, con.execute(f'SELECT * FROM {table} WHERE {where}', tuple(keys.values())).fetchone())
 
     def evidence(self) -> list[CaseEvidence]:
         with self._session() as con:
@@ -180,3 +243,35 @@ class CaseDataRepository(CaseScope):
         with self._session(write=True) as con:
             require_change(con.execute('DELETE FROM case_evidence WHERE case_id=? AND id=?',
                                        (self.case_id, evidence_id)))
+
+
+@dataclass(frozen=True)
+class ReviewEdit:
+    value: GoalReviewInput
+    goal_revision: int
+    original: GoalReview | None = None
+
+
+@dataclass(frozen=True)
+class JournalReviews:
+    case: CaseSummary
+    generation: int
+    entry_created: datetime | None
+    edits: tuple[ReviewEdit, ...]
+
+    def apply(self, database, con, entry, *, creating):
+        """일지와 같은 트랜잭션에서 변경한 평가만 반영한다."""
+        if (self.generation != database.session_generation or entry.case_id != self.case.id
+                or entry.student_id != self.case.student_id
+                or self.entry_created != (None if creating else entry.created_at)):
+            raise ConflictError('상담 일지와 사례를 다시 확인하세요.')
+        repo = CaseDataRepository(database, self.case)
+        repo._check_case(con)
+        for edit in self.edits:
+            old = edit.original
+            if edit.value.counseling_id not in (None, entry.id) or (old and (creating or not con.execute(
+                    'SELECT 1 FROM case_goal_reviews WHERE id=? AND counseling_id=? AND case_id=?',
+                    (old.id, entry.id, self.case.id)).fetchone())):
+                raise ConflictError('다른 일지의 평가를 변경할 수 없습니다.')
+            value = edit.value.model_copy(update={'counseling_id': entry.id})
+            repo._review(con, value, old.id if old else None, old.revision if old else 0, edit.goal_revision)

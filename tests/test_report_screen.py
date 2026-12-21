@@ -1,4 +1,4 @@
-"""STEP 4~6. 임시 DB와 합성 자료로 화면, 저장 경계와 사례별 읽기를 검증한다."""
+"""STEP 4~7. 임시 DB와 합성 자료로 화면, 저장 경계와 사례별 읽기를 검증한다."""
 
 import asyncio
 from contextlib import nullcontext
@@ -636,3 +636,106 @@ class ScreenTests(DatabaseTest):
             self.assertNotIn('숨김치료경험표식-6401', saved.model_dump_json())
         finally:
             plan.close()
+
+    def test_goal_dialog_and_both_report_references(self):
+        from maeumnarae.views.journals.case_management.goal_dialog import GoalDialog
+
+        async def check():
+            screen = GoalDialog(self.db, self.case, lambda: True)
+            await screen.load()
+            await screen.edit()
+            fields = screen.editor.fields
+            fields['goal'].value = '수업 발표'
+            fields['evaluation'].value = 'custom'
+            fields['scale_min'].value = '1'
+            fields['scale_max'].value = '5'
+            fields['target'].value = '6'
+            await screen.save()
+            self.assertTrue(screen.error.text)
+            self.assertFalse(self.data.goals())
+            fields['target'].value = '1'
+            fields['direction'].value = 'lower'
+            await screen.save()
+            goal, = self.data.goals()
+            self.assertEqual((goal.status, goal.direction, goal.scale_min), ('planned', 'lower', 1))
+            screen.review(goal)
+            screen.editor.fields['score'].value = '3'
+            screen.editor.fields['evaluator'].value = 'other'
+            screen.editor.fields['next_plan'].value = '다음 계획 표식'
+            await screen.save()
+            self.assertFalse(screen.error.text)
+            for kind in ('formulation', 'closing'):
+                dialog = self.screen(kind)
+                panel = dialog.references
+                await panel.page('goal')
+                item, = panel.repo.page('goal')
+                text = reference_text(panel.repo, item)
+                self.assertIn('다음 계획 표식', text)
+                self.assertIn('기타 평가', text)
+                self.assertIn('낮을수록 개선', text)
+                self.assertNotIn('비밀표식', text)
+        self.exercise(check)
+
+    def test_optional_journal_goals_save_reopen_and_edit(self):
+        first = self.data.save_goal(CaseGoalInput(goal='첫 목표', evaluation='ten'))
+        second = self.data.save_goal(CaseGoalInput(goal='둘째 목표', evaluation='narrative'))
+
+        async def check():
+            view = CounselingView(StudentRepository(self.db), CounselingRepository(self.db))
+            view.build()
+            view.selected = self.student
+            view.selected_case = self.case
+            view.refresh_summaries = view.load_logs = AsyncMock()
+            async def open_journal(entry_id=None):
+                callbacks = []
+                register = ui.button.on_click
+
+                def capture(button, callback):
+                    if button.text == '일지 저장':
+                        callbacks.append(callback)
+                    return register(button, callback)
+
+                with patch.object(ui.button, 'on_click', capture):
+                    await view.open_editor(entry_id)
+                return callbacks[0]
+
+            save = await open_journal()
+            panel = view.journal_goals
+            self.assertFalse(panel.panel.value)
+            self.assertFalse(panel.loaded)
+            await save()
+            self.assertIsNotNone(panel.entry)
+            self.assertFalse(self.data.reviews(first.id))
+            await panel.reload()
+            for goal in (first, second, first):
+                panel.choice.value = goal.id
+                panel.add_selected()
+            self.assertTrue(view.editor_dirty())
+            new = self.data.save_goal(CaseGoalInput(goal='추가한 목표', evaluation='narrative'))
+            await panel.refresh_choices()
+            self.assertIn(new.id, panel.choice.options)
+            self.assertEqual(len(panel.rows), 3)
+            panel.rows[0].fields['score'].value = '11'
+            panel.rows[0].fields['evaluator'].value = 'client'
+            panel.rows[1].fields['change'].value = '점수 없이 변화만'
+            panel.rows[2].fields['evaluator'].value = 'counselor'
+            panel.rows[2].fields['score'].value = '7'
+            await save()
+            self.assertFalse(self.data.reviews(first.id))
+            self.assertEqual(len(panel.rows), 3)
+            panel.rows[0].fields['score'].value = '0'
+            await save()
+            self.assertFalse(view.editor_dirty())
+            self.assertEqual(self.data.reviews(second.id)[0].change, '점수 없이 변화만')
+            self.assertIsNone(self.data.reviews(second.id)[0].score)
+            save = await open_journal(panel.entry.id)
+            await view.journal_goals.reload()
+            rows = view.journal_goals.rows
+            self.assertEqual([r.fields['evaluator'].value for r in rows], ['client', None, 'counselor'])
+            self.assertEqual(rows[0].fields['score'].value, '0')
+            rows[0].fields['score'].value = '2'
+            await save()
+            await save()
+            self.assertEqual([r.score for r in self.data.reviews(first.id)], [7, 2])
+            self.assertFalse(view.editor_dirty())
+        self.exercise(check)
