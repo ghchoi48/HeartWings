@@ -72,7 +72,7 @@ def build_language_settings():
                                         lambda *args: loop.call_soon_threadsafe(report, *args), cancelled)
                 active = name
                 ready[name] = True
-                message = f'{name} 모델을 채팅과 일지 초안 작성에 사용합니다.'
+                message = f'{name} 모델을 채팅과 일지·사례 보고서 초안 작성에 사용합니다.'
         except models.LanguageModelError as error:
             message = str(error)
         except InterruptedError:
@@ -119,10 +119,10 @@ def build_language_settings():
     async def remove(name):
         await change(name, delete=True)
 
-    with settings_card('언어 모델(LLM)', 'psychology', '채팅과 일지 초안 작성에 사용할 모델을 선택합니다.',
+    with settings_card('언어 모델(LLM)', 'psychology', '채팅과 일지·사례 보고서 초안 작성에 사용할 모델을 선택합니다.',
                        collapsible=True) as model_card:
         acceleration_control('언어 모델 가속', models.ACCELERATION_CHOICES, models.selected_acceleration(),
-                             models.select_acceleration, '다음 채팅과 일지 초안부터 적용됩니다.')
+                             models.select_acceleration, '다음 채팅과 일지·사례 보고서 초안부터 적용됩니다.')
         ui.switch('추론 모드', value=models.thinking_enabled(), on_change=change_thinking).classes(
             'self-start rounded-lg border app-primary-border pl-1 pr-3 font-semibold text-slate-700')
 
@@ -195,7 +195,7 @@ def _draft_prompt_settings():
         selector = ui.select(list(draft_prompts.DEFAULTS), label='일지 종류', value=kind, on_change=switch)
         selector.props('outlined dense').classes('w-full max-w-xs')
         ui.label('본문과 연결된 축어록이 자동으로 포함됩니다. 심리검사는 ‘검사 결과 및 소견’ 본문만 사용합니다. '
-                 '{kind}는 선택한 일지 종류로 바뀝니다.'
+                 '{kind}는 선택한 일지 종류로 바뀝니다. 사례 보고서는 별도 지침과 직접 선택한 자료만 사용합니다.'
                  ).classes('text-sm text-slate-600')
         ui.label('문구는 이 컴퓨터에 저장되므로 학생 이름이나 상담 내용은 입력하지 마세요.'
                  ).classes('text-sm text-slate-500')

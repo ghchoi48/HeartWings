@@ -1,4 +1,4 @@
-"""사례개념화 v1. 접근별 본문은 독립적이고 관찰·해석·가설은 함께 검토한다."""
+"""사례개념화 v1·2. 접근별 본문은 독립적이고 관찰·해석·가설은 함께 검토한다."""
 
 from maeumnarae.core.report_forms import ReportForm
 
@@ -19,6 +19,7 @@ APPROACHES = {
         ('emotion', '정서적 특성', '주로 느끼는 감정과 표현 방식에 대한 사례를 적으세요.'),
         ('behavior', '행동적 특성', '어떤 상황에서 어떤 행동이 반복되는지 적으세요.'),
         ('relations', '대인관계 특성', '관계별로 다른 상호작용을 구체적인 장면과 함께 적으세요.'),
+        ('maintenance', '유지 요인', '현재 어려움이 이어지는 데 관련될 수 있는 요인을 적으세요.'),
         ('strengths', '강점 및 보호 요인', '어려움을 견디는 데 도움이 된 능력과 지지를 적으세요.'),
         ('understanding', '문제에 대한 종합적 이해', '각 요인이 어떻게 연결되는지 상담자의 관점에서 정리하세요.'),
         ('goals', '상담 목표', '내담자와 합의한 변화와 이를 확인할 방법을 적으세요.'),
@@ -39,6 +40,7 @@ APPROACHES = {
         ('feelings', '감정', '느낀 감정과 강도를 적으세요.'),
         ('physical', '신체 반응', '몸에서 느낀 변화와 감각을 적으세요.'),
         ('actions', '행동', '실제로 한 행동과 피한 행동을 적으세요.'),
+        ('result', '결과', '행동 이후 관찰하거나 내담자가 보고한 변화를 적으세요.'),
         ('assumptions', '중간 신념', '내담자가 표현한 규칙이나 가정을 살펴보세요.'),
         ('core_beliefs', '핵심 신념 가설', '반복되는 의미를 잠정적인 가설로 적고 예외도 검토하세요.'),
         ('cycle', '유지 과정', '사고와 행동의 단기·장기 결과를 비교하세요.'),
@@ -88,7 +90,7 @@ def _section(key, title, items):
         for name, label, hint in items])
 
 
-FORMULATION = ReportForm(template_id='school.formulation', template_version=1, kind='formulation',
+FORMULATION = ReportForm(template_id='school.formulation', template_version=2, kind='formulation',
                          name='사례 개념화 보고서', sections=[
     dict(id='method', title='상담 접근', fields=[
         dict(id='approach', type='single', label='작성 서식', default='integrated', required=True,
@@ -98,6 +100,8 @@ FORMULATION = ReportForm(template_id='school.formulation', template_version=1, k
     dict(id='observations', title='공통 기록', fields=[
         dict(id='facts', type='multiline', label='관찰된 사실과 진술',
              hint='직접 관찰한 사실과 다른 사람이 전한 내용을 구분하고 출처와 날짜를 적으세요.'),
+        dict(id='confirmed', type='multiline', label='확인된 정보',
+             hint='상담자가 확인한 내용만 적으세요. 전해 들은 진술과 가설은 따로 기록합니다.'),
         dict(id='interpretation', type='multiline', label='상담자의 해석',
              hint='기록을 어떻게 이해했는지, 다른 설명은 가능한지 적으세요.'),
     ]),
@@ -109,9 +113,18 @@ FORMULATION = ReportForm(template_id='school.formulation', template_version=1, k
 ])
 
 
+# 작성 당시 정의로만 대조한다. v1에는 없는 항목을 추정하거나 저장본에 추가하지 않는다.
+_V2_FIELDS = {'confirmed', 'result', 'maintenance'}
+FORMULATION_V1 = ReportForm(
+    template_id=FORMULATION.template_id, template_version=1, kind='formulation', name=FORMULATION.name,
+    sections=[section.model_copy(update={'fields': tuple(f for f in section.fields if f.id not in _V2_FIELDS)})
+              for section in FORMULATION.sections])
+FORMULATION_FORMS = (FORMULATION_V1, FORMULATION)
+
+
 def goal_candidate(data):
     """현재 서식의 목표·계획을 수동 검토용으로만 제공한다."""
-    if data.definition != FORMULATION:
+    if data.definition not in FORMULATION_FORMS:
         return None
     key = GOAL_FIELDS.get(data.values.get('approach'))
     for field in data.definition.fields():

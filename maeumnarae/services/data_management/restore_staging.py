@@ -7,10 +7,11 @@ from maeumnarae.core import key_manager as km, live_database as live
 from maeumnarae.core.database import (Database, DatabaseError, SCHEMA, SCHEMA_VERSION,
                                       GOOGLE_CALENDAR_SCHEMA, SCHOOL_CALENDAR_SCHEMA)
 from maeumnarae.core.program_info import PROGRAM_VERSION
+from maeumnarae.core.search_index import build_index, drop_index, index_exists
 from maeumnarae.services.data_management.independent_backup import APP_VERSION_SQL
 from maeumnarae.services.data_management.restore_source import full_columns
 from maeumnarae.services.data_management import partial_backup as partial
-from maeumnarae.services.data_management.partial_backup_files import read_rows
+from maeumnarae.services.data_management.partial_backup_files import read_rows, stream_data
 
 
 def stage_partial(source, candidate, info, metadata, operation):
@@ -85,7 +86,27 @@ def stage_full(source, candidate, info, operation):
             raise DatabaseError('연결된 자료가 누락되었습니다. 다른 백업 파일을 선택해 주세요.')
 
 
-def publish_full(database, prepared, new_password):
+def _copy_database(source, replacement):
+    with closing(replacement._connect()) as target:
+        source.backup(target, pages=256)
+        live._same_contents(source, target)
+
+
+def _merge_partial(prepared, replacement):
+    with prepared.candidate.session() as source, replacement.session(write=True) as target:
+        partial._check_schema(target)
+        # 상담 영역 전체 교체 중 매 평가마다 같은 사례를 다시 색인하지 않는다.
+        rebuild = prepared.kind == 'counseling_school' and index_exists(target)
+        if rebuild:
+            drop_index(target)
+        partial._apply(target, stream_data(source, prepared.kind), prepared.kind)
+        if prepared.kind == 'counseling_school':
+            partial._copy_audio(source, target)
+        if rebuild:
+            build_index(target)
+
+
+def publish(database, prepared, new_password):
     if prepared.target_missing:
         km.validate_new_password(new_password)
         live.open_live_database(new_password, database.path, create=True, _restore_seed=prepared.candidate).lock()
@@ -94,21 +115,26 @@ def publish_full(database, prepared, new_password):
     replacement = (Database._from_dek(database._dek, path, create=True) if database.uses_keyslots
                    else database.backup_database(path))
     try:
-        with closing(prepared.candidate._connect()) as source, closing(replacement._connect()) as target:
-            source.backup(target, pages=256)
-            live._same_contents(source, target)
-        if database.uses_keyslots:
-            with replacement.session(write=True) as con:
-                con.execute(live._BIND_SQL)
-                con.execute('INSERT INTO hw_key_binding VALUES(1,?,?,?,?,?)', database._binding)
-            replacement._binding = database._binding
-        with replacement.session() as con:
-            live._integrity(con)
-        os.chmod(path, 0o600)
-        live._sync(path)
-        # On Windows other connections holding the DB prevent the final move.
+        if prepared.kind == 'full':
+            with closing(prepared.candidate._connect()) as source:
+                _copy_database(source, replacement)
+            if database.uses_keyslots:
+                with replacement.session(write=True) as con:
+                    con.execute(live._BIND_SQL)
+                    con.execute('INSERT INTO hw_key_binding VALUES(1,?,?,?,?,?)', database._binding)
+                replacement._binding = database._binding
         with live._exclusive(database) as current:
             live._integrity(current)
+            if prepared.kind != 'full':
+                _copy_database(current, replacement)
+                replacement._binding = database._binding
+                _merge_partial(prepared, replacement)
+            # SQLCipher는 디스크 페이지를 검사한다. 교체 사본의 쓰기 커밋 후 새 연결로 검증한다.
+            with replacement.session() as con:
+                live._integrity(con)
+            os.chmod(path, 0o600)
+            live._sync(path)
+        # Windows에서는 이동 전에 원본과 사본의 연결을 모두 닫는다.
         live._move(path, database.path, replace=True)
     finally:
         replacement.lock()

@@ -5,13 +5,15 @@ from types import SimpleNamespace
 
 from maeumnarae.core.dates import KST
 from maeumnarae.core.case_models import HTML_FIELDS
+from maeumnarae.core.relationship_maps import TITLES
+from maeumnarae.repositories.journals.diagram_repo import read_diagram
 from maeumnarae.repositories.journals.case_report_repo import CaseReportRepository
 from maeumnarae.services.case_management.closing import outcome
 from maeumnarae.services.case_management.followups import STATUSES
 from maeumnarae.services.case_management.goals import GoalHistory, criteria_text, STATUSES as GOAL_STATUS
 from maeumnarae.services.case_management.intake import student_summary
 from maeumnarae.services.reports.case_print_models import (
-    Block, CasePrintRequest, CaseSnapshot, Document, report_document,
+    Block, CasePrintRequest, CaseSnapshot, Document, map_document, report_document,
 )
 
 
@@ -53,7 +55,9 @@ class CasePrintRepository(CaseReportRepository):
             histories = None
             for key in selected:
                 check()
-                if key in HTML_FIELDS:
+                if key in TITLES:
+                    doc = map_document(key, read_diagram(con, self.case_id, key), request)
+                elif key in HTML_FIELDS:
                     mode = 'legacy_html' if key in request.legacy else 'structured'
                     doc = report_document(key, self.get_in_session(con, key, mode), request)
                 elif key == 'student':
@@ -64,11 +68,7 @@ class CasePrintRepository(CaseReportRepository):
                     doc = Document(key, (Block('', text),))
                 elif key in ('goals', 'charts'):
                     if histories is None:
-                        histories = []
-                        for row in con.execute('SELECT id FROM case_goals WHERE case_id=? ORDER BY position,id',
-                                               (self.case_id,)):
-                            check()
-                            histories.append(self._goal_history(con, row[0]))
+                        histories = self._goal_histories(con, check)
                     doc = Document(key, tuple(self._goals_and_charts(key, histories)))
                 elif key == 'journals':
                     doc = Document(key, tuple(self._journals(con, check)))
@@ -76,7 +76,7 @@ class CasePrintRepository(CaseReportRepository):
                     doc = Document(key, tuple(self._tests(con, check)))
                 elif key == 'followups':
                     doc = Document(key, tuple(self._followups(con)))
-                if doc.blocks:
+                if doc.blocks or doc.relationship_map:
                     documents.append(doc)
                 elif not request.skip_empty:
                     documents.append(Document(key, (Block('', '미작성'),), doc.subtitle))

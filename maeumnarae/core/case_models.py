@@ -10,6 +10,7 @@ from maeumnarae.core.models import AuthoredRecord, InputModel
 from maeumnarae.core.report_forms import (
     MAX_JSON_BYTES, FormData, Identifier, Positive, ReportForm, ReportKind, Sections, Text, VersionOne,
 )
+from maeumnarae.core.relationship_maps import Ecomap, Genogram, MapKind
 from maeumnarae.core.rich_text import editor_text
 
 ReportStatus = Literal['not_started', 'in_progress', 'completed']
@@ -22,6 +23,30 @@ class CaseStamp(AuthoredRecord):
     revision: Positive
     created_at: datetime
     updated_at: datetime
+
+
+class CaseDiagram(CaseStamp):
+    kind: MapKind
+    data: Genogram | Ecomap = Field(discriminator='kind')
+
+    @model_validator(mode='before')
+    @classmethod
+    def stored_keys(cls, row):
+        # 저장된 항목의 키를 새로 만들면 다시 읽을 때마다 연결 대상이 달라진다.
+        data = row.get('data') if isinstance(row, dict) else None
+        if isinstance(data, dict):
+            if 'version' not in data or any(
+                    not isinstance(data.get(key), (list, tuple)) or any(not isinstance(item, dict) or 'id' not in item
+                                                              for item in data[key])
+                    for key in ('nodes', 'links')):
+                raise ValueError('사례 도식의 버전과 항목 식별자를 확인하세요.')
+        return row
+
+    @model_validator(mode='after')
+    def check_kind(self):
+        if self.kind != self.data.kind:
+            raise ValueError('사례 도식의 종류가 다릅니다.')
+        return self
 
 
 class CaseStateInput(InputModel):
@@ -337,6 +362,7 @@ def decode_json(value):
 
 
 _RECORDS = {
+    'case_diagrams': CaseDiagram,
     'case_consultations': CaseConsultation,
     'case_states': CaseState, 'case_reports': CaseReport, 'case_report_versions': CaseReport,
     'case_report_drafts': ReportDraft, 'case_templates': CaseTemplate, 'case_goals': CaseGoal,

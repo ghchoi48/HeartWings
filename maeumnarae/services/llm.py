@@ -1,5 +1,6 @@
-"""로컬 채팅과 일지 초안. 각 요청의 입력과 생성 결과는 메모리에서만 처리한다."""
+"""로컬 채팅과 일지·보고서 초안. 각 요청의 입력과 생성 결과는 메모리에서만 처리한다."""
 
+import json
 from threading import Event
 from time import monotonic
 
@@ -81,19 +82,46 @@ def _format(model):
     return _Gemma if model in (GEMMA.name, GEMMA_E4B.name) else _Qwen
 
 
-def _sections(engine, text, limit):
+class _StructuredSession:
+    """같은 모델로 분할·요약·작성을 진행한다. 실제 대화 서식까지 포함해 길이를 잰다."""
+
+    def __init__(self, job, engine, fmt):
+        self.job, self.engine, self.fmt = job, engine, fmt
+        reserved = CONTEXT_SIZE - job.input_limit
+        self.limit = min(engine.n_ctx(), CONTEXT_SIZE) - reserved
+
+    def _tokens(self, system, data):
+        self.job._check()
+        return self.fmt.prompt(self.engine, system, data, thinking=self.job.thinking)
+
+    def fits(self, system, data):
+        return len(self._tokens(system, data)) <= self.limit
+
+    def complete(self, system, data, schema, stage, *, summary):
+        from llama_cpp import LlamaGrammar
+
+        tokens = self._tokens(system, data)
+        if len(tokens) > self.limit:
+            raise LanguageModelError('입력이 너무 깁니다. 선택한 자료를 줄여 주세요.')
+        grammar = LlamaGrammar.from_json_schema(json.dumps(schema), verbose=False)
+        return self.job._complete(self.engine, self.fmt, tokens, stage, summary=summary, grammar=grammar)
+
+
+def split_text(text, fits):
     """한국어 글자를 자르지 않고 가능하면 발화나 단어 사이에서 나눈다."""
-    if len(engine.tokenize(text.encode(), add_bos=False)) <= limit:
+    if fits(text):
         yield text
         return
+    if len(text) < 2:
+        raise LanguageModelError('모델의 입력 한도가 너무 작습니다. 자료나 프롬프트를 줄여 주세요.')
     middle = len(text) // 2
     start = middle // 2
     cut = text.rfind('\n', start, middle)
     if cut < 0:
         cut = text.rfind(' ', start, middle)
     cut = cut + 1 if cut >= 0 else middle
-    yield from _sections(engine, text[:cut], limit)
-    yield from _sections(engine, text[cut:], limit)
+    yield from split_text(text[:cut], fits)
+    yield from split_text(text[cut:], fits)
 
 
 class Generation:
@@ -155,7 +183,7 @@ class Generation:
                 break
         return tokens + thought + closing
 
-    def _complete(self, engine, fmt, tokens, stage, *, summary=False, temperature=0.0):
+    def _complete(self, engine, fmt, tokens, stage, *, summary=False, temperature=0.0, grammar=None):
         self._check()
         if self.device:
             stage = f'{self.device} · {stage}'
@@ -176,19 +204,22 @@ class Generation:
         for chunk in engine.create_completion(
                 prompt=tokens, max_tokens=384 if summary else _MAX_OUTPUT, stream=True,
                 temperature=temperature, top_p=0.85, top_k=20, repeat_penalty=1.05,
-                stop=fmt.stop):
+                stop=fmt.stop, **({'grammar': grammar} if grammar is not None else {})):
             self._check()
             choice = chunk['choices'][0]
             result += choice['text']
             if choice['finish_reason'] == 'length':
                 raise LanguageModelError('생성 길이 한도에 도달했습니다. 내용을 줄여 다시 시도해 주세요.')
-            if self.progress and not summary and monotonic() - last_update >= 0.1:
+            if self.progress and grammar is None and not summary and monotonic() - last_update >= 0.1:
                 self.progress(stage, result)
                 last_update = monotonic()
         self._check()
         if not result.strip():
             raise LanguageModelError('모델이 답변을 만들지 못했습니다. 입력을 확인하고 다시 시도해 주세요.')
         return result.strip()
+
+    def structured(self, model, task):
+        return self._run(model, lambda engine: task(_StructuredSession(self, engine, _format(model))))
 
     def chat(self, model, question, history):
         if not question.strip():
@@ -230,7 +261,11 @@ class Generation:
                         engine, system, '\n\n' + request, thinking=self.thinking)) >= self.input_limit:
                     raise LanguageModelError('초안 작성 프롬프트가 너무 깁니다. 설정 > AI에서 문구를 줄여 주세요.')
                 # 긴 회기의 뒷부분도 반영하도록 모든 구간을 요약한 뒤 합친다.
-                sections = list(_sections(engine, source, self.input_limit))
+                def fits(part):
+                    self._check()
+                    return len(fmt.prompt(engine, summary, part, thinking=self.thinking)) <= self.input_limit
+
+                sections = list(split_text(source, fits))
                 summarized_single_section = len(sections) == 1
                 notes = []
                 for i, section in enumerate(sections, 1):

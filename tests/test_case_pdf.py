@@ -21,6 +21,7 @@ from maeumnarae.repositories.journals.case_report_repo import CaseReportReposito
 from maeumnarae.repositories.reports.case_print_repo import CasePrintRepository
 from maeumnarae.repositories.reports.journal_print_repo import JournalPrintRepository
 from maeumnarae.services.case_management.closing import CLOSING
+from maeumnarae.services.case_management.formulation import FORMULATION
 from maeumnarae.services.case_management.intake import INTAKE
 from maeumnarae.services.reports.case_pdf import build_case_pdf
 from maeumnarae.services.reports.case_print_models import CasePrintRequest, SECTIONS
@@ -53,6 +54,66 @@ class CasePDFTests(DatabaseTest):
                     pages.append(text.get_text_bounded())
                 self.assertIsNotNone(page.render(scale=.5).to_pil().getextrema())
             return pages
+
+    def test_diagram_opt_in_masking_and_saved_scope(self):
+        data = FormData.new(FORMULATION).updated(dict(
+            approach='cbt', result='가상학생가 결과표식', current='숨은표식',
+            core_beliefs=[dict(content='가상학생가 가설표식', links=[])]))
+        self.reports.save(CaseReportInput.from_form(data))
+        self.reports.save_draft(CaseReportInput.from_form(data.updated(dict(result='임시표식'))),
+                                'autosave', base_revision=1)
+        plain = ''.join(self.pages(target='formulation'))
+        self.assertNotIn('사례개념화 도식', plain)
+        self.assertEqual(plain.count('결과표식'), 1)
+        for opts in [dict(target='formulation', mask_name=True),
+                     dict(sections=('formulation',), mask_personal=True)]:
+            text = ''.join(self.pages(**opts, include_diagram=True))
+            self.assertIn('사례개념화 도식', text)
+            self.assertIn('인과관계를 뜻하지 않습니다', text)
+            for marker in ['가상학생가', '숨은표식', '임시표식']:
+                self.assertNotIn(marker, text)
+            for marker in ['결과표식', '가설표식']:
+                self.assertEqual(text.count(marker), 2)
+        for opts in [dict(sections=('student',)), dict(target='formulation', legacy=('formulation',))]:
+            self.assertNotIn('사례개념화 도식', ''.join(self.pages(**opts, include_diagram=True)))
+
+    def test_diagram_long_node_continues_without_truncation(self):
+        data = FormData.new(FORMULATION).updated(dict(
+            approach='five_p', protective='한' * 5200 + '끝표식', perpetuating='짧은표식'))
+        self.reports.save(CaseReportInput.from_form(data))
+        pages = self.pages(target='formulation', include_diagram=True, approval=True)
+        self.assertGreater(len(pages), 4)
+        self.assertIn('짧은표식', pages[0])
+        text = ''.join(pages)
+        self.assertIn('보호 요인 · 계속', text)
+        self.assertEqual(''.join(text.splitlines()).count('끝표식'), 2)
+        self.assertEqual(text.count('한'), 10400)
+
+    def test_diagram_option_resets_when_source_changes(self):
+        async def run():
+            client = Client(ui.page('/case_pdf_diagram'))
+            try:
+                with client.content, patch('nicegui.core.loop', asyncio.get_running_loop()), patch('nicegui.ui.timer'):
+                    screen = view.CasePrintDialog(self.db, self.case, lambda: True)
+                    option = screen.options['include_diagram']
+                    self.assertFalse(option.visible)
+                    screen.formats['formulation'].value = 'structured'
+                    self.assertTrue(option.visible)
+                    self.assertFalse(option.value)
+                    option.value = True
+                    self.assertTrue(screen.request().include_diagram)
+                    screen.sections['formulation'].value = False
+                    self.assertFalse(option.visible)
+                    self.assertFalse(screen.request().include_diagram)
+                    screen.target.value = 'formulation'
+                    self.assertTrue(option.visible)
+                    option.value = True
+                    screen.formats['formulation'].value = 'legacy_html'
+                    self.assertFalse(screen.request().include_diagram)
+                    self.assertFalse(option.visible)
+            finally:
+                client.delete()
+        asyncio.run(run())
 
     def test_legacy_targets_and_nested_list(self):
         with self.db.session(write=True) as con:

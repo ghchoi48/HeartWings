@@ -197,7 +197,7 @@ os._exit(23)
                 restore.close()
 
     def test_v16_upgrade_with_draft_and_history(self):
-        ddl = tuple(sql for sql in schema.SCHEMA if sql not in (*schema.REPORT_SCHEMA, *schema.TEMPLATE_SCHEMA))
+        ddl = tuple(sql for sql in schema.SCHEMA if sql not in (*schema.REPORT_SCHEMA, *schema.TEMPLATE_SCHEMA, *schema.DIAGRAM_SCHEMA))
         with patch.multiple(schema, SCHEMA=ddl, SCHEMA_VERSION=16), patch.object(live, 'SCHEMA_VERSION', 16), \
                 patch.multiple(partial_backup, SCHEMA_VERSION=16, COLUMNS=full_columns(16)), \
                 patch.object(partial_backup_files, 'SCHEMA_VERSION', 16):

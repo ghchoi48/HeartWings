@@ -62,24 +62,41 @@ class CaseScope:
                            (goal_id, self.case_id)).fetchone()
         if not goal:
             raise NotFoundError('이 사례의 목표를 찾을 수 없습니다.')
-        rows = con.execute("""
+        return GoalHistory(case_record('case_goals', goal), tuple(self._observations(con, goal_id)))
+
+    def _goals(self, con):
+        return [case_record('case_goals', row) for row in con.execute(
+            'SELECT * FROM case_goals WHERE case_id=? ORDER BY position,id', (self.case_id,))]
+
+    def _goal_histories(self, con, check):
+        """일괄 출력 시 회기 번호와 전체 평가를 한 번만 읽고 목표 표시 순서를 유지한다."""
+        goals = self._goals(con)
+        if not goals:
+            return ()
+        grouped = {goal.id: [] for goal in goals}
+        for point in self._observations(con):
+            check()
+            grouped[point.review.goal_id].append(point)
+        return tuple(GoalHistory(goal, tuple(grouped[goal.id])) for goal in goals)
+
+    def _observations(self, con, goal_id=None):
+        condition = '' if goal_id is None else 'AND r.goal_id=:goal'
+        rows = con.execute(f"""
             WITH sessions AS (
                 SELECT id,starts_at,status,
                     CASE WHEN status='completed' THEN
                         sum(status='completed') OVER (ORDER BY starts_at,id) END AS number
-                FROM counseling WHERE case_id=? AND student_id=?)
+                FROM counseling WHERE case_id=:case AND student_id=:student)
             SELECT r.*,s.starts_at,s.status,s.number FROM case_goal_reviews r
             LEFT JOIN sessions s ON s.id=r.counseling_id
-            WHERE r.case_id=? AND r.goal_id=?
-            ORDER BY r.reviewed_on,s.starts_at,s.id,r.id""",
-            (self.case_id, self.student_id, self.case_id, goal_id))
-        records = []
+            WHERE r.case_id=:case {condition}
+            ORDER BY r.goal_id,r.reviewed_on,s.starts_at,s.id,r.id""",
+            dict(case=self.case_id, student=self.student_id, goal=goal_id))
         for row in rows:
             data = dict(row)
             start, status, number = data.pop('starts_at'), data.pop('status'), data.pop('number')
-            records.append(Observation(case_record('case_goal_reviews', data),
-                                       datetime.fromisoformat(start) if start else None, status, number))
-        return GoalHistory(case_record('case_goals', goal), tuple(records))
+            yield Observation(case_record('case_goal_reviews', data),
+                              datetime.fromisoformat(start) if start else None, status, number)
 
     def _input(self, value, model):
         if getattr(value, 'case_id', self.case_id) != self.case_id:
@@ -114,10 +131,6 @@ class CaseDataRepository(CaseScope):
     def goals(self) -> list[CaseGoal]:
         with self._session() as con:
             return self._goals(con)
-
-    def _goals(self, con):
-        return [case_record('case_goals', row) for row in con.execute(
-            'SELECT * FROM case_goals WHERE case_id=? ORDER BY position,id', (self.case_id,))]
 
     def save_goal(self, value: CaseGoalInput, goal_id=None, *, revision=0) -> CaseGoal:
         return self._save('case_goals', self._input(value, CaseGoalInput), goal_id, revision)

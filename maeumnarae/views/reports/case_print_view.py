@@ -5,6 +5,7 @@ from threading import Event
 from nicegui import run, ui
 
 from maeumnarae.core.case_models import HTML_FIELDS
+from maeumnarae.core.relationship_maps import TITLES
 from maeumnarae.repositories.reports.case_print_repo import CasePrintRepository
 from maeumnarae.services.reports.case_pdf import build_case_pdf
 from maeumnarae.services.reports.case_print_models import CasePrintRequest, FORMATS, SECTIONS, TARGETS
@@ -54,7 +55,13 @@ class CasePrintDialog:
                                     for key, label in dict(skip_empty='미작성 항목 제외', mask_personal='개인정보 가림',
                                         mask_name='학생 이름 가림', school='학교명 표시', counselor='상담자 표시',
                                         approval='결재란 표시', page_numbers='페이지 번호', print_date='출력일 표시',
-                                        page_breaks='문서별 새 페이지').items()}
+                                        page_breaks='문서별 새 페이지', include_diagram='사례개념화 도식 포함',
+                                        include_genogram='가계도 포함', include_ecomap='생태도 포함').items()}
+                self.diagram_note = ui.label(
+                    '기본 제공 서식의 5P·인지행동치료·통합적 사례개념화에서 작성한 항목만 도식으로 표시합니다.'
+                ).classes('text-sm')
+                self.map_note = ui.label('도식의 메모는 출력하지 않습니다. 개인정보 가림을 켜면 구성원·자원 이름과 '
+                                         '자유 입력 문구, 접수 면접의 가족 구성원 표를 숨깁니다.').classes('text-sm')
                 self.warning = ui.label(
                     '개인정보 가림은 학생 이름·학적·사례명·학교명·상담자를 숨깁니다. 이름 가림은 학생 이름과 '
                     '저장된 학생 정보 칸을 숨깁니다. 본문·표·사용자 서식에 식별정보가 남을 수 있으니 '
@@ -84,9 +91,12 @@ class CasePrintDialog:
                 self.formats[key].value = 'structured'
 
     def request(self):
+        sections = (self.target.value,)
+        if self.target.value == 'combined':
+            sections = tuple(k for k, v in self.sections.items() if v.value)
+            sections += tuple(k for k in TITLES if self.options['include_' + k].value)
         return CasePrintRequest(target=self.target.value,
-            sections=tuple(k for k, v in self.sections.items() if v.value) if self.target.value == 'combined'
-                     else (self.target.value,),
+            sections=sections,
             legacy=tuple(k for k, v in self.formats.items() if v.value == 'legacy_html'),
             **{k: v.value for k, v in self.options.items()})
 
@@ -100,6 +110,18 @@ class CasePrintDialog:
         for name in ('school', 'counselor', 'mask_name'):
             self.options[name].set_enabled(not options.mask_personal)
         self.options['page_breaks'].set_enabled(combined)
+        diagram = self.options['include_diagram']
+        available = 'formulation' in options.sections and 'formulation' not in options.legacy
+        diagram.set_visibility(available)
+        if not available:
+            diagram.value = False
+        self.diagram_note.set_visibility(available and diagram.value)
+        for key in TITLES:
+            control = self.options['include_' + key]
+            control.set_visibility(options.target in ('combined', 'formulation'))
+            if not control.visible:
+                control.value = False
+        self.map_note.set_visibility(options.target in TITLES or options.include_genogram or options.include_ecomap)
         self.warning.set_visibility(options.hide_name)
         self.preview.set_enabled(bool(options.sections) and not self.busy)
         self.message.text = '본문의 식별정보를 직접 검토하세요.' if options.hide_name else ''
@@ -146,6 +168,13 @@ class CasePrintDialog:
                 return
             if not snapshot.documents:
                 self.message.text = '선택한 항목에 출력할 내용이 없습니다. 문서 형식을 확인하세요.'
+                return
+            for key in options.selected():
+                if key in TITLES and not any(d.key == key and d.relationship_map for d in snapshot.documents):
+                    self.message.text = TITLES[key] + '에 출력할 저장 내용이 없습니다. 도식 선택을 확인하세요.'
+                    return
+            if options.include_diagram and not any(doc.diagram for doc in snapshot.documents):
+                self.message.text = '도식에 표시할 저장 내용이 없습니다. 서식을 확인하거나 도식 포함을 해제하세요.'
                 return
             content = await run.io_bound(build_case_pdf, snapshot, cancelled=job)
             if not self.current(job):

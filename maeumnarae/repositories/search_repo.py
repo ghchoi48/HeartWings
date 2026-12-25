@@ -11,6 +11,32 @@ MAX_QUERY = 200
 SEARCH_FIELDS = {'all': '전체', 'title': '이름·제목', 'detail': '관련 정보 (학생명, 날짜 등)', 'body': '본문'}
 
 
+def _literal_match(terms):
+    return ' AND '.join('"' + term.replace('"', '""') + '"' for term in terms)
+
+
+def record_filter(connection, table, query, params):
+    """현재 일지·검사 쿼리에 붙이는 제목·본문 조건. 전역 결과를 가져오거나 색인을 만들지 않는다."""
+    body = {'counseling': 'content_markdown', 'psychological_tests': 'content'}[table]
+    query = search_text(query)
+    if len(query) > MAX_QUERY or '\x00' in query:
+        raise ValueError('검색어를 확인해 주세요.')
+    terms = list(dict.fromkeys(query.split()))
+    long_terms = [t for t in terms if len(t) >= 3]
+    conditions = []
+    if long_terms and index_exists(connection):
+        params['match'] = '{title body} : (' + _literal_match(long_terms) + ')'
+        params['table'] = table
+        conditions.append(f"""EXISTS (SELECT 1 FROM search_documents d JOIN search_fts ON search_fts.rowid=d.id
+            WHERE d.source=:table AND d.record_id={table}.id AND d.owner_id=:student AND search_fts MATCH :match)""")
+    # 일지 색인에는 후속 조치도 들어 있다. 실제로 선택할 수 있는 본문과 제목만 다시 대조한다.
+    for i, term in enumerate(terms):
+        params[f't{i}'] = term
+        conditions.append(f"""(instr(lower(search_text(title)),lower(:t{i})) OR
+            instr(lower(search_text(search_rich_text({body},content_format))),lower(:t{i})))""")
+    return ' AND '.join(conditions) or '1'
+
+
 @dataclass(frozen=True)
 class SearchHit:
     source: str
@@ -82,7 +108,7 @@ class SearchRepository:
         long_terms = [term for term in terms if len(term) >= 3]
         if long_terms:
             # Double quotes make each term literal, including FTS operators and quotes.
-            params['match'] = ' AND '.join('"' + term.replace('"', '""') + '"' for term in long_terms)
+            params['match'] = _literal_match(long_terms)
             if field != 'all':
                 params['match'] = f"{field} : ({params['match']})"
             tables += ' JOIN search_fts ON search_fts.rowid=d.id'

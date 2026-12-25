@@ -51,8 +51,11 @@ class ReportDraftRepository(CaseScope):
 
     def draft_count(self, kind):
         with self._session() as con:
-            return con.execute(f'SELECT count(*) FROM case_report_drafts WHERE {_OWNER}',
-                               (*self.owner, kind)).fetchone()[0]
+            return self._draft_count(con, kind)
+
+    def _draft_count(self, con, kind):
+        return con.execute(f'SELECT count(*) FROM case_report_drafts WHERE {_OWNER}',
+                           (*self.owner, kind)).fetchone()[0]
 
     def drafts(self, kind, mode=None, *, limit=10, offset=0) -> list[ReportDraft]:
         check_page(limit, offset)

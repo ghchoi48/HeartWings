@@ -4,15 +4,18 @@ from dataclasses import dataclass
 
 from maeumnarae.core.case_models import HTML_FIELDS, ReportData
 from maeumnarae.core.report_forms import FormData
+from maeumnarae.core.relationship_maps import Ecomap, Genogram, TITLES
 from maeumnarae.core.rich_text import editor_text
 from maeumnarae.services.case_management.closing import CLOSING_FORMS
 from maeumnarae.services.case_management.closing_render import comparison
+from maeumnarae.services.case_management.formulation_diagram import Diagram, diagram_for
+from maeumnarae.services.case_management.relationship_maps import display_copy
 from maeumnarae.services.case_management.report_render import field_html, printable_fields, render_html
 
 SECTIONS = dict(student='학생 기본정보', intake='접수 면접지', formulation='사례개념화보고서',
                 goals='상담 목표 및 평가 기록', journals='회기별 상담 일지', tests='관련 심리검사',
                 charts='상담 성과 그래프', closing='종결보고서', followups='추수 상담 계획')
-TARGETS = {'combined': '사례 종합보고서', **{k: SECTIONS[k] for k in (*HTML_FIELDS, 'goals')}}
+TARGETS = {'combined': '사례 종합보고서', **{k: SECTIONS[k] for k in (*HTML_FIELDS, 'goals')}, **TITLES}
 FORMATS = dict(structured='항목별 서식', legacy_html='기존 자유서식 (HTML)')
 
 
@@ -30,14 +33,20 @@ class CasePrintRequest:
     page_numbers: bool = True
     print_date: bool = True
     page_breaks: bool = False
+    include_diagram: bool = False
+    include_genogram: bool = False
+    include_ecomap: bool = False
 
     def selected(self):
-        if (self.target not in TARGETS or not self.sections or not set(self.sections) <= SECTIONS.keys()
+        if (self.target not in TARGETS or not self.sections or not set(self.sections) <= (SECTIONS.keys() | TITLES.keys())
                 or not set(self.legacy) <= HTML_FIELDS.keys()):
             raise ValueError('출력 대상과 항목을 확인하세요.')
-        if self.target != 'combined':
+        if self.target not in ('combined', 'formulation'):
             return (self.target,)
-        return tuple(key for key in SECTIONS if key in self.sections)
+        maps = tuple(key for key in TITLES if getattr(self, 'include_' + key))
+        if self.target == 'formulation':
+            return ('formulation', *maps)
+        return tuple(key for key in (*SECTIONS, *TITLES) if key in self.sections or key in maps)
 
     @property
     def hide_name(self):
@@ -58,6 +67,15 @@ class Document:
     key: str
     blocks: tuple[Block, ...]
     subtitle: str = ''
+    diagram: Diagram | None = None
+    relationship_map: Genogram | Ecomap | None = None
+
+
+def map_document(key, record, options):
+    if not record or not record.data.nodes:
+        return Document(key, ())
+    data = display_copy(record.data, mask_personal=options.mask_personal, hide_name=options.hide_name)
+    return Document(key, (), relationship_map=data)
 
 
 @dataclass(frozen=True)
@@ -78,7 +96,7 @@ def _hidden(field, options):
         return options.mask_personal or not options.school
     if field.id in ('counselor', 'counselor_name') or label in ('상담자', '상담자명', '상담교사명'):
         return options.mask_personal or not options.counselor
-    return options.mask_personal and (field.id in ('case_title', 'student_number', 'birth_date', 'classroom',
+    return options.mask_personal and (field.id in ('family_members', 'case_title', 'student_number', 'birth_date', 'classroom',
                                                   'grade', 'address', 'contact', 'guardian_contact', 'student_contact')
                                       or label in ('사례명', '학번', '학년', '반', '번호', '생년월일', '주소', '연락처',
                                                    '보호자연락처', '학생연락처', '전화번호'))
@@ -131,4 +149,5 @@ def report_document(key, report, options):
                 blocks.append(Block(field.label, html, 'html', heading))
             heading = ''
     name = data.definition.name
-    return Document(key, tuple(blocks), '' if name.replace(' ', '') == SECTIONS[key] else name)
+    diagram = diagram_for(data) if key == 'formulation' and options.include_diagram else None
+    return Document(key, tuple(blocks), '' if name.replace(' ', '') == SECTIONS[key] else name, diagram)

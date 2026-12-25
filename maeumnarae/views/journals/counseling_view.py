@@ -10,6 +10,7 @@ from maeumnarae.core.dates import KST
 from maeumnarae.core.case_models import CaseSummary, HTML_FIELDS
 from maeumnarae.repositories.journals.case_data_repo import CaseDataRepository
 from maeumnarae.views.journals.case_management.goal_dialog import GoalDialog
+from maeumnarae.views.journals.case_management.relationship_dialog import RelationshipDialog
 from maeumnarae.views.journals.case_management.followup_dialog import FollowupDialog
 from maeumnarae.views.journals.case_management.journal_goals import JournalGoals
 from maeumnarae.views.journals.case_management.template_dialog import TemplateManager
@@ -87,6 +88,7 @@ class CounselingView:
             self.goal_button.set_enabled(enabled)
             self.followup_button.set_enabled(enabled)
             self.case_pdf.set_enabled(enabled)
+            self.relationships.set_enabled(enabled)
         for button in (self.edit_case, self.intake_interview, self.closing_report):
             button.set_enabled(enabled)
 
@@ -188,6 +190,9 @@ class CounselingView:
                         self.edit_case = ui.button('사례 개념화 보고서', icon='description',
                                                    on_click=lambda: self.open_case_editor(self.selected_case)).props('outline')
                         self.edit_case.disable()
+                        self.relationships = ui.button('가계도·생태도', icon='hub',
+                                                       on_click=lambda: self.open_case_tool(RelationshipDialog)).props('outline')
+                        self.relationships.disable()
                         self.goal_button = ui.button('상담 목표', icon='flag', on_click=self.open_goals).props('outline')
                         self.goal_button.disable()
                         self.closing_report = ui.button('종결 보고서', icon='task_alt',

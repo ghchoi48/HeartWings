@@ -213,7 +213,7 @@ class TemplateStorageTests(DatabaseTest):
                 self.assertEqual(original.data, report.data)
 
     def test_v17_open_and_restore_both_partial_formats(self):
-        ddl = tuple(sql for sql in schema.SCHEMA if sql not in schema.TEMPLATE_SCHEMA)
+        ddl = tuple(sql for sql in schema.SCHEMA if sql not in (*schema.TEMPLATE_SCHEMA, *schema.DIAGRAM_SCHEMA))
         old_template = BlankTemplate.from_form(BUILTINS['intake'])
         with patch.multiple(schema, SCHEMA=ddl, SCHEMA_VERSION=17), patch.object(live, 'SCHEMA_VERSION', 17), \
                 patch.multiple(partial_backup, SCHEMA_VERSION=17, COLUMNS=full_columns(17)), \
@@ -247,7 +247,7 @@ class TemplateStorageTests(DatabaseTest):
         self.assertEqual(snapshot(upgraded), before)
 
     def test_v17_keyslot_upgrade_and_rollback(self):
-        ddl = tuple(sql for sql in schema.SCHEMA if sql not in schema.TEMPLATE_SCHEMA)
+        ddl = tuple(sql for sql in schema.SCHEMA if sql not in (*schema.TEMPLATE_SCHEMA, *schema.DIAGRAM_SCHEMA))
         with patch.multiple(schema, SCHEMA=ddl, SCHEMA_VERSION=17), patch.object(live, 'SCHEMA_VERSION', 17):
             old = self.open('rollback')
             seed(old)

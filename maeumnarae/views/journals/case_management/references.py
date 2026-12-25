@@ -32,19 +32,21 @@ def display_text(value, kind):
     return editor_text(render_html(value) if kind == 'form' else editor_html(value, kind))
 
 
-def append_text(control, kind, excerpt):
+def appended_text(previous, kind, excerpt):
     text = excerpt.strip()
     if not text:
-        return
-    previous = control.value or ''
+        return previous
     if kind == 'rich_text':
         lines = '<br>'.join(escape(line) for line in text.splitlines())
-        control.value = previous + f'<div>{lines}</div>'
-    else:
-        if kind == 'text':
-            text = ' '.join(text.splitlines())
-        separator = ' ' if kind == 'text' else '\n'
-        control.value = previous + (separator if previous else '') + text
+        return previous + f'<div>{lines}</div>'
+    if kind == 'text':
+        text = ' '.join(text.splitlines())
+    separator = ' ' if kind == 'text' else '\n'
+    return previous + (separator if previous else '') + text
+
+
+def append_text(control, kind, excerpt):
+    control.value = appended_text(control.value or '', kind, excerpt)
 
 
 class ReferencePanel:

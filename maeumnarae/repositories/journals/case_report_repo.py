@@ -20,12 +20,11 @@ _KEY = 'case_id=? AND kind=? AND format=?'
 
 def _same_document(previous, data):
     # 필드 순서 차이는 무시하되 이전 평면 서식의 False와 0은 구별한다.
-    old = input_values(_read(previous), CaseReportInput)
+    old = previous.model_dump(mode='json', include=set(CaseReportInput.model_fields))
     return json.dumps(old, sort_keys=True, ensure_ascii=False) == json.dumps(data, sort_keys=True, ensure_ascii=False)
 
 
-def _check_update(previous, body):
-    original = _read(previous).data
+def _check_update(original, body):
     if isinstance(original, FormData):
         if body['definition'] != original.definition.model_dump(mode='json'):
             raise ConflictError('작성 당시 서식으로 보고서를 다시 열어 주세요.')
@@ -87,6 +86,17 @@ def archive_html_change(con, student_id, case_id, field, html, *, status=None, r
 
 
 class CaseReportRepository(ReportDraftRepository):
+    def editor_snapshot(self, kind):
+        """같은 읽기 시점의 두 원본과 임시본 건수. 미지원 항목식도 자유서식은 계속 연다."""
+        with self._session() as con:
+            legacy = self.get_in_session(con, kind, 'legacy_html')
+            count = self._draft_count(con, kind)
+            try:
+                current = self.get_in_session(con, kind, 'structured')
+            except ReportReadError as error:
+                return legacy, None, count, str(error)
+            return legacy, current, count, ''
+
     def get(self, kind, mode) -> CaseReport | None:
         with self._session() as con:
             return self.get_in_session(con, kind, mode)
@@ -110,12 +120,14 @@ class CaseReportRepository(ReportDraftRepository):
             raise ConflictError('보고서가 변경되었습니다. 다시 열어 주세요.')
         if value.format == 'legacy_html' and previous['html'] != data['html']:
             raise ValueError('기존 자유서식의 본문이 다릅니다.')
-        if previous and value.format == 'structured':
-            _check_update(previous, data['data'])
+        original = _read(previous) if previous else None
+        if original and value.format == 'structured':
+            _check_update(original.data, data['data'])
         if draft:
             self.finish(con, draft, value.kind, value.format, revision)
-        if not previous or not _same_document(previous, data):
-            _replace(con, key, previous, _content(data), note)
+        if original and _same_document(original, data):
+            return original
+        _replace(con, key, previous, _content(data), note)
         return case_record('case_reports', _current(con, *key))
 
     def delete_structured(self, kind, revision):
@@ -174,8 +186,10 @@ class CaseReportRepository(ReportDraftRepository):
                 raise ConflictError('보고서 또는 사례가 변경되었습니다. 다시 열어 주세요.')
             source = self._version(con, key, number)
             data = input_values(source, CaseReportInput)
-            if previous and _same_document(previous, data):
-                return _read(previous)
+            if previous:
+                original = _read(previous)
+                if _same_document(original, data):
+                    return original
             note = VersionNote(change_reason=f'버전 {number} 복원', counseling_id=source.counseling_id)
             _replace(con, key, previous, _content(data), note)
             if mode == 'legacy_html':

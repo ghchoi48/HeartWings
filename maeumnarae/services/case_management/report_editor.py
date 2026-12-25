@@ -5,7 +5,7 @@ from typing import Literal
 from maeumnarae.core.case_models import CaseReportInput, ReportData, ReportKind, ReportStatus
 from maeumnarae.core.report_forms import FormData, ReportForm
 from maeumnarae.core.rich_text import clean_html
-from maeumnarae.repositories.journals.case_report_repo import CaseReportRepository, ReportReadError
+from maeumnarae.repositories.journals.case_report_repo import CaseReportRepository
 from maeumnarae.services.case_management.report_render import render_html
 
 Mode = Literal['legacy_html', 'structured', 'preview']
@@ -17,19 +17,17 @@ class ReportEditor:
 
     def __init__(self, reports: CaseReportRepository | None, kind: ReportKind, *,
                  form: ReportForm | None = None, linked: dict[str, str] | None = None):
-        self.legacy = (reports.get(kind, 'legacy_html') if reports else
-                       CaseReportInput(kind=kind, format='legacy_html', html='', status='not_started'))
+        if reports:
+            self.legacy, self.original, self.draft_count, self.notice = reports.editor_snapshot(kind)
+        else:
+            self.legacy = CaseReportInput(kind=kind, format='legacy_html', html='', status='not_started')
+            self.original, self.draft_count, self.notice = None, 0, ''
         self._initial_html = clean_html(self.legacy.html)
         self._html = self._initial_html
         self._source = 'legacy_html'
         self.mode: Mode = 'legacy_html'
-        self.notice = ''
-        self.original = None
         self.data = None
-        try:
-            self.original = reports.get(kind, 'structured') if reports else None
-        except ReportReadError as error:
-            self.notice = str(error)
+        if self.notice:
             return
 
         if self.original:

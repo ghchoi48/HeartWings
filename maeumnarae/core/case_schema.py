@@ -1,4 +1,4 @@
-"""v18 사례 자료. 신규 DB와 기존 DB 업그레이드가 같은 DDL을 사용한다."""
+"""v19 사례 자료. 신규 DB와 기존 DB 업그레이드가 같은 DDL을 사용한다."""
 
 _CASE = 'case_id INTEGER NOT NULL REFERENCES counseling_cases(id) ON DELETE CASCADE'
 _KIND = "kind TEXT NOT NULL CHECK(kind IN ('intake','formulation','closing'))"
@@ -42,6 +42,10 @@ def _added_columns(table):
 
 
 CASE_TABLES = {
+    'case_diagrams': f"""
+        {_CASE}, kind TEXT NOT NULL CHECK(kind IN ('genogram','ecomap')),
+        data_json TEXT NOT NULL CHECK(json_valid(data_json) AND json_type(data_json)='object'),
+        {_STAMP}, PRIMARY KEY(case_id,kind)""",
     'case_states': f"""
         case_id INTEGER PRIMARY KEY REFERENCES counseling_cases(id) ON DELETE CASCADE,
         status TEXT CHECK(status IN ('intake','active','paused','closed','follow_up')),
@@ -106,7 +110,7 @@ def migrate_case_states(connection):
 def _guards():
     # 복원과 직접 SQL도 동일한 소유 관계를 지켜야 한다.
     for table in CASE_TABLES:
-        if table not in ('case_templates', 'case_consultations'):
+        if table not in ('case_templates', 'case_consultations', 'case_diagrams'):
             yield owner_guard(table)
     for event in ('INSERT', 'UPDATE'):
         for table in ('case_goal_reviews', 'case_followups', 'case_evidence'):
@@ -197,8 +201,13 @@ TEMPLATE_SCHEMA = (
     'CREATE UNIQUE INDEX case_template_default ON case_templates(kind) WHERE is_default=1',
 )
 
+DIAGRAM_SCHEMA = (
+    f"CREATE TABLE case_diagrams ({CASE_TABLES['case_diagrams']})",
+    owner_guard('case_diagrams'),
+)
+
 CASE_SCHEMA = (
-    *(f'CREATE TABLE {table} ({columns})' for table, columns in CASE_TABLES.items() if table != 'case_consultations'),
+    *(f'CREATE TABLE {table} ({columns})' for table, columns in CASE_TABLES.items() if table not in ('case_consultations', 'case_diagrams')),
     *CONSULTATION_SCHEMA,
     *FOLLOWUP_SCHEMA,
     'CREATE INDEX case_goals_position ON case_goals(case_id,position)',
@@ -211,6 +220,7 @@ CASE_SCHEMA = (
     *_guards(),
     *REPORT_SCHEMA,
     *TEMPLATE_SCHEMA,
+    *DIAGRAM_SCHEMA,
     _PROTECT_REVIEWS,
     """CREATE TRIGGER case_linked_journal BEFORE UPDATE OF case_id,student_id ON counseling
         WHEN (OLD.case_id IS NOT NEW.case_id OR OLD.student_id IS NOT NEW.student_id) AND (

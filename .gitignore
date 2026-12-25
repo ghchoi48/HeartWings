@@ -18,6 +18,9 @@
 # Version the key-management design and session handoff documents.
 !/docs/
 /docs/*
+!/docs/case-management/
+/docs/case-management/*
+!/docs/case-management/*.md
 !/docs/security/
 /docs/security/*
 !/docs/security/keyslots/
@@ -56,6 +59,10 @@
 !/tests/test_report_history.py
 !/tests/test_case_templates.py
 !/tests/test_case_pdf.py
+!/tests/test_formulation_diagram.py
+!/tests/test_relationship_maps.py
+!/tests/test_report_ai.py
+!/tests/test_case_integration.py
 !/tests/test_global_search.py
 !/tests/test_home_dashboard.py
 !/tests/test_roster_workspace.py
@@ -86,6 +93,7 @@
 !/scripts/check_wiki.py
 !/scripts/check_keyslot_ui.py
 !/scripts/measure_keyslots.py
+!/scripts/measure_cases.py
 # Local data and generated files are excluded even inside allowed folders.
 __pycache__/
 *.py[cod]

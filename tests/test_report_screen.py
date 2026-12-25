@@ -444,9 +444,9 @@ class ScreenTests(DatabaseTest):
             for key, (_, items) in APPROACHES.items():
                 fields['approach'].value = key
                 self.assertEqual({k for k, g in view.groups.items() if g.visible},
-                                 {'approach', 'facts', 'interpretation', 'hypotheses', *(i[0] for i in items)})
+                                 {'approach', 'confirmed', 'facts', 'interpretation', 'hypotheses', *(i[0] for i in items)})
                 self.assertEqual(screen.targets().keys(), {
-                    'facts', 'interpretation', *(i[0] for i in items if i[0] not in ('core_beliefs', 'defenses'))})
+                    'confirmed', 'facts', 'interpretation', *(i[0] for i in items if i[0] not in ('core_beliefs', 'defenses'))})
                 fields[items[0][0]].value = f'본문{key}'
             self.assertFalse(screen.outline.buttons['goals'][0].visible)
             screen.toggle_preview()
@@ -469,6 +469,33 @@ class ScreenTests(DatabaseTest):
             self.assertIn('관찰한 사실', reopened.editor.preview())
             self.assertIn('해석한 내용', reopened.editor.preview())
             self.assertNotIn('본문free', reopened.editor.preview())
+        self.exercise(check)
+
+    def test_diagram_reads_live_form_and_preview_without_changing_editor(self):
+        async def check():
+            screen = self.screen('formulation')
+            self.assertFalse(screen.diagram_button.visible)
+            screen.switch('structured')
+            fields = screen.body.content.controls
+            self.assertTrue(screen.diagram_button.visible)
+            with patch('maeumnarae.views.journals.case_management.report_dialog.show_diagram') as show:
+                screen.open_diagram()
+                show.assert_not_called()
+                fields['approach'].value = 'five_p'
+                fields['current'].value = '저장 전'
+                original = screen.editor.data
+                screen.open_diagram()
+                self.assertIs(screen.editor.data, original)
+                self.assertTrue(screen.body.pending())
+                self.assertEqual(show.call_args.args[0].rows[0][0].text, '저장 전')
+                screen.toggle_preview()
+                screen.open_diagram()
+                self.assertEqual(show.call_count, 2)
+                self.assertEqual(show.call_args.args[0].rows[0][0].text, '저장 전')
+                screen.toggle_preview()
+                screen.body.content.controls['approach'].value = 'free'
+                self.assertFalse(screen.diagram_button.visible)
+                self.assertIsNone(self.reports.get('formulation', 'structured'))
         self.exercise(check)
 
     def test_hypothesis_sources_dates_reopen_and_changes(self):

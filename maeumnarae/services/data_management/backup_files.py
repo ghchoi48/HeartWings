@@ -19,7 +19,7 @@ from maeumnarae.services.data_management.backup_catalog import (
     backup_path, build_backup_metadata, storage_error, write_json, database_id, record_status,
 )
 from maeumnarae.services.data_management import partial_backup as partial
-from maeumnarae.services.data_management.partial_backup_files import stream_data, create_partial_file
+from maeumnarae.services.data_management.partial_backup_files import create_partial_file
 from maeumnarae.services.data_management import independent_backup, restore_staging
 from maeumnarae.services.data_management.restore_source import open_source
 
@@ -27,13 +27,13 @@ CASE_LABELS = {
     'case_states': '사례 상태', 'case_reports': '보고서 정보', 'case_report_versions': '보고서 이력',
     'case_report_drafts': '보고서 임시본', 'case_goals': '상담 목표', 'case_goal_reviews': '목표 평가',
     'case_followups': '추수 계획', 'case_evidence': '근거 연결', 'case_templates': '사례 서식',
-    'case_consultations': '사례별 자문 연결',
+    'case_consultations': '사례별 자문 연결', 'case_diagrams': '가계도·생태도',
 }
 
 DESCRIPTIONS = {
-    'full': '사용자 개인 데이터·서식·명부·사례(초안·이력 포함)·상담 기록·첨부파일·녹음·학교 정보를 모두 교체합니다. 테마·글꼴은 유지됩니다.',
+    'full': '사용자 개인 데이터·서식·명부·사례(초안·이력·도식 포함)·상담 기록·첨부파일·녹음·학교 정보를 모두 교체합니다. 테마·글꼴은 유지됩니다.',
     'personal': '사례 서식·일지 PDF 서식·위젯·할 일·NEIS 인증키·Google 연결·사용자 캘린더·상담교사 이름을 교체합니다. 상담 데이터·학교 정보는 유지됩니다.',
-    'counseling_school': '명부·사례(초안·이력 포함)·상담 기록·첨부파일·녹음·학교 정보를 교체합니다. 사례 서식·일지 PDF 서식·상담교사 이름·NEIS 인증키·위젯·Google 연결·사용자 캘린더는 유지됩니다.',
+    'counseling_school': '명부·사례(초안·이력·도식 포함)·상담 기록·첨부파일·녹음·학교 정보를 교체합니다. 사례 서식·일지 PDF 서식·상담교사 이름·NEIS 인증키·위젯·Google 연결·사용자 캘린더는 유지됩니다.',
 }
 
 
@@ -211,15 +211,7 @@ def apply_restore(database, prepared: PreparedRestore, *, operation=None, curren
                     or prepared.revision != database.shared_write_revision):
                 raise DatabaseError('검사한 파일이 변경되었습니다. 다시 확인해 주세요.')
             operation.step('데이터를 교체하는 동안에는 취소할 수 없습니다. 잠시 기다려 주세요.', cancelable=False)
-            if prepared.kind == 'full':
-                restore_staging.publish_full(database, prepared, new_password)
-            else:
-                with prepared.candidate.session() as source, database.session(write=True) as target:
-                    partial._check_schema(target)
-                    partial._apply(target, stream_data(source, prepared.kind), prepared.kind)
-                    if prepared.kind == 'counseling_school':
-                        partial._copy_audio(source, target)
-                    live._integrity(target)
+            restore_staging.publish(database, prepared, new_password)
             database._invalidate_sessions()
             return recovery
     except Exception as error:

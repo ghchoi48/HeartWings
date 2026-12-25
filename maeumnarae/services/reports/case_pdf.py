@@ -11,7 +11,11 @@ from reportlab.lib.units import mm
 from reportlab.platypus import BaseDocTemplate, Flowable, Frame, PageBreak, PageTemplate, Paragraph, Spacer
 
 from maeumnarae.core.dates import KST
+from maeumnarae.core.relationship_maps import TITLES
 from maeumnarae.services.case_management.closing_render import graph_rows
+from maeumnarae.services.case_management.formulation_diagram import NOTE
+from maeumnarae.services.reports.formulation_diagram import diagram_rows
+from maeumnarae.services.reports.relationship_maps import map_flowables
 from maeumnarae.services.reports.case_print_models import CaseSnapshot, SECTIONS, TARGETS
 from maeumnarae.services.reports.journal_pdf import WIDTH, paragraph, register_fonts, rich_blocks, table
 
@@ -174,10 +178,21 @@ def build_case_pdf(snapshot: CaseSnapshot, *, cancelled=None) -> bytes:
     for index, document in enumerate(snapshot.documents):
         if index and options.page_breaks:
             story.append(PageBreak())
-        if options.target == 'combined':
+        if document.key in TITLES:
+            if document.key not in options.selected():
+                continue
+            if document.key != options.target:
+                story.append(_heading(TITLES[document.key], 15, TEAL))
+            if document.relationship_map:
+                story.extend(map_flowables(document.relationship_map, mask, check))
+        elif options.target == 'combined':
             story.append(_heading(SECTIONS[document.key], 15, TEAL))
         if document.subtitle:
             story.append(paragraph(mask(document.subtitle), textColor=GRAY, keepWithNext=True))
+        if options.include_diagram and document.diagram:
+            story.append(_heading('사례개념화 도식 · ' + document.diagram.title, 13, TEAL))
+            story.append(paragraph(NOTE, textColor=GRAY, keepWithNext=True))
+            story.extend(diagram_rows(document.diagram, mask, check))
         for block in document.blocks:
             check()
             if block.section:

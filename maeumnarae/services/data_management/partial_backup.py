@@ -78,7 +78,8 @@ def _tables(kind):
 def _missing_case_tables(kind, version):
     """해당 버전에 없었던 표만 빈 상태로 복원한다."""
     selected = set(CASE_TABLES) if kind == 'full' else _tables(kind).intersection(CASE_TABLES)
-    return {name for name in selected if version < (15 if name == 'case_consultations' else 12)}
+    introduced = {'case_consultations': 15, 'case_diagrams': 19}
+    return {name for name in selected if version < introduced.get(name, 12)}
 
 
 def _columns(table, kind):

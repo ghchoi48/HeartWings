@@ -56,7 +56,7 @@ def report_items(data):
             yield field.id, f'{data.definition.name} · {section.title} · {field.label}', text
 
 
-def _title(source, moment, label):
+def reference_title(source, moment, label):
     if source in ('journal', 'action'):
         moment = datetime.fromisoformat(moment).astimezone(KST).strftime('%Y.%m.%d %H:%M')
     return f'{moment} · {label}' if source != 'goal' and moment else label
@@ -81,6 +81,9 @@ _SOURCES = {
 
 
 class CaseReferenceRepository(CaseReportRepository):
+    def _source(self, source):
+        return _SOURCES[source]
+
     def page(self, category, *, limit=10, offset=0) -> list[Reference]:
         check_page(limit, offset)
         with self._session() as con:
@@ -92,25 +95,25 @@ class CaseReferenceRepository(CaseReportRepository):
                 return items[offset:offset + limit]
             parts = []
             for source in (('action', 'plan') if category == 'followup' else (category,)):
-                table, where, date, title, _ = _SOURCES[source]
+                table, where, date, title, _ = self._source(source)
                 parts.append(f"""SELECT '{source}' AS source,id,created_at,{date} AS moment,{title} AS label
                                  FROM {table} WHERE {where}""")
             rows = con.execute(' UNION ALL '.join(parts) + ' ORDER BY moment DESC,id DESC,source LIMIT :n OFFSET :o',
                                dict(case=self.case_id, student=self.student_id, n=limit, o=offset))
-            return [Reference(source, key, _title(source, moment, label), created)
+            return [Reference(source, key, reference_title(source, moment, label), created)
                     for source, key, created, moment, label in rows]
 
     def connect_test(self, item, generation):
         """검사 목록에서 명시적으로 선택한 대상만 한 번 연결한다."""
         if item.source != 'unlinked_test':
             raise ValueError
-        table, where, moment, title, _ = _SOURCES[item.source]
+        table, where, moment, title, _ = self._source(item.source)
         with self._session(write=True) as con:
             row = con.execute(f"""SELECT {moment},{title} FROM {table}
                 WHERE {where} AND id=:key AND created_at=:created""",
                 dict(case=self.case_id, student=self.student_id, key=item.key, created=item.created)).fetchone()
             if (self.database.session_generation != generation or not row
-                    or _title(item.source, *row) != item.title):
+                    or reference_title(item.source, *row) != item.title):
                 raise NotFoundError('검사 목록을 다시 확인하세요.')
             info = stamp(con)
             insert(con, 'case_evidence', dict(case_id=self.case_id, test_id=item.key,
@@ -150,14 +153,14 @@ class CaseReferenceRepository(CaseReportRepository):
                     # 숨겨졌거나 비워진 항목의 이전 값은 표시하지 않는다.
                     return Snapshot(item, '', 'text', _digest(report.revision, None))
         else:
-            table, where, date, title, content = _SOURCES[item.source]
+            table, where, date, title, content = self._source(item.source)
             if not content:
                 raise ValueError
             row = con.execute(f"""SELECT {content},{date},{title},updated_at FROM {table}
                 WHERE {where} AND id=:key AND created_at=:created""",
                 dict(case=self.case_id, student=self.student_id, key=item.key, created=item.created)).fetchone()
             if row:
-                label = _title(item.source, row[2], row[3])
+                label = reference_title(item.source, row[2], row[3])
                 if item.source == 'goal':
                     text = self._goal_history(con, item.key).report_text()
                     return Snapshot(replace(item, title=label), text, 'text', _digest(*row, text))

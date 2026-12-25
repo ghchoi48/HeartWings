@@ -101,7 +101,7 @@ class DatabaseTest(TestCase):
 def old_goal_schema(version):
     ddl = []
     for sql in schema.SCHEMA:
-        if sql in (*schema.CONSULTATION_SCHEMA, *schema.FOLLOWUP_SCHEMA, *schema.REPORT_SCHEMA, *schema.TEMPLATE_SCHEMA) or sql.startswith('CREATE TRIGGER case_goal_keep_reviews '):
+        if sql in (*schema.CONSULTATION_SCHEMA, *schema.FOLLOWUP_SCHEMA, *schema.REPORT_SCHEMA, *schema.TEMPLATE_SCHEMA, *schema.DIAGRAM_SCHEMA) or sql.startswith('CREATE TRIGGER case_goal_keep_reviews '):
             continue
         if sql.startswith('CREATE TABLE case_goals '):
             sql = sql[:sql.index('desired_change TEXT')] + 'UNIQUE(case_id,id))'
@@ -125,7 +125,7 @@ def seed_old_goal(db):
 class MigrationTests(DatabaseTest):
     def test_upgrade_v14_and_restore_without_consultation_links(self):
         from maeumnarae.services.data_management import partial_backup_files
-        ddl = tuple(sql for sql in schema.SCHEMA if sql not in (*schema.CONSULTATION_SCHEMA, *schema.FOLLOWUP_SCHEMA, *schema.REPORT_SCHEMA, *schema.TEMPLATE_SCHEMA))
+        ddl = tuple(sql for sql in schema.SCHEMA if sql not in (*schema.CONSULTATION_SCHEMA, *schema.FOLLOWUP_SCHEMA, *schema.REPORT_SCHEMA, *schema.TEMPLATE_SCHEMA, *schema.DIAGRAM_SCHEMA))
         with patch.multiple(schema, SCHEMA=ddl, SCHEMA_VERSION=14), patch.object(live, 'SCHEMA_VERSION', 14), \
                 patch.multiple(partial_backup, SCHEMA_VERSION=14, COLUMNS=full_columns(14)), \
                 patch.object(partial_backup_files, 'SCHEMA_VERSION', 14):
@@ -160,8 +160,8 @@ class MigrationTests(DatabaseTest):
             seed(db)
             case = CaseRepository(db).list(1)[0]
             CaseDataRepository(db, case).save_state(CaseStateInput(status='active', status_changed_on='2026-01-01'))
-            before = snapshot(db, (*LEGACY_TABLES, *(CASE_TABLES.keys() - {'case_consultations'})))
-            before['case_consultations'] = []
+            before = snapshot(db, (*LEGACY_TABLES, *(CASE_TABLES.keys() - {'case_consultations', 'case_diagrams'})))
+            before.update(case_consultations=[], case_diagrams=[])
             db.lock()
         db = self.open(create=False)
         self.integrity(db)

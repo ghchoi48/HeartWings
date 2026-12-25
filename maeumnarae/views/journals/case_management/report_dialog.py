@@ -4,20 +4,26 @@ from nicegui import run, ui
 
 from maeumnarae.core.case_models import ReportData, VersionNote
 from maeumnarae.core.database import ConflictError, DatabaseError
-from maeumnarae.core.report_forms import FormData
+from maeumnarae.core.report_forms import MAX_TEXT, FormData
 from maeumnarae.repositories.journals.case_report_repo import CaseReportRepository, CaseTemplateRepository
 from maeumnarae.repositories.journals.closing_repo import ClosingRepository
 from maeumnarae.repositories.journals.report_draft_repo import ReportDraftRepository
 from maeumnarae.services.case_management.closing import CLOSING_FORMS, COUNTS
-from maeumnarae.services.case_management.formulation import FORMULATION
+from maeumnarae.services.case_management.formulation import FORMULATION_FORMS
+from maeumnarae.services.case_management.formulation_diagram import LAYOUTS, diagram_for
 from maeumnarae.services.case_management.intake import detail_ids, student_summary
+from maeumnarae.services.case_management.report_ai import REPORTS as NAMES
 from maeumnarae.services.case_management.report_editor import ReportEditor
 from maeumnarae.services.case_management.templates import BUILTINS
+from maeumnarae.services.language_models import INSTALL_NOTICE, installed_models, selected_model
 from maeumnarae.views.journals.case_management.template_dialog import TemplateManager
 from maeumnarae.views.journals.case_management.closing_tools import ClosingTools
 from maeumnarae.views.journals.case_management.followup_dialog import FollowupDialog
+from maeumnarae.views.journals.case_management.formulation_diagram import show_diagram
 from maeumnarae.views.journals.case_management.hypotheses import Hypotheses
 from maeumnarae.views.journals.case_management.references import ReferencePanel
+from maeumnarae.views.journals.case_management.relationship_dialog import RelationshipDialog
+from maeumnarae.views.journals.case_management.report_ai import ReportAI
 from maeumnarae.views.journals.case_management.report_fields import ReportContent, ReportFields
 from maeumnarae.views.journals.case_management.report_autosave import ReportAutosave
 from maeumnarae.views.journals.case_management.report_history import ReportHistory
@@ -25,7 +31,6 @@ from maeumnarae.views.journals.case_management.report_layout import CSS, Outline
 from maeumnarae.views.journals.case_progress import DOCUMENTS
 from maeumnarae.views.shared.confirm_dialog import confirm_discard
 
-NAMES = {'intake': '접수 면접', 'formulation': '사례 개념화 보고서', 'closing': '종결 보고서'}
 MODES = {'legacy_html': '자유서식', 'structured': '항목별'}
 
 
@@ -42,8 +47,8 @@ def open_document(database, case, kind, student):
         except ValueError:
             editor.data, _ = new_document(database, case, BUILTINS[kind], student)
             editor.notice = '기본 지정을 확인할 수 없어 기본 제공 서식을 열었습니다.'
-    drafts = reports or ReportDraftRepository(database, None, student=student)
-    editor.draft_count = drafts.draft_count(kind)
+    if not reports:
+        editor.draft_count = ReportDraftRepository(database, None, student=student).draft_count(kind)
     return editor
 
 
@@ -70,9 +75,11 @@ class ReportDialog:
         self.generation = cases.database.session_generation
         self.saved_case = None
         self.saved_source = None
-        self.followups_changed = self.managing_followups = False
+        self.followups_changed = self.managing_followups = self.managing_maps = False
         self.conflict = False
         self.saving = self.confirming = False
+        self.ai_open = False
+        self.ai_changes = []
         self.baseline = {'legacy_html': editor.html, 'structured': editor.data}
         self.status = {'legacy_html': editor.legacy.status,
                        'structured': editor.original.status if editor.original else 'not_started'}
@@ -148,6 +155,16 @@ class ReportDialog:
             self.mode_bar = ui.row().classes('gap-1 items-center')
             self.mode_buttons()
             ui.button('서식 관리', icon='tune', on_click=self.templates).props('dense flat')
+            self.ai_button = ui.button('로컬 AI 초안', icon='auto_awesome', on_click=self.open_ai).props('flat dense')
+            self.ai_button.tooltip('사례를 저장한 후 작성할 항목과 참고할 자료를 직접 선택합니다.')
+            self.undo_ai_button = ui.button('AI 적용 취소', icon='undo', on_click=self.undo_ai).props('flat dense')
+            if self.kind == 'formulation':
+                self.diagram_button = ui.button('도식 보기', icon='account_tree', on_click=self.open_diagram).props(
+                    'flat dense')
+            if self.kind in ('intake', 'formulation'):
+                self.maps_button = ui.button('가계도·생태도', icon='hub', on_click=self.open_maps).props('flat dense')
+                self.maps_button.set_enabled(self.case is not None)
+                self.maps_button.tooltip('사례를 먼저 저장한 후 두 보고서에서 같은 도식을 편집할 수 있습니다.')
             self.state = ui.label().classes('text-sm text-slate-600').props('role=status')
             self.autosave = ReportAutosave(self)
             self.history = ReportHistory(self, MODES)
@@ -161,7 +178,7 @@ class ReportDialog:
     def configure_form(self):
         data = self.editor.data
         form = data.definition if isinstance(data, FormData) else None
-        self.formulation = form == FORMULATION
+        self.formulation = form in FORMULATION_FORMS
         self.closing = form in CLOSING_FORMS
         self.has_hypotheses = bool(form and form.kind == 'formulation'
                                    and any(f.type == 'hypotheses' for f in form.fields()))
@@ -226,6 +243,75 @@ class ReportDialog:
         self.references.hypotheses = self.hypotheses if self.has_hypotheses else None
         self.references.home()
 
+    def apply_ai(self, values):
+        targets = self.targets()
+        if self.editor.mode == 'structured':
+            self.editor.data.updated({**self.body.content.changes(), **values})
+        elif len(values['body']) > MAX_TEXT:
+            raise ValueError
+        batch = {key: (targets[key][1], targets[key][1].value, value) for key, value in values.items()}
+        for control, _, value in batch.values():
+            control.value = value
+        self.ai_changes.append(batch)
+        del self.ai_changes[:-10]
+        self.refresh()
+
+    def undo_ai(self):
+        if not self.live() or self.saving or self.confirming or self.ai_open or not self.ai_changes:
+            return
+        targets = self.targets()
+        batch = self.ai_changes[-1]
+        if any(key not in targets or targets[key][1] is not control or control.value != after
+               for key, (control, _, after) in batch.items()):
+            ui.notify('적용 후 수정했거나 편집 화면이 바뀌어 내용을 유지했습니다.', type='warning')
+            return
+        self.ai_changes.pop()
+        for control, before, _ in batch.values():
+            control.value = before
+        self.refresh()
+
+    async def open_ai(self):
+        if not self.live() or not self.case or self.saving or self.confirming or self.ai_open or not self.targets():
+            return
+        self.ai_open = True
+        try:
+            try:
+                ready = await run.io_bound(lambda: installed_models().get(selected_model(), False))
+            except OSError:
+                ready = False
+            if not self.live() or not self.targets():
+                return
+            if not ready:
+                ui.notify(INSTALL_NOTICE, type='warning')
+                return
+            with self.card:
+                screen = ReportAI(self)
+            try:
+                screen.dialog.open()
+                await screen.page()
+                await screen.dialog.submitted.wait()
+            finally:
+                screen.close()
+                if not screen.dialog.is_deleted:
+                    screen.dialog.delete()
+        finally:
+            self.ai_open = False
+
+    async def open_maps(self):
+        if not self.live() or not self.case or self.saving or self.confirming or self.managing_maps:
+            return
+        self.managing_maps = True
+        with self.card:
+            screen = RelationshipDialog(self.cases.database, self.case, self.live)
+        try:
+            await screen.load()
+            if self.live():
+                await screen.dialog
+        finally:
+            self.managing_maps = False
+            if not screen.dialog.is_deleted:
+                screen.dialog.delete()
+
     async def open_followups(self):
         if not self.live() or not self.case or self.managing_followups or self.saving or self.confirming:
             return
@@ -279,8 +365,20 @@ class ReportDialog:
         self.card.props.set_bool('data-unsaved', bool(dirty))
         self.history.keep.set_visibility(bool(dirty))
         self.progress.text = DOCUMENTS.get(self.progress_for(self.editor.source), '미지정')
+        if self.kind == 'formulation':
+            supported = self.formulation and self.editor.source == 'structured'
+            if supported:
+                view = self.body.content
+                approach = (view.controls['approach'].value if isinstance(view, ReportFields)
+                            else self.editor.data.values.get('approach'))
+                supported = approach in LAYOUTS
+            self.diagram_button.set_visibility(supported)
         self.outline.refresh()
         self.references.refresh_targets()
+        if self.ai_changes and any(c.is_deleted for c, _, _ in self.ai_changes[-1].values()):
+            self.ai_changes.clear()
+        self.undo_ai_button.set_visibility(bool(self.ai_changes))
+        self.ai_button.set_enabled(self.case is not None and bool(self.targets()))
 
     def show_mode(self, *, rebuild=True):
         mode = self.editor.mode
@@ -318,6 +416,21 @@ class ReportDialog:
                 if self.has_hypotheses and any(row.links for row in self.hypotheses().values()):
                     ui.timer(0.1, self.references.check_links, once=True)
         self.refresh()
+
+    def open_diagram(self):
+        if not self.live() or self.saving or self.confirming or self.editor.source != 'structured':
+            return
+        try:
+            data = self.body.snapshot('structured', None).data
+        except ValueError:
+            self.error.text = '입력 형식과 길이를 확인해 주세요. 작성한 내용은 유지됩니다.'
+            return
+        diagram = diagram_for(data)
+        if diagram:
+            with self.card:
+                show_diagram(diagram, self.live)
+        else:
+            ui.notify('도식에 표시할 내용을 먼저 작성해 주세요.')
 
     def toggle_preview(self):
         self.switch(self.editor.source if self.editor.mode == 'preview' else 'preview')
@@ -476,6 +589,8 @@ class ReportDialog:
                 self.heading.text = NAMES[self.kind]
                 if self.kind == 'closing':
                     self.followup_button.enable()
+                if self.kind in ('intake', 'formulation'):
+                    self.maps_button.enable()
                 if self.on_created:
                     self.on_created(saved)
                 self.references.reset(self.cases.database, saved)
