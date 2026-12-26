@@ -97,79 +97,75 @@ class DatabaseTest(TestCase):
             self.assertFalse(con.execute('PRAGMA foreign_key_check').fetchall())
             self.assertTrue(set(CASE_TABLES) <= partial_backup._check_schema(con))
 
+    def upgraded_v11(self):
+        db, before = self.v11()
+        db.initialize()
+        self.integrity(db)
+        self.assertEqual(snapshot(db), before)
+        return db
 
-def old_goal_schema(version):
-    ddl = []
-    for sql in schema.SCHEMA:
-        if sql in (*schema.CONSULTATION_SCHEMA, *schema.FOLLOWUP_SCHEMA, *schema.REPORT_SCHEMA, *schema.TEMPLATE_SCHEMA, *schema.DIAGRAM_SCHEMA) or sql.startswith('CREATE TRIGGER case_goal_keep_reviews '):
-            continue
-        if sql.startswith('CREATE TABLE case_goals '):
-            sql = sql[:sql.index('desired_change TEXT')] + 'UNIQUE(case_id,id))'
-            sql = sql.replace("'planned','active','achieved','paused','revised','ended'", "'active','ended'")
-        if sql.startswith('CREATE TABLE case_goal_reviews '):
-            sql = sql[:sql.index('evaluator TEXT')] + sql[sql.index('FOREIGN KEY(case_id,goal_id)'):]
-        if version == 12:
-            sql = sql.replace("'active','paused','closed'", "'active','closed'")
-        ddl.append(sql)
-    return tuple(ddl)
-
-
-def seed_old_goal(db):
-    with db.session(write=True) as con:
-        con.execute("""INSERT INTO case_goals SELECT 1,id,0,'현재 목표','관찰','','','회','active',2,
-                    created_at,updated_at,author FROM counseling_cases WHERE id=1""")
-        con.execute("""INSERT INTO case_goal_reviews SELECT 1,1,1,1,'2026-01-02',0,'기록',
-                    '{"goal":"옛 목표","scale":"회"}',1,created_at,updated_at,author FROM case_goals""")
+    def check_local_backups(self, source, target, kind, tables):
+        """이관 후 기록한 자료를 전체와 부분 형식 2·3에서 같은 열 순서로 복원한다."""
+        before = snapshot(source, tables)
+        packed = self.root / 'partial.db'
+        packed.write_bytes(partial_backup.create_partial_backup(source, kind))
+        paths = (files.create_local_backup(source), packed, files.create_local_backup(source, kind=kind))
+        for scope, path in zip(('full', kind, kind), paths):
+            with self.subTest(path=path.name):
+                plan = files.prepare_restore(target, path, PASSWORD, expected_kind=scope)
+                try:
+                    self.assertEqual(plan.summary['schema_version'], 12)
+                    self.integrity(plan.candidate)
+                    self.assertEqual(snapshot(plan.candidate, tables), before)
+                finally:
+                    plan.close()
 
 
 class MigrationTests(DatabaseTest):
-    def test_upgrade_v14_and_restore_without_consultation_links(self):
-        from maeumnarae.services.data_management import partial_backup_files
-        ddl = tuple(sql for sql in schema.SCHEMA if sql not in (*schema.CONSULTATION_SCHEMA, *schema.FOLLOWUP_SCHEMA, *schema.REPORT_SCHEMA, *schema.TEMPLATE_SCHEMA, *schema.DIAGRAM_SCHEMA))
-        with patch.multiple(schema, SCHEMA=ddl, SCHEMA_VERSION=14), patch.object(live, 'SCHEMA_VERSION', 14), \
-                patch.multiple(partial_backup, SCHEMA_VERSION=14, COLUMNS=full_columns(14)), \
-                patch.object(partial_backup_files, 'SCHEMA_VERSION', 14):
-            old = self.open('old', legacy=True)
-            seed(old)
-            seed_consultation(old)
-            before = snapshot(old, (*LEGACY_TABLES, 'consultations'))
-            path = files.create_local_backup(old, kind='counseling_school')
-            old.lock()
-        target = self.open()
-        seed(target)
-        seed_consultation(target)
-        linked = ClosingRepository(target, CaseRepository(target).summaries(1)[-1])
-        linked.change_consultation(linked.consultations()[0])
-        for kind, source in [('full', old.path), ('counseling_school', path)]:
-            plan = files.prepare_restore(target, source, PASSWORD, expected_kind=kind)
-            try:
-                self.assertIn('사례별 자문 연결 1건', plan.summary['description'])
-                self.integrity(plan.candidate)
-                self.assertEqual(snapshot(plan.candidate, before), before)
-                self.assertEqual(snapshot(plan.candidate, ['case_consultations']), {'case_consultations': []})
-            finally:
-                plan.close()
-        db = self.open('old', create=False, legacy=True)
-        self.integrity(db)
-        self.assertEqual(snapshot(db, before), before)
+    def test_v11_and_fresh_database_share_one_case_schema(self):
+        self.assertEqual(schema.SCHEMA_VERSION, 12)
+        self.assertEqual(schema.BACKUP_SCHEMA_VERSIONS, (9, 10, 11, 12))
+        self.assertEqual(set(full_columns(12)) - set(full_columns(11)), set(files.CASE_LABELS))
+        self.assertEqual(len(CASE_TABLES), 11)
+        self.assertEqual(sum(sql.startswith('CREATE TABLE ') for sql in CASE_SCHEMA), len(CASE_TABLES))
+        self.assertTrue(all(sql.startswith('CREATE ') for sql in CASE_SCHEMA))
+        fresh = self.open(legacy=True)
+        upgraded = self.upgraded_v11()
+        query = 'SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name'
+        with fresh.session() as left, upgraded.session() as right:
+            self.assertEqual(list(map(tuple, left.execute(query))), list(map(tuple, right.execute(query))))
 
-    def test_upgrade_v12_states(self):
-        ddl = old_goal_schema(12)
-        with patch.multiple(schema, SCHEMA=ddl, SCHEMA_VERSION=12), patch.object(live, 'SCHEMA_VERSION', 12):
-            db = self.open()
-            seed(db)
-            case = CaseRepository(db).list(1)[0]
-            CaseDataRepository(db, case).save_state(CaseStateInput(status='active', status_changed_on='2026-01-01'))
-            before = snapshot(db, (*LEGACY_TABLES, *(CASE_TABLES.keys() - {'case_consultations', 'case_diagrams'})))
-            before.update(case_consultations=[], case_diagrams=[])
-            db.lock()
-        db = self.open(create=False)
-        self.integrity(db)
-        self.assertEqual(snapshot(db, (*LEGACY_TABLES, *CASE_TABLES)), before)
-        CaseDataRepository(db, case).save_state(CaseStateInput(status='paused', status_changed_on='2026-01-02'),
-                                                revision=1)
-        with self.assertRaises(DatabaseError), db.session(write=True) as con:
-            con.execute('UPDATE case_states SET case_id=1')
+    def test_incomplete_v12_cannot_be_opened_as_current(self):
+        for legacy in (True, False):
+            name = f'incomplete-{legacy}'
+            with self.subTest(legacy=legacy):
+                db = self.open(name, legacy=legacy)
+                seed(db)
+                before = snapshot(db)
+                with db.session(write=True) as con:
+                    con.execute('DROP TABLE case_consultations')
+                    con.execute('DROP TABLE case_diagrams')
+                with self.assertRaises(DatabaseError):
+                    db.initialize()
+                self.assertEqual(snapshot(db), before)
+                db.lock()
+                with self.assertRaises(DatabaseError):
+                    self.open(name, legacy=legacy, create=False)
+
+    def test_v11_keyslot_rollback_and_retry(self):
+        db, before = self.v11(legacy=False)
+        binding = db._binding
+        with patch.object(schema, 'CASE_SCHEMA', (*CASE_SCHEMA, CASE_SCHEMA[-1])):
+            with self.assertRaises(DatabaseError):
+                db.initialize()
+        with patch.object(schema, 'SCHEMA_VERSION', 11), db.session() as con:
+            self.assertEqual(con.execute('PRAGMA user_version').fetchone()[0], 11)
+            self.assertFalse(set(CASE_TABLES).intersection(r[0] for r in con.execute('SELECT name FROM sqlite_master')))
+        db.lock()
+        upgraded = self.open('v11', create=False)
+        self.assertEqual(upgraded._binding, binding)
+        self.assertEqual(snapshot(upgraded), before)
+        self.integrity(upgraded)
 
     def test_preserve_cases_and_links(self):
         db = self.open()
@@ -858,35 +854,15 @@ class BackupTests(DatabaseTest):
         self.assertEqual(checked['summary']['counts']['상담 목표'], 1)
         self.assertNotIn('summary', last_recovery_check(restored))
 
-    def test_v12_full_and_partial_preserve_status(self):
-        from maeumnarae.services.data_management import partial_backup_files
-
-        ddl = old_goal_schema(12)
-        with patch.multiple(schema, SCHEMA=ddl, SCHEMA_VERSION=12), patch.object(live, 'SCHEMA_VERSION', 12), \
-                patch.multiple(partial_backup, SCHEMA_VERSION=12, COLUMNS=full_columns(12)), patch.object(partial_backup_files, 'SCHEMA_VERSION', 12):
-            old = self.open('old', legacy=True)
-            seed(old)
-            case = CaseRepository(old).list(1)[1]
-            CaseDataRepository(old, case).save_state(CaseStateInput(status='active', status_changed_on='2026-01-01'))
-            CaseReportRepository(old, case).save(report('원본표식'))
-            seed_old_goal(old)
-            before = snapshot(old, ('case_states', 'case_reports'))
-            before['case_reports'] = [(*r, '', None) for r in before['case_reports']]
-            path = files.create_local_backup(old, kind='counseling_school')
-            old.lock()
-        target = self.open()
-        for kind, source in [('full', old.path), ('counseling_school', path)]:
-            with self.subTest(kind=kind):
-                plan = files.prepare_restore(target, source, PASSWORD, expected_kind=kind)
-                try:
-                    self.assertEqual(plan.summary['schema_version'], 12)
-                    self.integrity(plan.candidate)
-                    self.assertEqual(snapshot(plan.candidate, before), before)
-                    restored = CaseDataRepository(plan.candidate, case)
-                    self.assertEqual(restored.goals()[0].evaluation, 'legacy')
-                    self.assertEqual(restored.reviews(1)[0].criteria.goal, '옛 목표')
-                finally:
-                    plan.close()
+    def test_v12_full_and_partial_preserve_status_and_consultations(self):
+        source = self.upgraded_v11()
+        repo, _ = populate(source, '원본표식')
+        repo.save_state(CaseStateInput(status='paused', status_changed_on='2026-01-02'), revision=1)
+        seed_consultation(source)
+        closing = ClosingRepository(source, CaseRepository(source).summaries(1)[-1])
+        closing.change_consultation(closing.consultations()[0])
+        self.check_local_backups(source, self.open(), 'counseling_school',
+                                 (*LEGACY_TABLES, 'consultations', *sorted(CASE_TABLES.keys() - {'case_templates'})))
 
     def test_v11_replaces_selected_scope_even_when_ids_match(self):
         from maeumnarae.services.data_management import partial_backup_files
@@ -906,10 +882,14 @@ class BackupTests(DatabaseTest):
             with self.subTest(name=name):
                 kind = name.removeprefix('v2-')
                 target = self.target(name)
+                seed_consultation(target)
+                closing = ClosingRepository(target, CaseRepository(target).summaries(1)[-1])
+                closing.change_consultation(closing.consultations()[0])
                 existing = snapshot(target, CASE_TABLES)
                 plan = files.prepare_restore(target, path, PASSWORD, expected_kind=kind)
                 self.assertEqual(plan.summary['schema_version'], 11)
                 self.assertEqual('상담 목표 1건' in plan.summary['description'], kind != 'personal')
+                self.assertEqual('사례별 자문 연결 1건' in plan.summary['description'], kind != 'personal')
                 self.assertEqual('사례 서식 1건' in plan.summary['description'], kind != 'counseling_school')
                 files.apply_restore(target, plan, current_password=PASSWORD)
                 db = self.open(name, create=False)
@@ -1190,22 +1170,20 @@ class GoalTests(DatabaseTest):
         self.journals.update(saved.id, changed)
         self.assertEqual([r.score for r in self.repo.journal_goals(saved)[1]], [4, None])
 
-    def test_v13_migration_with_search_and_old_snapshot(self):
-        with patch.multiple(schema, SCHEMA=old_goal_schema(13), SCHEMA_VERSION=13), patch.object(live, 'SCHEMA_VERSION', 13):
-            old = self.open('old')
-            seed(old)
-            seed_old_goal(old)
-            SearchRepository(old).rebuild()
-            with old.session(write=True) as con:
-                con.execute("UPDATE sqlite_sequence SET seq=12 WHERE name='case_goals'")
-            before = snapshot(old, ('case_goals', 'case_goal_reviews'))
-            old.lock()
-        db = self.open('old', create=False)
+    def test_reopen_preserves_search_goal_sequence_and_review_snapshot(self):
+        self.repo.save_review(self.score(0))
+        self.repo.save_goal(CaseGoalInput(goal='현재 목표', status='revised'), self.goal.id, revision=1)
+        SearchRepository(self.db).rebuild()
+        with self.db.session(write=True) as con:
+            con.execute("UPDATE sqlite_sequence SET seq=12 WHERE name='case_goals'")
+        before = snapshot(self.db, ('case_goals', 'case_goal_reviews'))
+        self.db.lock()
+        db = self.open(create=False)
+        db.initialize()
         self.integrity(db)
-        for table, rows in snapshot(db, before).items():
-            self.assertEqual(rows[0][:len(before[table][0])], before[table][0])
-        repo = CaseDataRepository(db, CaseRepository(db).summaries(1)[-1])
-        review, = repo.reviews(1)
-        self.assertEqual((review.score, review.evaluator, review.criteria.evaluation), (0, 'unknown', 'legacy'))
+        self.assertEqual(snapshot(db, before), before)
+        repo = CaseDataRepository(db, self.case)
+        review, = repo.reviews(self.goal.id)
+        self.assertEqual((review.score, review.evaluator, review.criteria.goal), (0, 'unknown', self.value.goal))
         self.assertEqual(repo.save_goal(self.value).id, 13)
         self.assertTrue(SearchRepository(db).search('현재 목표'))

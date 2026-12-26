@@ -5,9 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 from threading import Barrier
-from unittest.mock import patch
 
-from maeumnarae.core import database as schema, live_database as live
 from maeumnarae.core.case_models import CaseReportInput, FollowupInput, VersionNote
 from maeumnarae.core.database import ConflictError, DatabaseError, NotFoundError
 from maeumnarae.repositories.journals.case_data_repo import CaseDataRepository
@@ -18,8 +16,7 @@ from maeumnarae.repositories.search_repo import SearchRepository
 from maeumnarae.repositories.shared.deletion_repo import DeletionRepository
 from maeumnarae.repositories.students.student_repo import StudentRepository
 from maeumnarae.services.case_management.report_diff import changed_span, differences
-from maeumnarae.services.data_management import backup_files, independent_backup, partial_backup, partial_backup_files
-from maeumnarae.services.data_management.restore_source import full_columns
+from maeumnarae.services.data_management import backup_files, independent_backup
 from tests.test_case_management import DatabaseTest, PASSWORD, report, seed, snapshot
 from tests.test_report_engine import filled
 
@@ -196,42 +193,23 @@ os._exit(23)
             finally:
                 restore.close()
 
-    def test_v16_upgrade_with_draft_and_history(self):
-        ddl = tuple(sql for sql in schema.SCHEMA if sql not in (*schema.REPORT_SCHEMA, *schema.TEMPLATE_SCHEMA, *schema.DIAGRAM_SCHEMA))
-        with patch.multiple(schema, SCHEMA=ddl, SCHEMA_VERSION=16), patch.object(live, 'SCHEMA_VERSION', 16), \
-                patch.multiple(partial_backup, SCHEMA_VERSION=16, COLUMNS=full_columns(16)), \
-                patch.object(partial_backup_files, 'SCHEMA_VERSION', 16):
-            old = self.open('old', legacy=True)
-            seed(old)
-            case = CaseRepository(old).summaries(1)[-1]
-            repo = CaseReportRepository(old, case)
-            repo.save(report('과거'))
-            repo.save(report(), revision=1)
-            with old.session(write=True) as con:
-                con.execute("""INSERT INTO case_report_drafts SELECT 'before',2,case_id,kind,format,status,
-                               template_id,template_version,schema_version,data_json,NULL,3,created_at,updated_at,
-                               author FROM case_reports""")
-            partial = backup_files.create_local_backup(old, kind='counseling_school')
-            packed = self.root / 'legacy.db'
-            packed.write_bytes(partial_backup.create_partial_backup(old, 'counseling_school'))
-            old.lock()
-
-        def check(db):
-            self.integrity(db)
-            repo = CaseReportRepository(db, case)
-            draft, = repo.drafts('closing')
-            self.assertEqual((draft.case_id, draft.case_title, draft.student_id, draft.revision), (1, None, None, 3))
-            self.assertEqual(draft.data, report().data)
-            self.assertEqual(repo.history('closing', 'structured')[0].change_reason, '')
-            self.assertIsNone(repo.get('closing', 'structured').counseling_id)
-        for path in (old.path, partial, packed):
-            plan = backup_files.prepare_restore(self.db, path, PASSWORD,
-                                                expected_kind='full' if path == old.path else 'counseling_school')
-            try:
-                check(plan.candidate)
-            finally:
-                plan.close()
-        check(self.open('old', create=False, legacy=True))
+    def test_drafts_and_history_after_upgrade_and_local_backup(self):
+        source = self.upgraded_v11()
+        case = CaseRepository(source).summaries(1)[-1]
+        repo = CaseReportRepository(source, case)
+        repo.save(report('과거'), note=VersionNote(change_reason='초기', counseling_id=1))
+        repo.save(report(), revision=1)
+        draft = repo.save_draft(report('임시'), 'session', base_revision=2)
+        student = StudentRepository(source).get(1)
+        ReportDraftRepository(source, None, student=student).save_draft(
+            report('등록 전'), 'session', base_revision=0, case_title='새 사례')
+        self.check_local_backups(source, self.db, 'counseling_school',
+                                 ['case_reports', 'case_report_versions', 'case_report_drafts'])
+        source.lock()
+        repo = CaseReportRepository(self.open('v11', create=False, legacy=True), case)
+        self.assertEqual(repo.drafts('closing'), [draft])
+        self.assertEqual(repo.history('closing', 'structured')[0].change_reason, '초기')
+        self.assertIsNone(repo.get('closing', 'structured').counseling_id)
 
     def test_flat_boolean_and_number_and_recreated_form_history(self):
         first = report()

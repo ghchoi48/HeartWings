@@ -12,14 +12,11 @@ from weakref import WeakValueDictionary
 from maeumnarae.core.dates import current_school_year
 from maeumnarae.core import key_manager
 from maeumnarae.core.models import SchoolSettings
-from maeumnarae.core.case_schema import (
-    CASE_SCHEMA, CONSULTATION_SCHEMA, DIAGRAM_SCHEMA, FOLLOWUP_SCHEMA, REPORT_SCHEMA, TEMPLATE_SCHEMA,
-    migrate_case_states, migrate_goals,
-)
+from maeumnarae.core.case_schema import CASE_SCHEMA, CASE_TABLES
 from maeumnarae.core.search_index import drop_index, register_search_functions
 
-SCHEMA_VERSION = 19
-BACKUP_SCHEMA_VERSIONS = (9, 10, 11, 12, 13, 14, 15, 16, 17, 18, SCHEMA_VERSION)
+SCHEMA_VERSION = 12
+BACKUP_SCHEMA_VERSIONS = (9, 10, 11, SCHEMA_VERSION)
 REFERRALS_COLUMN = "external_referrals TEXT NOT NULL DEFAULT '[]'"
 RISK_GROUP_COLUMN = "risk_group TEXT CHECK(risk_group IN ('위험군','고위험군','관심군(일반)','관심군(우선)'))"
 TRANSCRIPT_SCHEMA = (
@@ -89,6 +86,16 @@ class ConflictError(DatabaseError):
 
 class NotFoundError(DatabaseError):
     """수정/삭제할 레코드가 존재하지 않음."""
+
+
+def read_schema_version(connection) -> int:
+    version = connection.execute('PRAGMA user_version').fetchone()[0]
+    if version == 12:
+        # 통합 전 개발 DB도 같은 번호를 사용했다. 필수 표가 없으면 쓰기 전에 중단한다.
+        tables = {r[0] for r in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if not CASE_TABLES.keys() <= tables:
+            raise DatabaseOpenError('사례 관리 DB 구조가 맞지 않습니다. 이 파일을 만든 프로그램 버전을 확인해 주세요.')
+    return version
 
 
 def default_database_path() -> Path:
@@ -866,7 +873,7 @@ class Database:
             if self._dek is None:
                 validate_new_password(self._legacy_secret or '')
         with self._session_lock, self._transaction(write=True, rebuild_schema=True) as connection:
-            version = connection.execute('PRAGMA user_version').fetchone()[0]
+            version = read_schema_version(connection)
             if prepare_version and 1 <= version <= SCHEMA_VERSION:
                 prepare_version(connection, version)
             if 1 <= version < 12:
@@ -906,26 +913,6 @@ class Database:
                 connection.execute(SCHOOL_CALENDAR_SCHEMA)
                 if version < 12:
                     for statement in CASE_SCHEMA:
-                        connection.execute(statement)
-                elif version == 12:
-                    migrate_case_states(connection)
-                if 12 <= version < 14:
-                    drop_index(connection)
-                    migrate_goals(connection)
-                if 12 <= version < 15:
-                    for statement in CONSULTATION_SCHEMA:
-                        connection.execute(statement)
-                if 12 <= version < 16:
-                    for statement in FOLLOWUP_SCHEMA:
-                        connection.execute(statement)
-                if 12 <= version < 17:
-                    for statement in REPORT_SCHEMA:
-                        connection.execute(statement)
-                if 12 <= version < 18:
-                    for statement in TEMPLATE_SCHEMA:
-                        connection.execute(statement)
-                if 12 <= version < 19:
-                    for statement in DIAGRAM_SCHEMA:
                         connection.execute(statement)
                 if version < SCHEMA_VERSION:
                     connection.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')

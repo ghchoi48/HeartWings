@@ -14,7 +14,7 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 from maeumnarae.core import key_manager as km
-from maeumnarae.core.database import Database, DatabaseError, DatabaseOpenError, SCHEMA_VERSION
+from maeumnarae.core.database import Database, DatabaseError, DatabaseOpenError, SCHEMA_VERSION, read_schema_version
 
 
 BINDING = "hw_key_binding"
@@ -250,7 +250,7 @@ def _bound_database(path, dek, info, *, live_slots=None):
     db._slot_file = live_slots
     with closing(db._connect(allow_upgrade=True)) as con:
         _integrity(con)
-        version = con.execute('PRAGMA user_version').fetchone()[0]
+        version = read_schema_version(con)
     if version < SCHEMA_VERSION:
         db.initialize()
         db._connect().close()

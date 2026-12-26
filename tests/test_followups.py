@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta
 from unittest.mock import patch
 from uuid import uuid4
 
-from maeumnarae.core import database as schema, live_database as live
+from maeumnarae.core import live_database as live
 from maeumnarae.core.case_models import CaseStateInput, FollowupInput
 from maeumnarae.core.database import ConflictError, DatabaseError
 from maeumnarae.core.dates import KST
@@ -23,8 +23,7 @@ from maeumnarae.repositories.reports.reporting_repo import ReportingRepository
 from maeumnarae.services.calendar.calendar_reservations import save_reservation
 from maeumnarae.services.calendar.fullcalendar_events import calendar_event
 from maeumnarae.services.case_management.followups import Appointment, PlanDetails, quick_date
-from maeumnarae.services.data_management import backup_files, independent_backup, partial_backup, partial_backup_files
-from maeumnarae.services.data_management.restore_source import full_columns
+from maeumnarae.services.data_management import backup_files, independent_backup
 from maeumnarae.views.shell.followup_reminders import FollowupReminders
 from tests.test_case_management import DatabaseTest, PASSWORD, seed, snapshot
 from tests.test_report_screen import immediate
@@ -239,31 +238,14 @@ class FollowupTests(DatabaseTest):
             finally:
                 restore.close()
 
-    def test_v15_upgrade_and_old_backups_keep_unlinked_plans(self):
-        ddl = tuple(sql for sql in schema.SCHEMA if sql not in (*schema.FOLLOWUP_SCHEMA, *schema.REPORT_SCHEMA, *schema.TEMPLATE_SCHEMA, *schema.DIAGRAM_SCHEMA))
-        with patch.multiple(schema, SCHEMA=ddl, SCHEMA_VERSION=15), patch.object(live, 'SCHEMA_VERSION', 15), \
-                patch.multiple(partial_backup, SCHEMA_VERSION=15, COLUMNS=full_columns(15)), \
-                patch.object(partial_backup_files, 'SCHEMA_VERSION', 15):
-            old = self.open('old', legacy=True)
-            seed(old)
-            case = CaseRepository(old).summaries(1)[-1]
-            CaseDataRepository(old, case).save_followup(FollowupInput(plan='이전 계획', planned_on=DAY))
-            partial = backup_files.create_local_backup(old, kind='counseling_school')
-            legacy = self.root / 'legacy.db'
-            legacy.write_bytes(partial_backup.create_partial_backup(old, 'counseling_school'))
-            old.lock()
-
-        def check(db):
-            self.integrity(db)
-            plan, = FollowupRepository(db, case).plans()
-            self.assertEqual((plan.record.plan, plan.record.planned_on, plan.status), ('이전 계획', DAY, 'unlinked'))
-            self.assertFalse(plan.record.reminder)
-            self.assertFalse(HomeRepository(db).pending_followups())
-        for source in (old.path, partial, legacy):
-            restore = backup_files.prepare_restore(self.db, source, PASSWORD,
-                                                   expected_kind='full' if source == old.path else 'counseling_school')
-            try:
-                check(restore.candidate)
-            finally:
-                restore.close()
-        check(self.open('old', create=False, legacy=True))
+    def test_unlinked_plans_after_upgrade_and_local_backup(self):
+        source = self.upgraded_v11()
+        case = CaseRepository(source).summaries(1)[-1]
+        CaseDataRepository(source, case).save_followup(FollowupInput(plan='이전 계획', planned_on=DAY))
+        self.check_local_backups(source, self.db, 'counseling_school', ['case_followups'])
+        source.lock()
+        db = self.open('v11', create=False, legacy=True)
+        plan, = FollowupRepository(db, case).plans()
+        self.assertEqual((plan.record.plan, plan.record.planned_on, plan.status), ('이전 계획', DAY, 'unlinked'))
+        self.assertFalse(plan.record.reminder)
+        self.assertFalse(HomeRepository(db).pending_followups())

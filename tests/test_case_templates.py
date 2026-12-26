@@ -1,10 +1,9 @@
-"""STEP 11. 형식 교환, 개인 설정, 작성 당시 정의 및 v17 백업 호환."""
+"""STEP 11. 형식 교환, 개인 설정, 작성 당시 정의 및 백업 호환."""
 
 import json
 from unittest import TestCase
-from unittest.mock import patch
 
-from maeumnarae.core import database as schema, live_database as live
+from maeumnarae.core import live_database as live
 from maeumnarae.core.case_models import CaseReportInput, report_search_text
 from maeumnarae.core.database import ConflictError, DatabaseError
 from maeumnarae.core.report_forms import FormData
@@ -15,9 +14,8 @@ from maeumnarae.services.case_management.report_render import render_html
 from maeumnarae.services.case_management.templates import (
     BUILTINS, MAX_BYTES, TYPES, BlankTemplate, TemplateDraft, TemplateError, available_name, export_json, import_json,
 )
-from maeumnarae.services.data_management import backup_files, independent_backup, partial_backup, partial_backup_files
+from maeumnarae.services.data_management import backup_files, independent_backup
 from maeumnarae.services.data_management.database_maintenance import soft_reset_database
-from maeumnarae.services.data_management.restore_source import full_columns
 from maeumnarae.views.journals.case_management.report_dialog import open_document
 from tests.test_case_management import DatabaseTest, PASSWORD, seed, snapshot
 from tests.test_report_engine import example
@@ -212,56 +210,14 @@ class TemplateStorageTests(DatabaseTest):
             else:
                 self.assertEqual(original.data, report.data)
 
-    def test_v17_open_and_restore_both_partial_formats(self):
-        ddl = tuple(sql for sql in schema.SCHEMA if sql not in (*schema.TEMPLATE_SCHEMA, *schema.DIAGRAM_SCHEMA))
-        old_template = BlankTemplate.from_form(BUILTINS['intake'])
-        with patch.multiple(schema, SCHEMA=ddl, SCHEMA_VERSION=17), patch.object(live, 'SCHEMA_VERSION', 17), \
-                patch.multiple(partial_backup, SCHEMA_VERSION=17, COLUMNS=full_columns(17)), \
-                patch.object(partial_backup_files, 'SCHEMA_VERSION', 17):
-            old = self.open('old', legacy=True)
-            seed(old)
-            with old.session(write=True) as con:
-                con.execute("""INSERT INTO case_templates SELECT 'old','intake','구형',3,1,?,created_at,updated_at,
-                            author FROM counseling_cases WHERE id=1""",
-                            (json.dumps(old_template.model_dump(mode='json')['sections']),))
-            before = snapshot(old)
-            path = backup_files.create_local_backup(old, kind='personal')
-            packed = self.root / 'old-personal.db'
-            packed.write_bytes(partial_backup.create_partial_backup(old, 'personal'))
-            old.lock()
-
-        def check(db):
-            self.integrity(db)
-            item, = CaseTemplateRepository(db).list()
-            self.assertEqual((item.description, item.is_default, item.template_version), ('', 0, 3))
-            self.assertEqual(item.form().sections, old_template.sections)
-        for source in [old.path, path, packed]:
-            plan = backup_files.prepare_restore(self.db, source, PASSWORD,
-                                                expected_kind='full' if source == old.path else 'personal')
-            try:
-                check(plan.candidate)
-            finally:
-                plan.close()
-        upgraded = self.open('old', create=False, legacy=True)
-        check(upgraded)
-        self.assertEqual(snapshot(upgraded), before)
-
-    def test_v17_keyslot_upgrade_and_rollback(self):
-        ddl = tuple(sql for sql in schema.SCHEMA if sql not in (*schema.TEMPLATE_SCHEMA, *schema.DIAGRAM_SCHEMA))
-        with patch.multiple(schema, SCHEMA=ddl, SCHEMA_VERSION=17), patch.object(live, 'SCHEMA_VERSION', 17):
-            old = self.open('rollback')
-            seed(old)
-            before = snapshot(old)
-            binding = old._binding
-        with patch.object(schema, 'TEMPLATE_SCHEMA', (*schema.TEMPLATE_SCHEMA, schema.TEMPLATE_SCHEMA[0])):
-            with self.assertRaises(DatabaseError):
-                old.initialize()
-        with patch.object(schema, 'SCHEMA_VERSION', 17), old.session() as con:
-            self.assertEqual(con.execute('PRAGMA user_version').fetchone()[0], 17)
-            self.assertNotIn('description', [row[1] for row in con.execute('PRAGMA table_info(case_templates)')])
-        old.lock()
-        upgraded = self.open('rollback', create=False)
-        self.assertEqual(upgraded._binding, binding)
-        self.assertEqual(snapshot(upgraded), before)
-        self.integrity(upgraded)
-        self.assertFalse(CaseTemplateRepository(upgraded).list())
+    def test_default_template_after_upgrade_and_local_backup(self):
+        source = self.upgraded_v11()
+        repo = CaseTemplateRepository(source)
+        record = repo.save(sample().as_input())
+        repo.set_default('intake', record)
+        self.check_local_backups(source, self.db, 'personal', ['case_templates'])
+        source.lock()
+        db = self.open('v11', create=False, legacy=True)
+        default = CaseTemplateRepository(db).default('intake')
+        self.assertEqual(default.description, '개인 설명')
+        self.assertEqual(default.form().sections, record.form().sections)

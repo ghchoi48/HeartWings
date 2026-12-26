@@ -2,11 +2,12 @@
 
 ## 현재 재개 지점
 
-**2026-12-26 · 15단계의 회귀 수정과 현 환경 검증 완료.** 로컬 `main`의 기준 커밋은 `1351fc4`, 앱은 1.5.4, DB는 v19다. [최종 보고서](FINAL_REPORT.md)와 [15단계 구현과 검증](#15단계-구현과-검증)에 실행 결과와 남은 문제를 기록했다.
+**2026-12-26 · 사례관리 DB를 v12로 통합했다.** 기준 커밋은 `869955d`, 앱은 1.5.4다. 마지막 릴리스의 DB v11에서 한 번에 이관한다. 아래 단계별 개발 기록에 나오는 v12~19는 통합 전 번호다. 현재 지원 범위는 [마이그레이션과 백업 호환성](ARCHITECTURE.md#마이그레이션과-백업-호환성)을 따른다.
 
-1. 현재 작업 트리에는 13-A·B, 14-A·B와 15단계 변경이 함께 있다. 커밋 전의 새 모듈·테스트·측정 도구·보고서를 포함해 확인했다. 다음 단계는 시작하지 않았고 릴리스·원격 push도 하지 않았다.
-2. 전체 187건과 과거 선별 회귀 35건을 각각 다시 실행해 모두 통과했다. [실행 방법과 23개 시나리오](FINAL_REPORT.md#자동화-테스트-결과)를 참고한다.
-3. [릴리스 전 수동 검증](FINAL_REPORT.md#릴리스-전-수동-검증)은 미완료다. Windows 배율·네이티브 웹뷰·설치본·장시간 부하와 [Python 패키지 고지 대조](FINAL_REPORT.md#패키징과-고지)가 남아 있다.
+- [사례 스키마](../../maeumnarae/core/case_schema.py)에서 표 11개를 최종 구조로 직접 만든다. [DB 초기화](../../maeumnarae/core/database.py)와 전체·부분 복원에서 개발 단계별 표 재생성 및 열 보완을 제거했다. 앱 버전과 백업 형식은 유지했다.
+- [이관 검사](../../tests/test_case_management.py)에서 신규 설치와 v11 이관 후의 전체 구조를 비교하고, 비밀번호·키 슬롯 DB의 롤백과 재시도를 확인했다. v1.5.4 소스로 만든 임시 DB 두 개와 백업 8개를 별도로 검증했다. 초기 개발용 v12와 v19는 두 방식 모두 원본 변경 없이 열기를 거부했다.
+- 통합 후 [전체 테스트](FINAL_REPORT.md#자동화-테스트-결과) 187건이 통과했다. 중간 버전별 검사를 v11에서 통합 v12로 이관한 뒤의 저장·재개방·백업 복원 검사로 변경했다.
+- [릴리스 전 수동 검증](FINAL_REPORT.md#릴리스-전-수동-검증)은 미완료다. Windows 배율·네이티브 웹뷰·설치본·장시간 부하와 [Python 패키지 고지 대조](FINAL_REPORT.md#패키징과-고지)가 남아 있다.
 
 ## 단계별 현황
 
@@ -232,7 +233,7 @@
 
 ### 10단계 변경 파일
 
-코드 경로는 `maeumnarae/` 기준이다. [DB 업그레이드와 백업](ARCHITECTURE.md#10단계-마이그레이션과-복구)에 이전 버전 호환 규칙을 기록했다.
+코드 경로는 `maeumnarae/` 기준이다. [DB 업그레이드와 백업](ARCHITECTURE.md#마이그레이션과-백업-호환성)에 이전 버전 호환 규칙을 기록했다.
 
 | 변경 경로 | 구현 내용 |
 |---|---|
@@ -265,7 +266,7 @@
 
 ### 9단계 변경 파일
 
-아래 코드 경로는 `maeumnarae/` 기준이다. [일정·집계 규칙](ARCHITECTURE.md#추수-상담과-일정)과 [v16 복원 범위](ARCHITECTURE.md#9단계-마이그레이션과-복구)에 저장과 복원 동작을 기록했다.
+아래 코드 경로는 `maeumnarae/` 기준이다. [일정·집계 규칙](ARCHITECTURE.md#추수-상담과-일정)과 [복원 범위](ARCHITECTURE.md#복원-범위)에 저장과 복원 동작을 기록했다.
 
 | 변경 경로 | 구현 내용 |
 |---|---|
@@ -298,7 +299,7 @@
 
 ### 변경 파일
 
-아래 코드 경로는 `maeumnarae/` 기준이다. [집계와 저장 계약](ARCHITECTURE.md#종결보고서와-집계)과 [v15 복원 범위](ARCHITECTURE.md#8단계-마이그레이션과-복구)에 판단 근거를 남겼다.
+아래 코드 경로는 `maeumnarae/` 기준이다. [집계와 저장 계약](ARCHITECTURE.md#종결보고서와-집계)과 [복원 범위](ARCHITECTURE.md#복원-범위)에 판단 근거를 남겼다.
 
 | 변경 경로 | 구현 내용 |
 |---|---|
@@ -322,7 +323,7 @@
 2026-12-21, 로컬 `main`의 `48d6670`에서 변경 파일 없이 시작했다. 앱 1.5.4, 의존성과 배포 설정은 유지했다. DB는 v13에서 v14로 올렸다. 운영 DB와 실제 상담 자료는 사용하지 않았다.
 
 - [case_models.py](../../maeumnarae/core/case_models.py), [case_schema.py](../../maeumnarae/core/case_schema.py), [database.py](../../maeumnarae/core/database.py)에 목표 상태 6개와 평가 방식 5개, 개선 방향과 범위, 평가 주체·변화·개입·계획을 추가했다. 기준 사본과 기존 점수를 보존한다. 평가 이력이 있는 목표는 개별 삭제를 차단하고 종료할 수 있다.
-- [restore_source.py](../../maeumnarae/services/data_management/restore_source.py), [partial_backup.py](../../maeumnarae/services/data_management/partial_backup.py), [partial_backup_files.py](../../maeumnarae/services/data_management/partial_backup_files.py)에 구버전 열과 기본값을 반영했다. v12·13 목표의 방식과 평가 주체는 추정하지 않는다. [마이그레이션과 복구](ARCHITECTURE.md#7단계-마이그레이션과-복구)를 참고한다.
+- [restore_source.py](../../maeumnarae/services/data_management/restore_source.py), [partial_backup.py](../../maeumnarae/services/data_management/partial_backup.py), [partial_backup_files.py](../../maeumnarae/services/data_management/partial_backup_files.py)에 구버전 열과 기본값을 반영했다. v12·13 목표의 방식과 평가 주체는 추정하지 않는다. [마이그레이션과 복구](ARCHITECTURE.md#마이그레이션과-백업-호환성)를 참고한다.
 - [case_data_repo.py](../../maeumnarae/repositories/journals/case_data_repo.py), [counseling_repo.py](../../maeumnarae/repositories/journals/counseling_repo.py)에서 일지와 변경된 평가를 한 트랜잭션으로 저장한다. [goals.py](../../maeumnarae/services/case_management/goals.py)와 [case_reference_repo.py](../../maeumnarae/repositories/journals/case_reference_repo.py)는 사례개념화·종결보고서에서 동일한 목표와 기록을 참조하도록 연결했다. 목표나 평가에서 보고서 본문과 사례 상태를 자동 변경하지 않는다.
 - [counseling_view.py](../../maeumnarae/views/journals/counseling_view.py), [goal_dialog.py](../../maeumnarae/views/journals/case_management/goal_dialog.py), [goal_fields.py](../../maeumnarae/views/journals/case_management/goal_fields.py), [journal_goals.py](../../maeumnarae/views/journals/case_management/journal_goals.py)에 사례별 목표 관리와 일지의 선택 입력 영역을 추가했다. 사례개념화의 저장된 목표·계획 후보는 수동 검토용이다. 목표 영역을 펼치지 않거나 평가 없이도 일지를 저장할 수 있다. 평가 주체와 기준별로 초기·최근 값을 비교하며 수치는 내장 ECharts로 그린다. 점을 누르거나 기록 목록을 펼쳐 상세를 확인한다.
 - [test_case_management.py](../../tests/test_case_management.py)에 신규 5건과 기존 마이그레이션·백업 검사 보완, [test_report_screen.py](../../tests/test_report_screen.py)에 신규 2건을 반영했다. v13 검색 인덱스가 있는 DB 업그레이드, v12 전체·부분 복원, v14 세 백업 영역, 점수 범위·0·미평가, 척도 변경과 삭제, 동시각 회기 번호, 일지 연결 해제, 저장 충돌 롤백, 복수 목표·평가 주체 재편집과 두 보고서 참조를 검사했다.

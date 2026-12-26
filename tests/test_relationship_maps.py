@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, patch
 from nicegui import Client, ui
 import pypdfium2 as pdfium
 
-from maeumnarae.core import database as schema, live_database as live
+from maeumnarae.core import live_database as live
 from maeumnarae.core.case_models import CaseReportInput
 from maeumnarae.core.database import ConflictError, DatabaseError, NotFoundError
 from maeumnarae.core.relationship_maps import (
@@ -24,10 +24,7 @@ from maeumnarae.repositories.search_repo import SearchRepository
 from maeumnarae.repositories.shared.deletion_repo import DeletionRepository
 from maeumnarae.services.case_management.intake import INTAKE
 from maeumnarae.services.case_management.relationship_maps import MapEditor, intake_rows, names, positions, scene
-from maeumnarae.services.data_management import (
-    backup_files, independent_backup, partial_backup, partial_backup_files,
-)
-from maeumnarae.services.data_management.restore_source import full_columns
+from maeumnarae.services.data_management import backup_files, independent_backup
 from maeumnarae.services.reports.case_pdf import build_case_pdf
 from maeumnarae.services.reports.case_print_models import CasePrintRequest
 from maeumnarae.views.journals.case_management.relationship_canvas import svg
@@ -245,44 +242,17 @@ class DiagramStoreTests(DatabaseTest):
             if path.is_file():
                 self.assertNotIn('메모표식'.encode(), path.read_bytes())
 
-    def test_upgrade_v18_keyslot_rollback_and_legacy_backups(self):
-        ddl = tuple(sql for sql in schema.SCHEMA if sql not in schema.DIAGRAM_SCHEMA)
-        with patch.multiple(schema, SCHEMA=ddl, SCHEMA_VERSION=18), patch.object(live,'SCHEMA_VERSION',18), \
-                patch.multiple(partial_backup, SCHEMA_VERSION=18, COLUMNS=full_columns(18)), \
-                patch.object(partial_backup_files,'SCHEMA_VERSION',18):
-            old = self.open('old', legacy=True)
-            bound = self.open('bound')
-            seed(old)
-            seed(bound)
-            original = snapshot(old)
-            baseline = snapshot(bound)
-            streamed = backup_files.create_local_backup(old, kind='counseling_school')
-            packed = self.root / 'partial.db'
-            packed.write_bytes(partial_backup.create_partial_backup(old, 'counseling_school'))
-            old.lock()
-        with patch.object(schema, 'DIAGRAM_SCHEMA', (*schema.DIAGRAM_SCHEMA, schema.DIAGRAM_SCHEMA[0])):
-            with self.assertRaises(DatabaseError):
-                bound.initialize()
-        with patch.object(schema,'SCHEMA_VERSION',18), bound.session() as con:
-            self.assertEqual(con.execute('PRAGMA user_version').fetchone()[0], 18)
-            self.assertFalse(con.execute('PRAGMA table_info(case_diagrams)').fetchall())
-        bound.lock()
-        upgraded = self.open('bound', create=False)
-        self.integrity(upgraded)
-        self.assertEqual(snapshot(upgraded), baseline)
-        self.repo.save(family(), revision=0)
-        for source in [old.path, streamed, packed]:
-            plan = backup_files.prepare_restore(self.db, source, PASSWORD,
-                                                expected_kind='full' if source == old.path else 'counseling_school')
-            try:
-                self.integrity(plan.candidate)
-                self.assertEqual(snapshot(plan.candidate), original)
-                self.assertFalse(snapshot(plan.candidate,['case_diagrams'])['case_diagrams'])
-            finally:
-                plan.close()
-        legacy = self.open('old', create=False, legacy=True)
-        self.integrity(legacy)
-        self.assertEqual(snapshot(legacy), original)
+    def test_diagrams_after_upgrade_and_local_backup(self):
+        source = self.upgraded_v11()
+        case = CaseRepository(source).summaries(1)[-1]
+        repo = DiagramRepository(source, case)
+        self.assertIsNone(repo.get('genogram'))
+        saved = repo.save(family(), revision=0)
+        repo.save(eco(), revision=0)
+        self.check_local_backups(source, self.db, 'counseling_school', ['case_diagrams'])
+        source.lock()
+        db = self.open('v11', create=False, legacy=True)
+        self.assertEqual(DiagramRepository(db, case).get('genogram'), saved)
 
     def printed(self, **kwargs):
         data = build_case_pdf(self.prints.snapshot(CasePrintRequest(**kwargs)))
