@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from maeumnarae.core import key_manager as km, live_database as live
 from maeumnarae.core.database import Database, DatabaseError
+from maeumnarae.core.google_api_schema import GOOGLE_API_SCHEMA, GOOGLE_API_TABLES
 from maeumnarae.core.slot_management import _current, _write_binding
 
 
@@ -20,6 +21,7 @@ from maeumnarae.core.slot_management import _current, _write_binding
 class Rotation:
     workspace: TemporaryDirectory
     original: str
+    previous_hash: str
     binding: tuple
     slots: bytes
 
@@ -45,6 +47,30 @@ def _access(db, password):
             raise DatabaseError('암호화 키 교체를 완료하지 못했습니다. 저장 공간과 파일 권한을 확인해 주세요.') from None
 
 
+def _preserve_previous(db, source, previous, original):
+    # 연결 해제 뒤에도 삭제된 페이지가 남을 수 있다. 운영 표를 쓴 적이 있으면
+    # 이전 키로 열 수 있는 새 파일에 검증한 일반 자료와 빈 운영 표만 보존한다.
+    used = any(row[0] in GOOGLE_API_TABLES for row in source.execute('SELECT name FROM sqlite_sequence'))
+    if not used and not source.execute('SELECT 1 FROM google_api_accounts LIMIT 1').fetchone():
+        shutil.copyfile(db.path, previous)
+        if live._hash(previous) != original:
+            raise DatabaseError(live._INVALID)
+        return
+    from maeumnarae.services.data_management.backup_io import BackupOperation
+    from maeumnarae.services.data_management.independent_backup import copy_full_data
+
+    archive = Database._from_dek(db._dek, previous, create=True)
+    try:
+        with archive.session(write=True) as out:
+            copy_full_data(source, out, previous, BackupOperation(), size_limit=None)
+            for statement in GOOGLE_API_SCHEMA:
+                out.execute(statement)
+            out.execute(live._BIND_SQL)
+            out.execute('INSERT INTO hw_key_binding VALUES(1,?,?,?,?,?)', db._binding)
+    finally:
+        archive.lock()
+
+
 def prepare_rotation(db, current, new):
     """Keep only ciphertext while the user saves the new recovery key."""
     with _access(db, current) as (old, ctx):
@@ -59,11 +85,10 @@ def prepare_rotation(db, current, new):
                 work = Path(folder.name) / 'transaction'
                 work.mkdir(mode=0o700)
                 previous = work / 'previous.db'
-                shutil.copyfile(db.path, previous)
+                original = live._hash(db.path)
+                _preserve_previous(db, source, previous, original)
                 live._sync(previous)
-                original = live._hash(previous)
-                if original != live._hash(db.path):
-                    raise DatabaseError(live._INVALID)
+                previous_hash = live._hash(previous)
                 km.save_key_file(live.slots_path(previous), old, db._dek, **ctx)
                 backup = live._open_pair(previous, km.read_key_file(live.slots_path(previous)), current)
                 try:
@@ -77,7 +102,7 @@ def prepare_rotation(db, current, new):
                 data, key = km.create_key_file(new, recovery_key=code, **ctx)
                 if hmac.compare_digest(key, db._dek):
                     raise DatabaseError(live._INVALID)
-                return Rotation(folder, original, db._binding, data), code
+                return Rotation(folder, original, previous_hash, db._binding, data), code
             except BaseException:
                 folder.cleanup()
                 raise
@@ -103,7 +128,7 @@ def confirm_rotation(db, current, new, plan, code):
         with live._exclusive(db) as source:
             if live._hash(db.path) != plan.original:
                 raise DatabaseError('준비 중 데이터가 변경되었습니다. 취소한 뒤 처음부터 다시 시도해 주세요.')
-            if (live._hash(work / 'previous.db') != plan.original
+            if (live._hash(work / 'previous.db') != plan.previous_hash
                     or km.read_key_file(live.slots_path(work / 'previous.db')) != old):
                 raise DatabaseError(live._INVALID)
             candidate = Database._from_dek(key, target, create=True)
@@ -124,7 +149,7 @@ def confirm_rotation(db, current, new, plan, code):
             live._sync(target)
             manifest = work / 'manifest'
             manifest.write_text(json.dumps(dict(operation_id=str(uuid4()), old=plan.original,
-                previous_slots=hashlib.sha256(old).hexdigest(), new=live._hash(target),
+                previous_hash=plan.previous_hash, previous_slots=hashlib.sha256(old).hexdigest(), new=live._hash(target),
                 slots=info.digest.hex())), encoding='ascii')
             live._sync(manifest)
             live._record(work, 'prepared')
@@ -146,7 +171,7 @@ def resume_rotation(path, credential, recovery, journal, data, previous_slots, i
     live._safe(old_slots)
     old = km.read_key_file(old_slots)
     before, after = map(km.inspect_key_file, (old, data))
-    if (before.digest.hex() != previous_slots or live._hash(previous) != journal['old']
+    if (before.digest.hex() != previous_slots or live._hash(previous) != journal.get('previous_hash', journal['old'])
             or before.db_id != after.db_id or after.generation != before.generation + 1
             or after.revision != 1 or not after.recovery_slot_id):
         raise DatabaseError(live._INVALID)

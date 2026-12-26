@@ -1,6 +1,7 @@
 """암호화 스냅샷 백업과 검증·자동 백업을 거치는 DB 복원."""
 
 import os
+from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 
@@ -11,8 +12,9 @@ from maeumnarae.services.data_management.backup_catalog import (
     REASONS, build_backup_metadata, write_json, record_status, storage_error, export_backup, database_id,
 )
 from maeumnarae.core.upload_limits import MAX_BACKUP_BYTES
-from maeumnarae.services.data_management.backup_io import require_space, clean_abandoned_workspaces, BackupWorkspace
+from maeumnarae.services.data_management.backup_io import BackupOperation, require_space, clean_abandoned_workspaces, BackupWorkspace
 from maeumnarae.core.program_info import PROGRAM_VERSION
+from maeumnarae.core.google_api_schema import GOOGLE_API_TABLES
 from maeumnarae.core.search_index import drop_index, index_exists
 from maeumnarae.core.database import Database, DatabaseError, SCHEMA_VERSION, LEGACY_IMPORT_SCHEMAS
 
@@ -21,6 +23,7 @@ def reset_counseling_data(database: Database) -> None:
     """학교·개인 설정을 보존하고 명부와 상담 관련 데이터를 한 트랜잭션으로 삭제한다."""
     with database.session_guard():
         with database.session(write=True) as connection:
+            connection.execute('DELETE FROM google_api_accounts')
             # 참조하는 기록부터 삭제하여 외래 키 검사를 유지한다.
             for table in ('journal_attachments', 'counseling', 'group_counseling_logs',
                           'special_education_logs', 'consultations', 'psychological_tests',
@@ -54,6 +57,7 @@ def soft_reset_database(database: Database, counselor_name: str) -> None:
             connection.execute('''INSERT INTO home_widget_state (id, payload)
                 VALUES (1, '{"layout": [], "todos": [], "next_todo_id": 1}')
                 ON CONFLICT(id) DO UPDATE SET payload=excluded.payload''')
+            connection.execute('DELETE FROM google_api_accounts')
             connection.execute('DELETE FROM google_calendar_subscriptions')
             if connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
                                   "AND name='journal_pdf_templates'").fetchone():
@@ -159,7 +163,9 @@ def _verify(database: Database, *, allow_legacy: bool = False, operation=None) -
 
 def _snapshot(database: Database, destination: Path, *, allow_legacy: bool = False, operation=None) -> None:
     """원본의 WAL 데이터까지 포함한 암호화 스냅샷. destination은 새 파일이어야 한다."""
-    source = target = None
+    from maeumnarae.services.data_management.independent_backup import copy_full_data
+
+    operation = operation or BackupOperation()
     try:
         # 기존 백업이나 현재 DB를 덮어쓰지 않는다.
         with destination.open('xb'):
@@ -168,26 +174,30 @@ def _snapshot(database: Database, destination: Path, *, allow_legacy: bool = Fal
         raise storage_error(error) from None
     try:
         os.chmod(destination, 0o600)
-        source = database._connect()
         snapshot = database.backup_database(destination)
-        target = snapshot._connect()
-        source.backup(target, pages=256, progress=(lambda *_: operation.check()) if operation else None)
-        if index_exists(target):
-            drop_index(target)
-            target.execute('VACUUM')
-        target.close()
-        target = None
-        if operation:
-            operation.step('백업 무결성 검사 중')
+        with database.session() as source:
+            version = source.execute('PRAGMA user_version').fetchone()[0]
+            if version == SCHEMA_VERSION:
+                with snapshot.session(write=True) as target:
+                    copy_full_data(source, target, destination, operation, size_limit=None)
+            elif allow_legacy and 1 <= version < 13:
+                # v12 이하 형식은 기존 구조 그대로 보존한다. 운영 전용 자료가 있으면 중단한다.
+                tables = {r[0] for r in source.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                if tables.intersection(GOOGLE_API_TABLES) or ('sqlite_sequence' in tables and any(
+                        row[0] in GOOGLE_API_TABLES for row in source.execute('SELECT name FROM sqlite_sequence'))):
+                    raise DatabaseError('지원하지 않는 DB 구조입니다.')
+                with closing(snapshot._connect()) as target:
+                    source.backup(target, pages=256, progress=lambda *_: operation.check())
+                    if index_exists(target):
+                        drop_index(target)
+                        target.execute('VACUUM')
+            else:
+                raise DatabaseError('지원하는 마음나래 DB 파일이 아닙니다.')
+        operation.step('백업 무결성 검사 중')
         _verify(snapshot, allow_legacy=allow_legacy, operation=operation)
     except BaseException:
-        if target is not None:
-            target.close()
         destination.unlink(missing_ok=True)
         raise
-    finally:
-        if source is not None:
-            source.close()
 
 
 def initialize_app_database(database: Database, school=None, *, onboarding: bool = False) -> None:

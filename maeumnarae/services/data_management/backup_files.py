@@ -5,6 +5,7 @@ import secrets
 from datetime import datetime
 from dataclasses import dataclass
 from pathlib import Path
+from weakref import WeakSet
 
 from maeumnarae.core.program_info import PROGRAM_VERSION
 from maeumnarae.core.database import Database, DatabaseError, SCHEMA_VERSION
@@ -49,11 +50,13 @@ class PreparedRestore:
     revision: int
     binding: tuple | None
     target_signature: tuple
+    pending_restores: WeakSet
     consumed: bool = False
     target_missing: bool = False
 
     def close(self):
         self.consumed = True
+        self.pending_restores.discard(self.workspace)
         self.candidate.lock()
         self.workspace.close()
 
@@ -112,6 +115,8 @@ def prepare_restore(database, source_path: Path, password: str, *, expected_kind
             if target_missing and not allow_missing:
                 raise DatabaseError('현재 DB가 없습니다. 첫 실행 화면에서 백업으로 복원해 주세요.')
             binding = database._binding
+            # 검사와 적용 사이에 자동 동기화가 파일 서명·revision을 바꾸지 않게 한다.
+            database._state.pending_restores.add(workspace)
             signature = _signature(database)
             generation, revision = database.session_generation, database.shared_write_revision
         operation.step('백업 파일을 확인하고 있습니다.')
@@ -149,8 +154,10 @@ def prepare_restore(database, source_path: Path, password: str, *, expected_kind
         checksum = digest(normalized, operation)
         uploaded.unlink()
         return PreparedRestore(workspace, candidate, kind, summary, checksum,
-                               str(database.path.resolve()), generation, revision, binding, signature, target_missing=target_missing)
+                               str(database.path.resolve()), generation, revision, binding, signature,
+                               database._state.pending_restores, target_missing=target_missing)
     except Exception as error:
+        database._state.pending_restores.discard(workspace)
         if candidate:
             candidate.lock()
         workspace.close()

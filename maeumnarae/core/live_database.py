@@ -245,7 +245,8 @@ def _bound_database(path, dek, info, *, live_slots=None):
     db._binding = _binding(info)
     if live_slots is None:
         # 백업 및 키 교체 중인 후보 파일은 검증만 하고 변경하지 않는다.
-        db._connect().close()
+        with closing(db._connect()) as con:
+            read_schema_version(con)
         return db
     db._slot_file = live_slots
     with closing(db._connect(allow_upgrade=True)) as con:
@@ -375,13 +376,16 @@ def _resume(live, password, *, allow_legacy=False, recovery=False):
         previous_slots = journal.pop("previous_slots")
     elif recovery:
         raise DatabaseError("보안 설정을 마치려면 비밀번호를 입력해 주세요.")
-    if journal.keys() != {"old", "new", "slots"}:
+    expected = {"old", "new", "slots"}
+    if rotation and "previous_hash" in journal:
+        expected.add("previous_hash")
+    if journal.keys() != expected:
         raise DatabaseError(_INVALID)
     with (work / "phase").open("rb") as stream:
         phase = stream.read(32)
     if phase not in (b"prepared", b"original-preserved", b"slots-published", b"database-published", b"verified"):
         raise DatabaseError(_INVALID)
-    for key in ("old", "new", "slots"):
+    for key in expected:
         if key == "old" and journal[key] is None:
             continue
         if type(journal[key]) is not str or len(journal[key]) != 64 or any(

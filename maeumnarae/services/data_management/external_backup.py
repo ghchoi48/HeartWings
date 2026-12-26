@@ -181,7 +181,11 @@ def copy_external_backup(database, source, *, retry=False, now=None, operation=N
             if database.is_locked:
                 return {'status': 'skipped'}
             source = Path(source)
-            if source.suffix not in ('.db', '.mnbak') or source.is_symlink() or not source.is_file():
+            # 운영 파일과 키 교체 사본을 직접 복사하지 않는다. 앱이 발행한 전체 백업만 허용한다.
+            if (source.parent.resolve() != (database.path.parent / 'backups').resolve()
+                    or source.is_symlink() or not source.is_file() or source.samefile(database.path)
+                    or not any(item['name'] == source.name and item['managed'] and item['kind_code'] == 'full'
+                               and item['source_id'] == database_id(database) for item in list_backups(database))):
                 raise DatabaseError('외부에 복사할 백업 파일을 확인해 주세요.')
             folder = _folder(database, state)
             _check_owner(folder, state)

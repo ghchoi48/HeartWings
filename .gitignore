@@ -21,6 +21,9 @@
 !/docs/case-management/
 /docs/case-management/*
 !/docs/case-management/*.md
+!/docs/google-calendar-sync/
+/docs/google-calendar-sync/*
+!/docs/google-calendar-sync/*.md
 !/docs/security/
 /docs/security/*
 !/docs/security/keyslots/
@@ -55,6 +58,12 @@
 !/tests/test_language_models.py
 !/tests/test_transcription.py
 !/tests/test_fullcalendar.py
+!/tests/test_google_api_storage.py
+!/tests/test_google_api.py
+!/tests/test_google_auth.py
+!/tests/test_google_sync.py
+!/tests/test_google_event_editor.py
+!/tests/test_google_recurrence.py
 !/tests/test_followups.py
 !/tests/test_report_history.py
 !/tests/test_case_templates.py
@@ -104,6 +113,9 @@ Thumbs.db
 Desktop.ini
 .env
 .env.*
+client_secret*.json
+credentials.json
+token.json
 *.db
 *.db-*
 *.log

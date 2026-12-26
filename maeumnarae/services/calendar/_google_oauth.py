@@ -1,0 +1,200 @@
+"""데스크톱 승인과 Google 인증 전용 통신. DB와 캘린더 자료에는 접근하지 않는다."""
+
+import asyncio
+from base64 import urlsafe_b64encode
+from hashlib import sha256
+from http.client import parse_headers
+from io import BytesIO
+import json
+import logging
+import secrets
+from urllib.parse import parse_qs, urlencode
+import webbrowser
+
+import httpx
+from pydantic import SecretBytes, SecretStr
+
+from maeumnarae.services.system.tls import ssl_context
+
+# 인증 서비스만 단독으로 불러와도 services.system.http와 같은 로그 정책을 적용한다.
+logging.getLogger('httpx').setLevel(logging.WARNING)
+logging.getLogger('httpcore').setLevel(logging.WARNING)
+
+SCOPES = ('openid', 'https://www.googleapis.com/auth/calendar.calendarlist.readonly',
+          'https://www.googleapis.com/auth/calendar.events')
+AUTHORIZE = 'https://accounts.google.com/o/oauth2/v2/auth'
+TOKEN = 'https://oauth2.googleapis.com/token'
+USER_INFO = 'https://openidconnect.googleapis.com/v1/userinfo'
+REVOKE = 'https://oauth2.googleapis.com/revoke'
+_CANCELLED = '구글 계정 연결을 취소했습니다.'
+_INVALID = '구글의 응답을 확인할 수 없습니다. 다시 시도해 주세요.'
+_FAILED = '구글에 연결하지 못했습니다. 인터넷 연결을 확인하고 다시 시도해 주세요.'
+
+
+class GoogleAuthError(ValueError):
+    """사용자에게 표시할 수 있는 고정 안내만 전달한다."""
+
+
+class ConnectionFailed(GoogleAuthError):
+    """접근 값 갱신 중 인터넷 연결이 끊긴 경우에도 정상 캐시를 유지한다."""
+
+
+class InvalidGrant(GoogleAuthError):
+    def __init__(self):
+        super().__init__('구글 계정을 다시 연결해 주세요.')
+
+
+class MissingScope(GoogleAuthError):
+    def __init__(self):
+        super().__init__('캘린더 목록과 일정에 대한 권한을 모두 허용해 주세요.')
+
+
+def _value(value):
+    return isinstance(value, str) and value.isascii() and value.isprintable() and value.split() == [value]
+
+
+def _callback(raw, host, state):
+    line, headers = raw.split(b'\r\n', 1)
+    method, path, version = line.decode('ascii').split(' ')
+    if (method != 'GET' or not path.startswith('/?') or version != 'HTTP/1.1'
+            or parse_headers(BytesIO(headers)).get_all('Host') != [host]):
+        return None
+    fields = parse_qs(path[2:], keep_blank_values=True, max_num_fields=32, errors='strict')
+    if any(len(values) != 1 for values in fields.values()):
+        return None
+    received = fields.get('state', [''])[0]
+    if not received.isascii() or not secrets.compare_digest(received, state):
+        return None
+    if 'iss' in fields and fields['iss'] != ['https://accounts.google.com']:
+        return None
+    if ('error' in fields) == ('code' in fields):
+        return None
+    if 'error' in fields:
+        return GoogleAuthError(_CANCELLED if fields['error'] == ['access_denied'] else _INVALID)
+    code = fields['code'][0]
+    return SecretStr(code) if _value(code) else None
+
+
+async def authorize(client_id, check):
+    """한 번만 응답하는 IPv4 루프백. 브라우저가 보낸 URL이나 오류를 기록하지 않는다."""
+    state = secrets.token_urlsafe(32)
+    verifier = secrets.token_urlsafe(64)
+    challenge = urlsafe_b64encode(sha256(verifier.encode()).digest()).rstrip(b'=').decode()
+    result = asyncio.get_running_loop().create_future()
+
+    async def receive(reader, writer):
+        try:
+            async with asyncio.timeout(2):
+                raw = await reader.readuntil(b'\r\n\r\n')
+                value = _callback(raw, host, state)
+                valid = value is not None and not result.done()
+                if valid:
+                    result.set_result(value)
+                status = '200 OK' if valid else '400 Bad Request'
+                body = '마음나래에서 연결 결과를 확인해 주세요.' if valid else '연결 요청을 확인할 수 없습니다.'
+                writer.write((f'HTTP/1.1 {status}\r\nConnection: close\r\nCache-Control: no-store\r\n'
+                              "Content-Security-Policy: default-src 'none'\r\nReferrer-Policy: no-referrer\r\n"
+                              f'Content-Type: text/plain; charset=utf-8\r\n\r\n{body}').encode())
+                await writer.drain()
+        except Exception:
+            # 불완전한 요청이나 브라우저의 사전 연결도 시도 자체를 끝내지 않는다.
+            pass
+        finally:
+            writer.close()
+
+    try:
+        server = await asyncio.start_server(receive, '127.0.0.1', 0, limit=16384, start_serving=False)
+    except OSError:
+        raise GoogleAuthError('이 컴퓨터에서 로그인 응답을 받을 수 없습니다. 보안 설정을 확인해 주세요.') from None
+    try:
+        host = f'127.0.0.1:{server.sockets[0].getsockname()[1]}'
+        redirect = f'http://{host}/'
+        query = urlencode(dict(client_id=client_id, redirect_uri=redirect, response_type='code',
+                               scope=' '.join(SCOPES), state=state, code_challenge=challenge,
+                               code_challenge_method='S256', access_type='offline', prompt='select_account consent'))
+        await server.start_serving()
+        check()
+        if not await asyncio.to_thread(webbrowser.open, f'{AUTHORIZE}?{query}'):
+            raise GoogleAuthError('기본 웹 브라우저를 열 수 없습니다. 브라우저 설정을 확인해 주세요.')
+        while not result.done():
+            check()
+            await asyncio.wait([result], timeout=0.2)
+        value = result.result()
+        if isinstance(value, GoogleAuthError):
+            raise value
+        return dict(grant_type='authorization_code', code=value.get_secret_value(), redirect_uri=redirect,
+                    code_verifier=verifier)
+    finally:
+        result.cancel()
+        server.close()
+        server.close_clients()
+        await server.wait_closed()
+
+
+async def request(url, *, check, data=None, access=None, transport=None):
+    """고정된 HTTPS 대상에만 요청한다. 리디렉션과 오류 본문은 전달하지 않는다."""
+    if url not in (TOKEN, USER_INFO, REVOKE) or (access is not None) != (url == USER_INFO):
+        raise GoogleAuthError(_INVALID)
+    headers = {'Accept-Encoding': 'identity'}
+    if access is not None:
+        headers['Authorization'] = 'Bearer ' + access.get_secret_value()
+    try:
+        async with asyncio.timeout(20):
+            context = await asyncio.to_thread(ssl_context)
+            async with httpx.AsyncClient(verify=context, trust_env=False, follow_redirects=False,
+                                         timeout=10, transport=transport) as client:
+                check()
+                async with client.stream('POST' if data else 'GET', url, data=data, headers=headers) as response:
+                    if response.status_code == 200 and url == REVOKE:
+                        return
+                    if response.status_code not in (200, 400, 401):
+                        raise GoogleAuthError(_FAILED)
+                    if response.headers.get('Content-Encoding', 'identity').lower() != 'identity':
+                        raise GoogleAuthError(_INVALID)
+                    body = bytearray()
+                    async for chunk in response.aiter_bytes():
+                        check()
+                        if len(body) + len(chunk) > 65536:
+                            raise GoogleAuthError(_INVALID)
+                        body.extend(chunk)
+        payload = json.loads(body)
+        if not isinstance(payload, dict):
+            raise GoogleAuthError(_INVALID)
+        if response.status_code == 200:
+            return payload
+        if url == TOKEN and payload.get('error') == 'invalid_grant':
+            raise InvalidGrant()
+        raise GoogleAuthError('구글에서 연결을 허용하지 않았습니다. 계정과 앱 설정을 확인해 주세요.')
+    except GoogleAuthError:
+        raise
+    except (TimeoutError, httpx.TransportError, ConnectionError):
+        raise ConnectionFailed(_FAILED) from None
+    except Exception:
+        raise GoogleAuthError(_FAILED) from None
+
+
+def tokens(payload, *, refreshing=False):
+    scope = payload.get('scope', ' '.join(SCOPES) if refreshing else '')
+    if not isinstance(scope, str) or not scope.strip():
+        raise GoogleAuthError(_INVALID)
+    if not set(SCOPES).issubset(scope.split()):
+        raise MissingScope()
+    access, lifetime = payload.get('access_token'), payload.get('expires_in')
+    if (not _value(access) or payload.get('token_type') != 'Bearer'
+            or type(lifetime) is not int or not 0 < lifetime <= 86400):
+        raise GoogleAuthError(_INVALID)
+    refresh = None
+    if 'refresh_token' in payload:
+        if not _value(payload['refresh_token']):
+            raise GoogleAuthError(_INVALID)
+        refresh = SecretBytes(payload['refresh_token'].encode())
+    elif not refreshing:
+        raise GoogleAuthError('계정을 계속 사용할 수 있도록 구글에서 연결을 다시 허용해 주세요.')
+    return SecretStr(access), lifetime, refresh, ' '.join(sorted(set(scope.split())))
+
+
+def subject(data):
+    value = data.get('sub')
+    if not _value(value) or len(value) > 255:
+        raise GoogleAuthError(_INVALID)
+    return value

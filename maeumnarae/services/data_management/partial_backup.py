@@ -15,6 +15,7 @@ from maeumnarae.core.case_models import case_record
 from maeumnarae.core.case_schema import CASE_TABLES
 from maeumnarae.core.database import (Database, DatabaseError, SCHEMA, SCHEMA_VERSION,
                                      GOOGLE_CALENDAR_SCHEMA, SCHOOL_CALENDAR_SCHEMA, LEGACY_IMPORT_SCHEMAS)
+from maeumnarae.core.google_api_schema import GOOGLE_API_TABLES, valid_google_api_schema
 from maeumnarae.core.upload_limits import LEGACY_PARTIAL_BYTES as MAX_BACKUP_BYTES
 from maeumnarae.core.search_index import INDEX_TABLES
 from maeumnarae.repositories.home.home_repo import HomeRepository
@@ -92,6 +93,10 @@ def _columns(table, kind):
 def _check_schema(connection):
     tables = {row[0] for row in connection.execute(
         "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
+    if SCHEMA_VERSION >= 13:
+        if not valid_google_api_schema(connection):
+            raise DatabaseError('구글 캘린더 저장 구조를 확인하지 못했습니다.')
+        tables.difference_update(GOOGLE_API_TABLES)
     tables.discard('app_db_version')
     tables.discard('hw_key_binding')
     tables.difference_update(INDEX_TABLES)

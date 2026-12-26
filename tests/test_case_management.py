@@ -86,7 +86,7 @@ class DatabaseTest(TestCase):
                                        'school_year INTEGER NOT NULL DEFAULT 2026')
         self.assertEqual(hashlib.sha256(normalized.encode()).hexdigest(),
                          'e8fff89f2747ebab497aa80eb4c50bad1cb7251f3e7c58c1b055d8af7b162e7e')
-        with patch.multiple(schema, SCHEMA=ddl, SCHEMA_VERSION=11), patch.object(live, 'SCHEMA_VERSION', 11):
+        with patch.multiple(schema, SCHEMA=ddl, SCHEMA_VERSION=11, GOOGLE_API_SCHEMA=()), patch.object(live, 'SCHEMA_VERSION', 11):
             db = self.open('v11', legacy=legacy)
             seed(db)
             return db, snapshot(db)
@@ -114,7 +114,7 @@ class DatabaseTest(TestCase):
             with self.subTest(path=path.name):
                 plan = files.prepare_restore(target, path, PASSWORD, expected_kind=scope)
                 try:
-                    self.assertEqual(plan.summary['schema_version'], 12)
+                    self.assertEqual(plan.summary['schema_version'], schema.SCHEMA_VERSION)
                     self.integrity(plan.candidate)
                     self.assertEqual(snapshot(plan.candidate, tables), before)
                 finally:
@@ -123,8 +123,8 @@ class DatabaseTest(TestCase):
 
 class MigrationTests(DatabaseTest):
     def test_v11_and_fresh_database_share_one_case_schema(self):
-        self.assertEqual(schema.SCHEMA_VERSION, 12)
-        self.assertEqual(schema.BACKUP_SCHEMA_VERSIONS, (9, 10, 11, 12))
+        self.assertEqual(schema.SCHEMA_VERSION, 14)
+        self.assertEqual(schema.BACKUP_SCHEMA_VERSIONS, (9, 10, 11, 12, 13, 14))
         self.assertEqual(set(full_columns(12)) - set(full_columns(11)), set(files.CASE_LABELS))
         self.assertEqual(len(CASE_TABLES), 11)
         self.assertEqual(sum(sql.startswith('CREATE TABLE ') for sql in CASE_SCHEMA), len(CASE_TABLES))
@@ -139,15 +139,16 @@ class MigrationTests(DatabaseTest):
         for legacy in (True, False):
             name = f'incomplete-{legacy}'
             with self.subTest(legacy=legacy):
-                db = self.open(name, legacy=legacy)
-                seed(db)
-                before = snapshot(db)
-                with db.session(write=True) as con:
-                    con.execute('DROP TABLE case_consultations')
-                    con.execute('DROP TABLE case_diagrams')
-                with self.assertRaises(DatabaseError):
-                    db.initialize()
-                self.assertEqual(snapshot(db), before)
+                with patch.multiple(schema, SCHEMA_VERSION=12, GOOGLE_API_SCHEMA=()), patch.object(live, 'SCHEMA_VERSION', 12):
+                    db = self.open(name, legacy=legacy)
+                    seed(db)
+                    before = snapshot(db)
+                    with db.session(write=True) as con:
+                        con.execute('DROP TABLE case_consultations')
+                        con.execute('DROP TABLE case_diagrams')
+                    with self.assertRaises(DatabaseError):
+                        db.initialize()
+                    self.assertEqual(snapshot(db), before)
                 db.lock()
                 with self.assertRaises(DatabaseError):
                     self.open(name, legacy=legacy, create=False)

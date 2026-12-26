@@ -19,6 +19,7 @@ from maeumnarae.core.live_database import (
 from maeumnarae.core.paths import RESOURCE_ROOT
 from maeumnarae.views.settings.recovery_settings_view import build_forgot_password
 from maeumnarae.services.data_management.database_maintenance import initialize_app_database
+from maeumnarae.services.calendar.google_sync import shutdown_google_sync, start_google_sync
 from maeumnarae.repositories.journals.counseling_repo import CounselingRepository
 from maeumnarae.repositories.students.student_repo import StudentRepository
 from maeumnarae.repositories.reports.reporting_repo import ReportingRepository
@@ -36,6 +37,7 @@ SIDEBAR_COLLAPSED_WIDTH = 64
 def register_page(path: Path, *, native_window: bool = False, keyslots: bool = True) -> None:
     """페이지마다 비밀번호를 입력받는다. 전역으로 잠금 해제된 저장소를 공유하지 않는다."""
     register_fonts()
+    app.on_shutdown(shutdown_google_sync)
     ui.card.default_classes('shadow-md')
 
     app.add_static_files('/app-cursors', str(RESOURCE_ROOT / 'cursors'))
@@ -307,8 +309,17 @@ def register_page(path: Path, *, native_window: bool = False, keyslots: bool = T
         def start(database, header_title: str, counselor_name: str):
             root.clear()
             school_heading.set_text(header_title)
+            sync = start_google_sync(database)
+            if sync:
+                ui.context.client.on_delete(sync.stop)
+                ui.on('google_network_online', sync.wake, args=[])
+                ui.run_javascript('''
+                    window.addEventListener('online', () => emitEvent('google_network_online'));
+                ''')
 
             async def lock_database():
+                if sync:
+                    sync.stop()
                 from maeumnarae.views.journals.attachment_preview import close_previews
                 try:
                     close_previews(ui.context.client)

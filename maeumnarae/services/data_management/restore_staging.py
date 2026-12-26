@@ -6,6 +6,7 @@ from contextlib import closing
 from maeumnarae.core import key_manager as km, live_database as live
 from maeumnarae.core.database import (Database, DatabaseError, SCHEMA, SCHEMA_VERSION,
                                       GOOGLE_CALENDAR_SCHEMA, SCHOOL_CALENDAR_SCHEMA)
+from maeumnarae.core.google_api_schema import GOOGLE_API_SCHEMA, GOOGLE_API_TABLES
 from maeumnarae.core.program_info import PROGRAM_VERSION
 from maeumnarae.core.search_index import build_index, drop_index, index_exists
 from maeumnarae.services.data_management.independent_backup import APP_VERSION_SQL
@@ -79,6 +80,9 @@ def stage_full(source, candidate, info, operation):
                 seen.add(name)
                 target.execute('DELETE FROM sqlite_sequence WHERE name=?', (name,))
                 target.execute('INSERT INTO sqlite_sequence VALUES(?,?)', (name, seq))
+        # 입력의 표·sequence 허용 검사가 끝난 뒤에만 빈 운영 표를 추가한다.
+        for statement in GOOGLE_API_SCHEMA:
+            target.execute(statement)
         target.execute(APP_VERSION_SQL)
         target.execute('INSERT INTO app_db_version VALUES(1,?)', (PROGRAM_VERSION,))
         target.execute(f'PRAGMA user_version={SCHEMA_VERSION}')
@@ -95,6 +99,9 @@ def _copy_database(source, replacement):
 def _merge_partial(prepared, replacement):
     with prepared.candidate.session() as source, replacement.session(write=True) as target:
         partial._check_schema(target)
+        target.execute('PRAGMA secure_delete=ON')
+        target.execute('DELETE FROM google_api_accounts')
+        target.executemany('DELETE FROM sqlite_sequence WHERE name=?', [(name,) for name in GOOGLE_API_TABLES])
         # 상담 영역 전체 교체 중 매 평가마다 같은 사례를 다시 색인하지 않는다.
         rebuild = prepared.kind == 'counseling_school' and index_exists(target)
         if rebuild:
