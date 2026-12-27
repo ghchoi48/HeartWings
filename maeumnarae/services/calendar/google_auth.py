@@ -39,10 +39,13 @@ class GoogleAuthService:
     """같은 NiceGUI 이벤트 루프에서 사용한다. 창을 닫을 때 close()를 호출한다."""
 
     def __init__(self, database: Database, client_id=None, *, transport=None, session_check=None):
+        configured_id = os.environ.get('MAEUMNARAE_GOOGLE_CLIENT_ID', '')
         if client_id is None:
-            client_id = os.environ.get('MAEUMNARAE_GOOGLE_CLIENT_ID', '')
+            client_id = configured_id
         if not isinstance(client_id, str) or not re.fullmatch(r'[A-Za-z0-9_-]+\.apps\.googleusercontent\.com', client_id):
             raise GoogleAuthError('이 앱에 구글 계정 연결 설정이 없습니다.')
+        secret = os.environ.get('MAEUMNARAE_GOOGLE_CLIENT_SECRET') if client_id == configured_id else None
+        self._client_secret = SecretStr(secret) if secret else None
         try:
             self.repo = GoogleApiRepository(database, client_id, session_check=session_check)
         except DatabaseError:
@@ -84,6 +87,8 @@ class GoogleAuthService:
         return result
 
     async def _request(self, url, **kwargs):
+        if url == oauth.TOKEN and self._client_secret:
+            kwargs['data'] = dict(kwargs['data'], client_secret=self._client_secret.get_secret_value())
         return await oauth.request(url, check=self._check, transport=self._transport, **kwargs)
 
     @_safe

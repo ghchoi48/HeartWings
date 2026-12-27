@@ -244,6 +244,14 @@ class SeriesTests(DatabaseTest, IsolatedAsyncioTestCase):
         self.assertEqual((body['start']['timeZone'], body['end']['timeZone']), (zone, zone))
         self.assertEqual([i.display_start.hour for i in await self.items(result.calendar)], [23, 22])
 
+    async def test_opening_one_does_not_reschedule_list(self):
+        self.service._schedule.completed(self.calendar, 0)
+        before = self.service._schedule.due.copy()
+        await self.editor('one')
+        self.assertEqual(self.service._schedule.due, before)
+        self.assertEqual(len(self.requests), 1)
+        self.assertTrue(self.requests[0].url.path.endswith('/instances'))
+
     async def test_one_no_change_does_not_create_cached_exception(self):
         result = await (await self.editor('one')).save(GoogleEventWrite(summary=MASTER['summary']))
         self.assertEqual(result.status, 'saved')

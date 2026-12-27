@@ -13,7 +13,10 @@ _, app_version = runpy.run_path(str(root / 'scripts/build_desktop.py'))['windows
 runpy.run_path(str(root / 'packaging' / 'verify_certifi.py'), run_name='__main__')
 app_icon = root / 'resources' / 'icons' / ('icon.icns' if sys.platform == 'darwin' else 'icon.ico')
 datas = [(str(Path(nicegui.__file__).parent), 'nicegui')]
-datas += [(str(root / 'resources'), 'resources'), (str(root / 'LICENSE'), '.')]
+resource_data = runpy.run_path(str(root / 'packaging/release_sources.py'))['resource_data']
+datas += resource_data(root)
+datas += resource_data(root, 'website/privacy')
+datas += [(str(root / 'LICENSE'), '.')]
 datas += [(str(root / 'maeumnarae/views/calendar/fullcalendar.js'), 'maeumnarae/views/calendar')]
 datas += collect_data_files('webview')
 datas += collect_data_files('holidays')

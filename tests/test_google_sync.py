@@ -409,6 +409,16 @@ class SyncTests(DatabaseTest, IsolatedAsyncioTestCase):
         self.assertFalse(self.repo.events(result)[0].can_edit)
         self.assertNotIn('syncToken', self.requests[-1].url.params)
 
+    async def test_access_denied_then_failed_calendar_lookup_hides_data(self):
+        first = self.saved()
+        self.responses.extend([error(403), error(400), page([], nextSyncToken='restored')])
+        failed = await self.service.sync(first)
+        self.assertEqual((failed.error_code, failed.sync_token), ('permission', None))
+        self.assertFalse(self.repo.events(failed))
+        restored = await self.service.sync(failed)
+        self.assertEqual(restored.sync_token, 'restored')
+        self.assertNotIn('syncToken', self.requests[-1].url.params)
+
     async def test_access_denied_hides_old_details_until_full_success(self):
         first = self.saved()
         event, = self.repo.events(first)

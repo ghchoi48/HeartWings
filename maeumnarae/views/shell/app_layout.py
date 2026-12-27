@@ -43,7 +43,7 @@ class AppLayout:
     def __init__(self, students: StudentRepository, counseling: CounselingRepository, reporting: ReportingRepository,
                  on_lock: Callable[[], Awaitable[None]] | None = None,
                  display: DisplaySettings | None = None,
-                 *, counselor_name: str = '', on_header_change: Callable[[str], None] | None = None):
+                 *, google_sync=None, counselor_name: str = '', on_header_change: Callable[[str], None] | None = None):
         self.students = students
         self.counseling = counseling
         self.transcripts = TranscriptView(students.database, lambda: self.navigate('transcripts'), self.open_journal)
@@ -64,7 +64,7 @@ class AppLayout:
         self.group_view: GroupCounselingView | None = None
         self.calendar_view: CalendarView | None = None
         self.calendar_repository = CalendarRepository(reporting.database)
-        self.calendar_window = CalendarWindow(self.calendar_repository)
+        self.calendar_window = CalendarWindow(self.calendar_repository, google_sync)
         self.statistics_view: StatisticsView | None = None
         self.refresh_settings: Callable[[], Awaitable[None]] | None = None
         self.consultation_view: ConsultationView | None = None

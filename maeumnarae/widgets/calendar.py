@@ -13,7 +13,8 @@ from maeumnarae.services.calendar.calendar_dates import visible_days, event_date
 from maeumnarae.services.calendar.calendar_window import CalendarWindow
 from maeumnarae.views.calendar.google_calendar_editor import show_google_event
 from maeumnarae.views.calendar.calendar_event_editor import open_event_editor
-from maeumnarae.views.calendar.calendar_loading import calendar_refresh_button, set_calendar_refreshing
+from maeumnarae.views.calendar.calendar_loading import calendar_refresh_button, set_calendar_refreshing, google_status
+from maeumnarae.services.calendar.google_display import GoogleDisplay, writable
 from maeumnarae.views.calendar.calendar_view import event_caption, event_name, render_event_icons, show_school_event
 
 REFRESH_SECONDS = 15 * 60
@@ -40,6 +41,7 @@ class CalendarWidget(BuiltinWidget):
         self.is_active = context.is_active or (lambda: True)
         self.anchor = self.selected = self.today_date = today_kst()
         self.calendars = []
+        self.google = GoogleDisplay()
         self.events = {}
         self.holidays = {}
         self.request = 0
@@ -59,6 +61,7 @@ class CalendarWidget(BuiltinWidget):
             self.heading = month_picker(lambda: self.anchor, self.choose)
             ui.button(icon='chevron_right', on_click=lambda: self.shift(1)).props('flat round dense aria-label="다음 달"')
             ui.button('오늘', on_click=self.today).props('flat dense')
+            self.update_status = google_status(self.window, lambda: self.google)
             ui.space()
             self.add = ui.button('일정 추가', icon='add', on_click=lambda: self.edit()).props('flat dense')
             self.update_add_state()
@@ -71,8 +74,11 @@ class CalendarWidget(BuiltinWidget):
             self._agenda_region = ui.column().classes('calendar-agenda w-full gap-2')
         self._agenda_snapshot = None
 
+    def has_target(self):
+        return any(c.source == 'custom' for c in self.calendars) or any(writable(c) for c in self.google.calendars)
+
     def update_add_state(self):
-        unavailable = not any(item.source == 'custom' for item in self.calendars)
+        unavailable = not self.has_target()
         # 캘린더가 없을 때도 안내를 열 수 있도록 클릭은 허용한다.
         self.add.set_enabled(not self.loading)
         self.add.props(f'aria-disabled={str(unavailable).lower()}')
@@ -80,6 +86,8 @@ class CalendarWidget(BuiltinWidget):
                          remove='' if unavailable else 'opacity-50')
 
     async def force_reload(self):
+        if self.window.google_sync:
+            await self.window.google_sync.request_refresh()
         if not self.loading:
             await self.reload(force=True)
 
@@ -121,7 +129,8 @@ class CalendarWidget(BuiltinWidget):
             return request == self.request and self.can_display()
 
         def display(snapshot):
-            self.calendars, local, self.holidays, remote = snapshot
+            self.calendars, local, self.holidays, remote, self.google = snapshot
+            self.update_status()
             self.events = events_by_date(local + remote, days)
             self.render()
 
@@ -197,7 +206,10 @@ class CalendarWidget(BuiltinWidget):
 
         if not current():
             return
-        revision = self.repository.database.shared_write_revision
+        if entry.source == 'google_api':
+            await self.edit(entry)
+            return
+        revision = self.repository.database.calendar_revision
         target = entry
         try:
             if entry.source in ('custom', 'google_ics', 'neis'):
@@ -213,7 +225,7 @@ class CalendarWidget(BuiltinWidget):
             return
         if not current():
             return
-        if target is None or revision != self.repository.database.shared_write_revision:
+        if target is None or revision != self.repository.database.calendar_revision:
             ui.notify('일정이 변경되었거나 삭제되었습니다.', type='warning')
             await self.reload()
             return
@@ -231,7 +243,7 @@ class CalendarWidget(BuiltinWidget):
     async def edit(self, entry=None):
         if self.editor_open or self.loading or self.body.is_deleted:
             return
-        if entry is None and not any(item.source == 'custom' for item in self.calendars):
+        if entry is None and not self.has_target():
             ui.notify('일정 추가를 위한 캘린더를 추가해주세요.', type='info')
             return
         self.editor_open = True
@@ -240,6 +252,7 @@ class CalendarWidget(BuiltinWidget):
             await self.reload()
 
         try:
-            await open_event_editor(self.repository, self.calendars, self.selected, changed, entry)
+            await open_event_editor(self.repository, self.calendars, self.selected, changed, entry,
+                                    google=self.google, service=self.window.google_sync)
         finally:
             self.editor_open = False

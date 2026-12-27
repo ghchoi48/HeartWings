@@ -34,6 +34,19 @@ SIDEBAR_WIDTH = 200
 SIDEBAR_COLLAPSED_WIDTH = 64
 
 
+def _start_calendar_sync(root, database):
+    # 로그인·최초 설정 버튼의 부모는 root.clear()로 삭제됐다. 남아 있는 화면에서 등록한다.
+    with root:
+        sync = start_google_sync(database)
+        if sync:
+            root.client.on_delete(sync.stop)
+            ui.on('google_network_online', sync.wake, args=[])
+            ui.run_javascript('''
+                window.addEventListener('online', () => emitEvent('google_network_online'));
+            ''')
+        return sync
+
+
 def register_page(path: Path, *, native_window: bool = False, keyslots: bool = True) -> None:
     """페이지마다 비밀번호를 입력받는다. 전역으로 잠금 해제된 저장소를 공유하지 않는다."""
     register_fonts()
@@ -309,13 +322,7 @@ def register_page(path: Path, *, native_window: bool = False, keyslots: bool = T
         def start(database, header_title: str, counselor_name: str):
             root.clear()
             school_heading.set_text(header_title)
-            sync = start_google_sync(database)
-            if sync:
-                ui.context.client.on_delete(sync.stop)
-                ui.on('google_network_online', sync.wake, args=[])
-                ui.run_javascript('''
-                    window.addEventListener('online', () => emitEvent('google_network_online'));
-                ''')
+            sync = _start_calendar_sync(root, database)
 
             async def lock_database():
                 if sync:
@@ -330,7 +337,7 @@ def register_page(path: Path, *, native_window: bool = False, keyslots: bool = T
             AppLayout(StudentRepository(database), CounselingRepository(database),
                       ReportingRepository(database), on_lock=lock_database,
                       display=display, counselor_name=counselor_name,
-                      on_header_change=school_heading.set_text).build(root, drawer, header)
+                      on_header_change=school_heading.set_text, google_sync=sync).build(root, drawer, header)
             drawer.set_visibility(True)
             drawer.show()
             sidebar_toggle.set_visibility(True)

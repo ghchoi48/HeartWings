@@ -38,7 +38,11 @@ def verify(fixture: Path, school_year: int, period_times: dict) -> dict:
 
 
 def verify_keyslots() -> dict:
+    import asyncio
     from tempfile import TemporaryDirectory
+    import zoneinfo
+    import tzdata
+    from maeumnarae.services.calendar import google_sync, google_calendar
     import cryptography
     from cryptography.hazmat.backends.openssl.backend import backend
     from maeumnarae.core import live_database as live, key_rotation, slot_management
@@ -46,13 +50,34 @@ def verify_keyslots() -> dict:
     notices = {item['name']: item for item in third_party_notices()['libraries']}
     if notices['cryptography']['version'] != cryptography.__version__ or not notices['cryptography']['text']:
         raise ValueError('cryptography 고지를 확인해 주세요.')
+    if notices['tzdata']['version'] != tzdata.__version__ or not notices['tzdata']['text']:
+        raise ValueError('시간대 자료와 고지를 확인해 주세요.')
+    # macOS에서도 OS 시간대 자료와 이미 읽은 캐시 없이 번들의 대체 경로를 검증한다.
+    original_path = zoneinfo.TZPATH
+    try:
+        zoneinfo.reset_tzpath(())
+        zoneinfo.ZoneInfo.no_cache('Asia/Seoul')
+        zoneinfo.ZoneInfo.no_cache('America/New_York')
+    finally:
+        zoneinfo.reset_tzpath(original_path)
     with TemporaryDirectory(prefix='heartwings-check-') as folder:
-        path = Path(folder) / 'synthetic.db'
+        path = Path(folder).resolve() / 'synthetic.db'
         first, second = 'synthetic verification', 'synthetic replacement'
         db = live.open_live_database(first, path, create=True)
         try:
             with db.session() as con:
                 cipher = con.execute('PRAGMA cipher_version').fetchone()[0]
+            # 실행 환경의 계정 설정은 쓰지 않는다. 빈 시험 DB에서 서비스의 시작과 종료를 확인한다.
+            async def check_calendar():
+                service = google_sync.GoogleSyncService(db, 'test-only.apps.googleusercontent.com')
+                try:
+                    if await service.auth.accounts() or await service.refresh():
+                        raise ValueError('시험 DB가 비어 있지 않습니다.')
+                finally:
+                    await service.close()
+
+            asyncio.run(check_calendar())
+            google_calendar.parse_calendar(b'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n')
             plan, code = key_rotation.prepare_rotation(db, first, second)
             try:
                 key_rotation.confirm_rotation(db, first, second, plan, code)
@@ -64,8 +89,8 @@ def verify_keyslots() -> dict:
         reset = 'synthetic reset password'
         slot_management.reset_password(path, code, reset)
         live.open_live_database(reset, path).lock()
-    return dict(status='passed', frozen=bool(getattr(sys, 'frozen', False)), sqlcipher=cipher,
-                cryptography=cryptography.__version__, openssl=backend.openssl_version_text())
+    return dict(status='passed', frozen=bool(getattr(sys, 'frozen', False)), sqlcipher=cipher, calendar='offline',
+                tzdata=tzdata.__version__, cryptography=cryptography.__version__, openssl=backend.openssl_version_text())
 
 
 def main() -> int:

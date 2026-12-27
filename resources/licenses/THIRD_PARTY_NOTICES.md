@@ -10,6 +10,10 @@
 
 FullCalendar Standard 7.1.5와 Breezy 테마 및 한국어 로캘을 로컬로 배포합니다. Preact, @full-ui/headless-calendar 및 Temporal 관련 패키지의 고지를 함께 수록합니다. [라이선스 원문](libraries/fullcalendar-7.1.5.txt)
 
+## 캘린더
+
+구글 계정 연결과 일정 통신에는 기존 [HTTPX](libraries/httpx.txt), 반복 일정 계산에는 [python-dateutil](libraries/python-dateutil.txt)을 사용합니다. 시간대 자료 [tzdata 2026.6](libraries/tzdata.txt)의 저작권 표시와 Apache License 2.0 원문을 포함합니다. 주소 구독에 사용한 라이브러리와 동봉 소스는 [캘린더 라이브러리 안내](GOOGLE_CALENDAR_SOURCES.md)에서 확인할 수 있습니다.
+
 ## 음성 인식과 GPU 가속
 
 음성 인식 및 화자 분리에 [sherpa-onnx와 sherpa-onnx-core](python/sherpa-onnx/LICENSE.txt)를 사용합니다. [ONNX Runtime](libraries/onnxruntime.txt)과 [WebGPU 실행 모듈](libraries/onnxruntime-ep-webgpu.txt)의 MIT 라이선스 및 각 배포본의 제3자 고지를 함께 수록합니다. WebGPU 고지에 Dawn과 Tint의 저작권 표시가 포함됩니다.

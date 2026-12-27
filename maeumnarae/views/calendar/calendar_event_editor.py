@@ -10,10 +10,18 @@ from maeumnarae.views.calendar.calendar_reservation_fields import ReservationFie
 from maeumnarae.views.journals.journal_defaults import default_duration_minutes
 from maeumnarae.views.shared.confirm_dialog import confirm_discard
 from maeumnarae.views.shared.delete_action import delete_button
-from maeumnarae.views.shared.time_inputs import parse_time, time_input
+from maeumnarae.views.shared.time_inputs import parse_time
+from maeumnarae.views.calendar.event_time_fields import EventTimeFields
+from maeumnarae.views.calendar.google_api_editor import open_google_event
+from maeumnarae.services.calendar.google_display import GoogleDisplay, writable
 
 
-async def open_event_editor(repository, calendars, selected, on_change, entry=None, *, initial_range=None):
+async def open_event_editor(repository, calendars, selected, on_change, entry=None, *, initial_range=None,
+                            google=GoogleDisplay(), service=None):
+    if entry is not None and entry.source == 'google_api':
+        await open_google_event(service, entry.occurrence.calendar, selected, on_change, entry=entry)
+        return
+    calendars = [item for item in calendars if item.source in ('custom', 'counseling')]
     if entry is not None and entry.source != 'custom':
         return
     opened_at = datetime.now(KST).replace(second=0, microsecond=0)
@@ -25,6 +33,12 @@ async def open_event_editor(repository, calendars, selected, on_change, entry=No
     if not options:
         ui.notify('먼저 일정 등록용 캘린더를 추가해 주세요.', type='info')
         return
+    targets = {}
+    if entry is None and service:
+        targets = {f'google:{c.id}': c for c in google.calendars if writable(c)}
+        if targets:
+            options = {key: f'오프라인 · {name}' for key, name in options.items()}
+            options.update({key: f'구글 · {c.account.label} · {c.name}' for key, c in targets.items()})
     dialog = None
     try:
         local = entry.starts_at.astimezone(KST) if entry else datetime.combine(selected, time(9), KST)
@@ -42,18 +56,10 @@ async def open_event_editor(repository, calendars, selected, on_change, entry=No
                 if entry:
                     target.disable()
                 title = ui.input('일정 제목', value=entry.title if entry else '').props('outlined maxlength=200').classes('w-full')
-                with ui.row().classes('w-full flex-nowrap items-start') as time_row:
-                    all_day = ui.checkbox('종일', value=entry.all_day if entry else bool(initial_range and selected_all_day)).classes('shrink-0 self-center')
-                    day = ui.date_input('시작 날짜', value=str(local.date())).props('outlined').classes('flex-1 min-w-0')
-                    start = time_input('시작 시간', value=local.strftime('%H:%M')).props('outlined').classes('flex-1 min-w-0')
-                    end_time = local + timedelta(minutes=entry.duration_minutes if entry else 60)
-                    if initial_range:
-                        end_time = selected_end
-                    end_date = (end_time - timedelta(microseconds=1)).date() if all_day.value else end_time.date()
-                    separator = ui.label('~').classes('self-center shrink-0 text-slate-500')
-                    end = time_input('종료 시간', value=end_time.strftime('%H:%M')).props('outlined').classes('flex-1 min-w-0')
-                    end_day = ui.date_input('종료 날짜', value=str(end_date)).props('outlined').classes('flex-1 min-w-0')
-                all_day_hint = ui.label('종일 일정은 시작 날짜부터 종료 날짜까지 포함합니다.').classes('text-xs text-slate-500')
+                end_time = selected_end if initial_range else local + timedelta(minutes=entry.duration_minutes if entry else 60)
+                times = EventTimeFields(local, end_time, entry.all_day if entry else bool(initial_range and selected_all_day))
+                day, start, end, end_day = times.day, times.start, times.end, times.end_day
+                time_row, all_day, separator, all_day_hint = times.row, times.all_day, times.separator, times.hint
                 location = ui.input('장소', value=entry.location if entry else '').props('outlined maxlength=200').classes('w-full')
                 if initial_range and not selected_all_day:
                     opened_at = local
@@ -72,20 +78,6 @@ async def open_event_editor(repository, calendars, selected, on_change, entry=No
         fields = (target, title, day, start, end, end_day, all_day, location, content, *reservation.fields)
         original = tuple(field.value for field in fields)
         saving = False
-
-        previous_day = day.value
-
-        def sync_end_day(event):
-            nonlocal previous_day
-            try:
-                new_day = date.fromisoformat(event.value or '').isoformat()
-            except ValueError:
-                return
-            if end_day.value == previous_day:
-                end_day.value = new_day
-            previous_day = new_day
-
-        day.on_value_change(sync_end_day)
 
         def is_reservation():
             return entry is None and sources.get(target.value) == 'counseling'
@@ -108,7 +100,32 @@ async def open_event_editor(repository, calendars, selected, on_change, entry=No
             reservation.update_visibility()
 
         all_day.on_value_change(update_time_fields)
-        target.on_value_change(update_time_fields)
+
+        # NiceGUI의 이전 표시 값은 선택 항목 객체일 수 있으므로 로컬 번호를 직접 보존한다.
+        local_target = target.value
+
+        async def select_calendar(event):
+            nonlocal local_target
+            if saving or event.value != target.value:
+                return
+            if type(event.value) is int and event.value in sources:
+                local_target = event.value
+                update_time_fields()
+                return
+            if not isinstance(event.value, str) or event.value not in targets:
+                target.value = local_target
+                return
+            target.disable()
+            save.disable()
+            if (original[1:] != tuple(field.value for field in fields[1:])
+                    and not await confirm_discard('작성 중인 내용을 버리고 빈 구글 일정으로 시작할까요?')):
+                target.value = local_target
+                target.enable()
+                save.enable()
+                return
+            dialog.submit(event.value)
+
+        target.on_value_change(select_calendar)
         update_time_fields()
 
         async def close():
@@ -121,7 +138,7 @@ async def open_event_editor(repository, calendars, selected, on_change, entry=No
 
         async def store():
             nonlocal saving
-            if saving:
+            if saving or type(target.value) is not int or target.value not in sources or (entry and target.value != entry.calendar_id):
                 return
             try:
                 counseling = is_reservation()
@@ -180,7 +197,11 @@ async def open_event_editor(repository, calendars, selected, on_change, entry=No
 
         cancel.on_click(close)
         save.on_click(store)
-        if await dialog:
+        result = await dialog
+        if result in targets:
+            dialog.delete()
+            await open_google_event(service, targets[result], selected, on_change, initial_range=initial_range)
+        elif result:
             await on_change(date.fromisoformat(day.value))
             ui.notify('예약 일지를 저장했습니다.' if is_reservation() else '일정을 저장했습니다.', type='positive')
     except DatabaseError as error:

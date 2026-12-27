@@ -17,9 +17,43 @@ import sys
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
 TOP_FILES = ('LICENSE', 'README.md', 'BUILDING.md', 'main.py', 'init_db.py', '.gitignore', '.gitattributes')
-SOURCE_ROOTS = ('maeumnarae', 'packaging', 'scripts', 'requirements', 'tests', 'resources')
+SOURCE_ROOTS = ('maeumnarae', 'packaging', 'scripts', 'requirements', 'tests', 'resources', 'website/privacy')
 EXCLUDED_DIRS = {'.git', '.venv', 'venv', '__pycache__', '.pytest_cache', '.aws', '.codex', '.agents', 'node_modules'}
 EXCLUDED_SUFFIXES = {'.pyc', '.pyo', '.db', '.sqlite', '.sqlite3', '.log', '.tmp', '.bak', '.pem', '.key', '.p12', '.pfx'}
+_CREDENTIAL_NAME = re.compile(
+    r'(?:client[_-]?secret|credentials?|tokens?|oauth|service[_-]?account|application_default_credentials)'
+    r'.*\.(?:json|pickle|pkl|ya?ml|txt|dat)(?:\..*)?$', re.I)
+_GOOGLE_SECRET = re.compile(
+    rb'GOCSPX-[\w-]{12,}|ya29\.[\w.-]{16,}|\b1//[\w-]{20,}|\b\d{5,}-[\w-]+\.apps\.googleusercontent\.com')
+_PRIVATE_FIELD = re.compile(rb'"(?:access_token|refresh_token|client_secret|private_key)"\s*:', re.I)
+
+
+def checked_input(path: Path) -> bytes:
+    """Git 제외 규칙 밖의 로컬 파일도 검사한다. 오류에 계정이나 파일 내용을 넣지 않는다."""
+    if _CREDENTIAL_NAME.search(path.name):
+        raise RuntimeError('배포 폴더에서 인증 파일을 제거한 뒤 다시 빌드하세요.')
+    data = path.read_bytes()
+    if (_GOOGLE_SECRET.search(data)
+            or (path.suffix.lower() not in ('.py', '.js') and _PRIVATE_FIELD.search(data.replace(b'\0', b'')))):
+        raise RuntimeError('배포 자료에 인증 정보가 있습니다. 제거한 뒤 다시 빌드하세요.')
+    return data
+
+
+def _inputs(root: Path, folder: str):
+    for path in sorted((root / folder).rglob('*')):
+        relative = path.relative_to(root)
+        if any(part in EXCLUDED_DIRS or part.startswith('.') for part in relative.parts):
+            continue
+        if path.is_symlink():
+            raise RuntimeError('배포 자료에 심볼릭 링크를 포함할 수 없습니다.')
+        if not path.is_file() or path.suffix.lower() in EXCLUDED_SUFFIXES or '.db-' in path.name:
+            continue
+        yield relative, checked_input(path)
+
+
+def resource_data(root: Path, folder='resources'):
+    """두 spec에서도 소스 ZIP과 같은 리소스 검사와 제외 규칙을 적용한다."""
+    return [(str(root / path), path.parent.as_posix()) for path, _ in _inputs(root, folder)]
 
 
 def collect_inputs(root: Path) -> dict[str, bytes]:
@@ -28,17 +62,10 @@ def collect_inputs(root: Path) -> dict[str, bytes]:
         path = root / name
         if path.is_symlink():
             raise RuntimeError(f'소스 묶음에 심볼릭 링크를 포함할 수 없습니다: {name}')
-        files[name] = path.read_bytes()
+        files[name] = checked_input(path)
     for folder in SOURCE_ROOTS:
-        for path in sorted((root / folder).rglob('*')):
-            relative = path.relative_to(root)
-            if any(part in EXCLUDED_DIRS or part.startswith('.') for part in relative.parts[1:]):
-                continue
-            if path.is_symlink():
-                raise RuntimeError(f'소스 묶음에 심볼릭 링크를 포함할 수 없습니다: {relative}')
-            if not path.is_file() or path.suffix.lower() in EXCLUDED_SUFFIXES or '.db-' in path.name:
-                continue
-            files[relative.as_posix()] = path.read_bytes()
+        for relative, data in _inputs(root, folder):
+            files[relative.as_posix()] = data
     return files
 
 

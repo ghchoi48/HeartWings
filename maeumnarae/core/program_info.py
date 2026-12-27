@@ -20,6 +20,12 @@ def third_party_source(relative_path: str) -> bytes:
     return path.read_bytes()
 
 
+def privacy_policy_html() -> str:
+    """홈페이지와 같은 본문을 오프라인으로 제공한다."""
+    page = RESOURCE_ROOT / 'website' / 'privacy' / 'index.html'
+    return page.read_text(encoding='utf-8').split('<article>', 1)[1].split('</article>', 1)[0].strip()
+
+
 def program_license() -> str:
     return (RESOURCE_ROOT / 'LICENSE').read_text(encoding='utf-8')
 

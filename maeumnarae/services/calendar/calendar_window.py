@@ -6,6 +6,7 @@ from nicegui import background_tasks, run
 from maeumnarae.core.dates import KST
 from maeumnarae.core.database import DatabaseError
 from maeumnarae.services.calendar.calendar_dates import shift_month, visible_days
+from maeumnarae.services.calendar.google_display import read_google_display
 from maeumnarae.services.calendar.google_calendar import load_google_events
 from maeumnarae.services.calendar.school_calendar import load_school_events
 
@@ -21,7 +22,10 @@ def month_periods(anchor):
 
 
 class CalendarWindow:
-    def __init__(self, repository):
+    def __init__(self, repository, google_sync=None):
+        if google_sync and google_sync.repo.database is not repository.database:
+            raise DatabaseError('구글 계정과 캘린더의 데이터베이스가 다릅니다.')
+        self.google_sync = google_sync
         self.repository = repository
         self.database = repository.database
         self.periods = []
@@ -32,7 +36,7 @@ class CalendarWindow:
 
     def get(self, period):
         entry = self.snapshots.get(period)
-        if entry and not self.database.is_locked and entry[0] == self.database.shared_write_revision:
+        if entry and not self.database.is_locked and entry[0] == self.database.calendar_revision:
             return entry[1]
         return None
 
@@ -85,14 +89,14 @@ class CalendarWindow:
         while not self.stopped and not self.database.is_locked:
             if prefetch and period not in self.periods:
                 return None
-            revision = self.database.shared_write_revision
+            revision = self.database.calendar_revision
             cached = None if force else self.get(period)
             if cached is not None:
                 return revision, cached
             snapshot = await self._shared(('read', period, revision, force), self.read, period, force=force)
             if snapshot is None or self.stopped or self.database.is_locked:
                 return None
-            if revision == self.database.shared_write_revision:
+            if revision == self.database.calendar_revision:
                 if not prefetch or period in self.periods:
                     self._remember(period, revision, snapshot)
                 return revision, snapshot
@@ -106,17 +110,17 @@ class CalendarWindow:
     async def refresh(self, period, loaded, *, force=False):
         if self.stopped or self.database.is_locked:
             return None
-        if loaded[0] != self.database.shared_write_revision:
+        if loaded[0] != self.database.calendar_revision:
             loaded = await self.load(period, force=force)
             if loaded is None:
                 return None
         revision, snapshot = loaded
-        calendars, local, holidays, _ = snapshot
+        calendars, local, holidays, _, google = snapshot
         result = await self._linked(calendars, period, revision, force)
         if result is None or self.stopped or self.database.is_locked:
             return None
         remote, message = result
-        if revision != self.database.shared_write_revision:
+        if revision != self.database.calendar_revision:
             # The feeds also commit cache writes. Re-read the committed summaries so
             # hides, deletions and edits during the download cannot be rolled back.
             fresh = await self.load(period)
@@ -124,7 +128,7 @@ class CalendarWindow:
                 return None
             revision, updated = fresh
             return revision, updated, message if updated[0] == calendars and updated[3] == remote else ''
-        updated = calendars, local, holidays, remote
+        updated = calendars, local, holidays, remote, google
         if self.get(period) is snapshot:
             self._remember(period, revision, updated)
         return revision, updated, message
@@ -132,7 +136,8 @@ class CalendarWindow:
     def read(self, period, *, force=False):
         calendars, local, holidays = self.repository.local_period(*period, force=force)
         remote, _ = self.linked_summaries(calendars, *period, cache_only=True)
-        return calendars, local, holidays, remote
+        google, items = read_google_display(self.google_sync, calendars, *period)
+        return calendars, local + items, holidays, remote, google
 
     def linked_summaries(self, calendars, first, last, *, force=False, cache_only=False):
         summaries, messages = [], []

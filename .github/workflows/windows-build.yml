@@ -44,6 +44,15 @@ jobs:
             - name: Build Windows installer and source archive
               run: python scripts/build_desktop.py
 
+            - name: Verify bundled database and calendar before upload
+              run: |
+                  $process = Start-Process -FilePath .\dist\maeumnarae\maeumnarae.exe -ArgumentList '--verify-distribution keyslots --verification-report build/bundle-check.json' -Wait -PassThru
+                  if ($process.ExitCode -ne 0) { throw "Bundle verification failed." }
+                  $report = Get-Content -Raw build/bundle-check.json | ConvertFrom-Json
+                  if (!$report.frozen -or $report.status -ne 'passed' -or $report.calendar -ne 'offline') {
+                      throw "Missing frozen calendar verification."
+                  }
+
             - name: Upload Windows build
               uses: actions/upload-artifact@v7
               with:

@@ -8,7 +8,8 @@ from nicegui import run, ui
 
 from maeumnarae.core.dates import KST, today_kst
 from maeumnarae.views.calendar.calendar_event_editor import open_event_editor
-from maeumnarae.views.calendar.calendar_loading import calendar_refresh_button, set_calendar_refreshing
+from maeumnarae.views.calendar.calendar_loading import calendar_refresh_button, set_calendar_refreshing, google_status
+from maeumnarae.services.calendar.google_display import GoogleDisplay
 from maeumnarae.views.calendar.fullcalendar import FullCalendar
 from maeumnarae.views.calendar.month_picker import month_picker
 from maeumnarae.services.calendar.calendar_dates import visible_days
@@ -26,6 +27,7 @@ from maeumnarae.repositories.calendar.calendar_repo import CalendarRepository
 from maeumnarae.services.calendar.school_calendar import SOURCE_URL
 from maeumnarae.services.calendar.google_calendar import REFRESH_SECONDS
 from maeumnarae.repositories.calendar.google_calendar_repo import GoogleCalendarRepository
+from maeumnarae.views.calendar.google_accounts import google_error, manage_account, render_accounts
 from maeumnarae.views.calendar.google_calendar_editor import edit_google_calendar, show_google_event
 
 
@@ -68,6 +70,7 @@ class CalendarView:
         self.navigation_epoch = 0
         self.navigation_sequence = 0
         self.calendars = []
+        self.google = GoogleDisplay()
         self.entries = {}
         self.visible_range = None
         self.loaded_range = None
@@ -89,6 +92,7 @@ class CalendarView:
                     self.next_button = ui.button('다음 달').props('flat dense icon-right=chevron_right')
                     ui.button('오늘', on_click=self.today).props('outline')
                     self.refresh_button = calendar_refresh_button(on_click=self.force_reload)
+                    self.update_status = google_status(self.window, lambda: self.google)
                     ui.space()
                     self.hide_names = ui.switch(
                         '이름 감추기', value=False, on_change=lambda: self.render_grid(),
@@ -97,16 +101,18 @@ class CalendarView:
                     with ui.button('캘린더 목록', icon='calendar_month').props('outline icon-right=expand_more'):
                         self.calendar_menu = ui.menu().props('anchor="bottom right" self="top right"').classes('rounded-xl shadow-lg')
                         with self.calendar_menu:
-                            with ui.column().classes('w-80 max-w-[85vw] gap-3 p-4'):
+                            with ui.column().classes('w-96 max-w-[90vw] gap-3 p-4'):
                                 ui.label('표시할 캘린더').classes('text-base font-semibold')
-                                self.calendar_list = ui.column().classes('w-full gap-3 max-h-80 overflow-y-auto')
+                                self.calendar_list = ui.column().classes('w-full gap-2')
                                 self.list_message = ui.label().classes('text-sm text-slate-500')
                                 ui.separator()
-                                self.hide_saturday = ui.checkbox('토요일 감추기', on_change=self.weekend_changed)
-                                self.hide_sunday = ui.checkbox('일요일 감추기', on_change=self.weekend_changed)
+                                with ui.row().classes('w-full gap-1'):
+                                    self.hide_saturday = ui.checkbox('토요일 감추기', on_change=self.weekend_changed)
+                                    self.hide_sunday = ui.checkbox('일요일 감추기', on_change=self.weekend_changed)
                                 ui.separator()
-                                ui.button('캘린더 추가', icon='add', on_click=lambda: self.open_calendar_editor()).props('outline').classes('w-full')
-                                ui.button('구글 캘린더 연결', icon='link', on_click=lambda: self.open_google_editor()).props('outline').classes('w-full')
+                                ui.button('오프라인 캘린더 추가', icon='add', on_click=lambda: self.open_calendar_editor()).props('outline').classes('w-full')
+                                ui.button('구글 계정 연결', icon='account_circle', on_click=lambda: self.manage_google('connect')).props('outline').classes('w-full')
+                                ui.button('주소로 구독하기 · 읽기 전용', icon='link', on_click=lambda: self.open_google_editor()).props('outline').classes('w-full')
                     self.mode = ui.toggle({'month': '월간', 'week': '주간', 'day': '일간', 'list': '목록'}, value='month', on_change=self.change_mode)
                     self.add_event = ui.button('일정 추가', icon='add', on_click=lambda: self.open_event_editor())
                     self.add_event.disable()
@@ -122,16 +128,16 @@ class CalendarView:
                 self.grid.on('reschedule', self.reschedule)
         month = visible_days(self.anchor, 'month')
         self.visible_range = (month[0], month[-1])
-        revision = self.repository.database.shared_write_revision
+        revision = self.repository.database.calendar_revision
         snapshot = self.window.get(self.visible_range)
         if snapshot:
-            calendars, local, holidays, remote = snapshot
-            prepared = calendars, local + remote, holidays
+            calendars, local, holidays, remote, google = snapshot
+            prepared = calendars, local + remote, holidays, google
         else:
             prepared = self.repository.prepared_period(*self.visible_range)
         if prepared is not None:
             self.display_period(*prepared)
-            if not any(c.visible and c.source in ('google_ics', 'neis') for c in self.calendars):
+            if (snapshot or not self.window.google_sync) and not any(c.visible and c.source in ('google_ics', 'neis') for c in self.calendars):
                 self.loaded_range = self.visible_range
                 self.loaded_revision = revision
         ui.timer(0, self.load_visible_range, once=True)
@@ -139,6 +145,8 @@ class CalendarView:
         ui.timer(REFRESH_SECONDS, self.refresh_google)
 
     async def force_reload(self):
+        if self.window.google_sync:
+            await self.window.google_sync.request_refresh()
         await self.reload(force=True)
 
     async def refresh_google(self):
@@ -160,10 +168,34 @@ class CalendarView:
         finally:
             self.editor_open = False
 
+    async def manage_google(self, action, item=None, value=None):
+        if self.editor_open:
+            return
+        self.editor_open = True
+        self.calendar_menu.close()
+        service = self.window.google_sync
+        try:
+            await manage_account(service, self.google, action, item, value)
+        except Exception as error:
+            ui.notify(google_error(error), type='warning')
+        finally:
+            self.editor_open = False
+            if service:
+                service.selection_changed()
+            if action == 'visible' and not self.calendar_list.is_deleted:
+                self.render_calendars()
+            await self.reload()
+
     def render_calendars(self):
         self.calendar_list.clear()
         with self.calendar_list:
+            groups = {'custom': '오프라인 캘린더', 'counseling': '오프라인 캘린더',
+                      'google_ics': '구독 캘린더', 'holidays': '공휴일과 학사일정', 'neis': '공휴일과 학사일정'}
+            heading = None
             for item in self.calendars:
+                if groups[item.source] != heading:
+                    heading = groups[item.source]
+                    ui.label(heading).classes('text-sm font-semibold text-primary')
                 with ui.row().classes('w-full items-center flex-nowrap gap-2'):
                     ui.element('span').classes('w-3 h-3 rounded-full shrink-0').style(f'background-color:{item.color}')
                     checkbox = ui.checkbox(item.name, value=item.visible,
@@ -176,11 +208,14 @@ class CalendarView:
                             'flat round dense color=negative aria-label="캘린더 삭제"').tooltip('캘린더 삭제')
                     if item.source == 'google_ics':
                         ui.button(icon='edit', on_click=lambda item=item: self.open_google_editor(item)).props(
-                            'flat round dense aria-label="구글 캘린더 연결 수정"').tooltip('연결 수정')
+                            'flat round dense aria-label="구독 수정"').tooltip('연결 수정')
                         ui.button(icon='link_off', on_click=lambda item=item: self.delete_calendar(item)).props(
-                            'flat round dense color=negative aria-label="구글 캘린더 연결 해제"').tooltip('연결 해제')
+                            'flat round dense color=negative aria-label="구독 캘린더 연결 해제"').tooltip('연결 해제')
                     if item.source in ('counseling', 'holidays', 'neis', 'google_ics'):
-                        ui.badge('연동').props('outline').classes('shrink-0')
+                        ui.badge('읽기 전용' if item.source == 'google_ics' else '연동').props('outline').classes('shrink-0')
+            if self.google.accounts:
+                ui.label('구글 캘린더').classes('text-sm font-semibold text-primary')
+                render_accounts(self.google, self.manage_google)
         self.list_message.text = '체크한 캘린더의 일정만 표시합니다.'
         self.add_event.set_enabled(any(item.source in ('custom', 'counseling') for item in self.calendars))
 
@@ -203,7 +238,7 @@ class CalendarView:
 
     async def refresh_if_changed(self) -> None:
         """다른 화면에서 커밋한 변경을 반영하고 편집 중에는 갱신을 미룬다."""
-        if not self.is_active() or self.grid.is_deleted or self.repository.database.is_locked or self.refreshing or self.editor_open or self.moving_event or self.loaded_revision == self.repository.database.shared_write_revision:
+        if not self.is_active() or self.grid.is_deleted or self.repository.database.is_locked or self.refreshing or self.editor_open or self.moving_event or self.loaded_revision == self.repository.database.calendar_revision:
             return
         await self.reload()
 
@@ -263,7 +298,7 @@ class CalendarView:
             return
         self.window.prepare(self.anchor)
         first, last = self.visible_range
-        revision = self.repository.database.shared_write_revision
+        revision = self.repository.database.calendar_revision
         if self.pending_load:
             start, end, pending_revision, request = self.pending_load
             if request == self.count_request and pending_revision == revision and start <= first and last <= end:
@@ -286,7 +321,7 @@ class CalendarView:
         first = min(month[0], self.visible_range[0])
         last = max(month[-1], self.visible_range[1])
         period = first, last
-        revision = self.repository.database.shared_write_revision
+        revision = self.repository.database.calendar_revision
         self.pending_load = (first, last, revision, request)
         self.window.prepare(self.anchor)
 
@@ -305,8 +340,8 @@ class CalendarView:
             if loaded is None or not current():
                 return
             self.loaded_revision, snapshot = loaded
-            calendars, local, holiday_days, cached_remote = snapshot
-            self.display_period(calendars, local + cached_remote, holiday_days)
+            calendars, local, holiday_days, cached_remote, google = snapshot
+            self.display_period(calendars, local + cached_remote, holiday_days, google)
             self.loaded_range = period
             self.grid.props('aria-busy=false')
 
@@ -315,8 +350,8 @@ class CalendarView:
                 return
             self.loaded_revision, updated, message = result
             if updated != snapshot:
-                calendars, local, holiday_days, remote = updated
-                self.display_period(calendars, local + remote, holiday_days)
+                calendars, local, holiday_days, remote, google = updated
+                self.display_period(calendars, local + remote, holiday_days, google)
             if message:
                 ui.notify(message, type='warning')
         except DatabaseError as error:
@@ -328,8 +363,11 @@ class CalendarView:
                 self.refreshing = False
                 set_calendar_refreshing(self.refresh_button, False)
 
-    def display_period(self, calendars, events, holidays):
-        if self.calendars != calendars or not self.calendar_list.default_slot.children:
+    def display_period(self, calendars, events, holidays, google=GoogleDisplay()):
+        changed = self.google != google
+        self.google = google
+        self.update_status()
+        if changed or self.calendars != calendars or not self.calendar_list.default_slot.children:
             self.calendars = calendars
             self.render_calendars()
         else:
@@ -372,7 +410,7 @@ class CalendarView:
         args = event.args
         try:
             entry = self.entries.get(args['id'])
-            if entry is None or self.editor_open or self.repository.database.is_locked:
+            if entry is None or entry.source == 'google_api' or self.editor_open or self.repository.database.is_locked:
                 raise ValueError('일정을 다시 확인해 주세요.')
             old_start = calendar_moment(args['oldStart'], entry.all_day)
             old_end = calendar_moment(args['oldEnd'], entry.all_day)
@@ -483,7 +521,7 @@ class CalendarView:
             with ui.context.client.content:
                 with ui.dialog().props('persistent') as dialog, ui.card().classes('w-full max-w-md p-6'):
                     google = item.source == 'google_ics'
-                    ui.label('구글 캘린더 연결 해제' if google else '캘린더 삭제').classes('text-xl font-bold')
+                    ui.label('구독 캘린더 연결 해제' if google else '캘린더 삭제').classes('text-xl font-bold')
                     ui.label(f'“{item.name}” 캘린더를 {"연결 해제" if google else "삭제"}할까요?').classes('break-words')
                     ui.label('앱의 연결 정보와 캐시만 삭제합니다. 구글의 일정은 유지됩니다.' if google else
                              '이 캘린더에 등록된 일정도 모두 삭제되며 되돌릴 수 없습니다.').classes('text-red-700')
@@ -516,7 +554,7 @@ class CalendarView:
             confirm.on_click(remove)
             if await dialog:
                 await self.reload()
-                ui.notify('구글 캘린더 연결을 해제했습니다.' if item.source == 'google_ics' else '캘린더를 삭제했습니다.', type='positive')
+                ui.notify('구독 캘린더 연결을 해제했습니다.' if item.source == 'google_ics' else '캘린더를 삭제했습니다.', type='positive')
         finally:
             self.editor_open = False
             if dialog is not None and not dialog.is_deleted:
@@ -537,6 +575,7 @@ class CalendarView:
             await self.reload()
 
         try:
-            await open_event_editor(self.repository, self.calendars, self.selected, changed, entry, initial_range=initial_range)
+            await open_event_editor(self.repository, self.calendars, self.selected, changed, entry,
+                                    initial_range=initial_range, google=self.google, service=self.window.google_sync)
         finally:
             self.editor_open = False

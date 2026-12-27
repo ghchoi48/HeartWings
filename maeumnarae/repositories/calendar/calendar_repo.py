@@ -27,7 +27,7 @@ class CalendarRepository:
             return None
         try:
             if not self.database.is_locked:
-                return self._periods.get((self.database.shared_write_revision, first, last))
+                return self._periods.get((self.database.calendar_revision, first, last))
         finally:
             self._period_lock.release()
 
@@ -37,12 +37,12 @@ class CalendarRepository:
             if self.database.is_locked:
                 self._periods.clear()
                 raise DatabaseOpenError('DB가 잠겨 있습니다.')
-            key = (self.database.shared_write_revision, first, last)
+            key = (self.database.calendar_revision, first, last)
             if not force and key in self._periods:
                 self._periods.move_to_end(key)
                 return self._periods[key]
             with self.database.session() as connection:
-                key = (self.database.shared_write_revision, first, last)
+                key = (self.database.calendar_revision, first, last)
                 calendars = self.list(connection=connection)
                 ids = [c.id for c in calendars if c.visible and c.source != 'holidays']
                 events = [CalendarEventSummary.from_event(event) for event in

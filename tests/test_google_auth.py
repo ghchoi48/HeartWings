@@ -6,6 +6,7 @@ from hashlib import sha256
 import logging
 import os
 import traceback
+from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlencode, urlsplit
@@ -135,6 +136,18 @@ class AuthTests(DatabaseTest, IsolatedAsyncioTestCase):
                 self.assertNotIn(b'private-', path.read_bytes())
         self.assertEqual(len(self.requests), 2)
 
+    async def test_callback_server_without_close_clients(self):
+        start_server = asyncio.start_server
+
+        async def start(*args, **kwargs):
+            server = await start_server(*args, **kwargs)
+            return SimpleNamespace(sockets=server.sockets, start_serving=server.start_serving,
+                                   close=server.close, wait_closed=server.wait_closed)
+
+        with patch.object(asyncio, 'start_server', start):
+            account = await self.login()
+            self.assertEqual(account.subject, 'private-sub')
+
     async def test_parallel_attempts_reject_bad_host_path_state_and_duplicates(self):
         first, a = await self.start()
         second, b = await self.start()
@@ -217,6 +230,31 @@ class AuthTests(DatabaseTest, IsolatedAsyncioTestCase):
         self.assertFalse(repo.events(selected))
         with self.assertRaises(GoogleAuthError):
             await self.service.access_token(account)
+
+    async def test_desktop_secret_only_in_token_requests(self):
+        with patch.dict(os.environ, MAEUMNARAE_GOOGLE_CLIENT_ID=CLIENT,
+                        MAEUMNARAE_GOOGLE_CLIENT_SECRET='private-desktop'):
+            service = GoogleAuthService(self.db, transport=self.transport)
+        task, query = await self.start(service)
+        self.assertNotIn('private-desktop', str(query))
+        self.responses.extend([response(), httpx.Response(200, json={'sub': 'private-sub'}), response()])
+        await callback(query)
+        account = await task
+        await service.access_token(account, rejected=await service.access_token(account))
+        self.assertEqual(len(self.requests), 3)
+        for request in self.requests:
+            self.assertEqual(b'private-desktop' in request.content, str(request.url) == oauth.TOKEN)
+
+    async def test_client_errors_are_sanitized(self):
+        for error, message in [('invalid_request', 'Client Secret'), ('invalid_client', 'Client ID'),
+                               ('redirect_uri_mismatch', '응답 주소')]:
+            task, query = await self.start()
+            self.responses.append(httpx.Response(400, json=dict(error=error,
+                                  error_description='client_secret is missing private-detail')))
+            await callback(query)
+            with self.assertRaisesRegex(GoogleAuthError, message) as caught:
+                await task
+            self.assertNotIn('private-detail', str(caught.exception))
 
     async def test_failed_exchange_no_secrets_or_redirects(self):
         missing = httpx.Response(200, json={'access_token': 'private-access', 'token_type': 'Bearer',

@@ -539,6 +539,7 @@ class _DatabaseState:
         self.lock = RLock()
         self.generation = 0
         self.topic_revisions = {}
+        self.calendar_revision = 0
         self.write_revision = 0
         self.automatic_retry_after = None
         self.automatic_backup_error = ''
@@ -711,7 +712,7 @@ class Database:
     def session(self, *, write: bool = False, topic: str | None = None):
         """작업 단위별 커밋/롤백/종료. 연결을 UI나 스레드 사이에 공유하지 않는다."""
         with self._session_lock:
-            with self._transaction(write=write) as connection:
+            with self._transaction(write=write, calendar_change=topic != 'google_sync_metadata') as connection:
                 yield connection
                 changed = write and connection.total_changes > 0
             if changed and topic:
@@ -726,6 +727,11 @@ class Database:
     def shared_write_revision(self):
         """Committed changes across unlocked clients using this database."""
         return self._state.write_revision
+
+    @property
+    def calendar_revision(self):
+        """동기화 시각과 인증값만 바뀌었을 때는 표시할 일정을 다시 만들지 않는다."""
+        return self._state.calendar_revision
 
     def lock(self) -> None:
         """진행 중인 트랜잭션 완료 후 키 참조를 해제하고 이후 DB 접근을 차단한다."""
@@ -806,7 +812,7 @@ class Database:
             self._invalidate_sessions(keep_current=True)
 
     @contextmanager
-    def _transaction(self, *, write: bool = False, rebuild_schema: bool = False):
+    def _transaction(self, *, write: bool = False, rebuild_schema: bool = False, calendar_change: bool = True):
         """잠금으로 보호된 세션 내부에서만 사용한다."""
         connection = self._connect(allow_upgrade=rebuild_schema)
         try:
@@ -821,6 +827,8 @@ class Database:
             if write and connection.total_changes:
                 self.write_revision += 1
                 self._state.write_revision += 1
+                if calendar_change:
+                    self._state.calendar_revision = self._state.write_revision
         except self.driver.IntegrityError:
             connection.rollback()
             raise ConflictError('같은 학년도·학년·반에 중복 번호가 있거나 연결된 학생/상담 기록 조건에 맞지 않습니다.') from None

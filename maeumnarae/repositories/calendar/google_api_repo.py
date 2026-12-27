@@ -97,6 +97,10 @@ class GoogleSyncBatch:
             yield (((key, *values) for key, values in self._first.items() if values is not None),
                    (key for key, values in self._first.items() if values is None))
 
+    @property
+    def empty(self):
+        return self._stage is None and not self._first
+
     def check(self, calendar):
         if self.cancelled.is_set() or self.calendar != calendar:
             raise ConflictError(_CHANGED)
@@ -123,8 +127,9 @@ class GoogleApiRepository:
         self._session_check = session_check
 
     @contextmanager
-    def _session(self, *, write=False):
-        with self.database.session(write=write, topic='calendar') as con:
+    def _session(self, *, write=False, metadata_only=False):
+        topic = 'google_sync_metadata' if metadata_only else 'calendar'
+        with self.database.session(write=write, topic=topic) as con:
             if self._session_check:
                 self._session_check()
             if self.database.session_generation != self.generation or database_id(self.database) != self.scope:
@@ -199,7 +204,7 @@ class GoogleApiRepository:
         """자동 갱신은 연결 세대를 유지하되 늦게 도착한 응답의 덮어쓰기를 막는다."""
         if not isinstance(replacement, SecretBytes) or not replacement.get_secret_value():
             raise ValueError('구글 계정을 다시 연결해 주세요.')
-        with self._session(write=True) as con:
+        with self._session(write=True, metadata_only=True) as con:
             self._check_account(con, account)
             changed = con.execute('''UPDATE google_api_accounts SET refresh_token=?
                                      WHERE id=? AND refresh_token=?''',
@@ -258,6 +263,15 @@ class GoogleApiRepository:
                 (sync and not (calendar.visible and calendar.sync_enabled))):
             raise ConflictError(_CHANGED)
 
+    def _display_calendar(self, con, calendar):
+        # 빈 증분 뒤에도 화면의 선택은 유효하다. 통신·커밋에는 _check의 엄격한 비교를 유지한다.
+        self._check_account(con, calendar.account)
+        current = self._get(con, calendar.account, calendar.id)
+        if calendar.model_copy(update=dict(sync_token=current.sync_token,
+                                           last_success_at=current.last_success_at)) != current:
+            raise ConflictError(_CHANGED)
+        return current
+
     def check_calendar(self, calendar: GoogleApiCalendar):
         """통신 전후에 선택·표시 상태와 조회를 시작한 세대를 확인한다."""
         with self._session() as con:
@@ -273,47 +287,58 @@ class GoogleApiRepository:
             return current
 
     def save_calendar(self, account: GoogleAccount, value: GoogleCalendarInput, *, expected=None):
+        with self._session(write=True) as con:
+            self._check_account(con, account)
+            return self._save_calendar(con, account, value, expected=expected)
+
+    def save_calendars(self, account: GoogleAccount, values):
+        """선택한 캘린더의 추가와 정보 갱신을 한 트랜잭션으로 처리한다."""
+        with self._session(write=True) as con:
+            self._check_account(con, account)
+            return [self._save_calendar(con, account, value) for value in values]
+
+    def _save_calendar(self, con, account, value, *, expected=None):
         if isinstance(value, GoogleApiCalendar):
             raise ValueError('저장된 캘린더를 다른 계정에 복사할 수 없습니다.')
         value = GoogleCalendarInput.model_validate(value)
-        with self._session(write=True) as con:
-            self._check_account(con, account)
-            if expected is not None:
-                if expected.account != account or expected.remote_id != value.remote_id:
-                    raise ConflictError(_CHANGED)
-                self._check(con, expected, sync=True)
-            previous = con.execute('SELECT * FROM google_api_calendars WHERE account_id=? AND remote_id=?',
-                                   (account.id, value.remote_id)).fetchone()
-            args = (value.name, value.color, value.time_zone, value.access_role)
-            if not previous:
-                calendar_id = con.execute('''INSERT INTO google_api_calendars
-                    (account_id,remote_id,name,color,time_zone,access_role) VALUES (?,?,?,?,?,?)''',
-                    (account.id, value.remote_id, *args)).lastrowid
-            else:
-                calendar_id = previous['id']
-                if previous['access_role'] != value.access_role:
-                    self._clear(con, calendar_id)
-                elif previous['time_zone'] != value.time_zone:
-                    # 시간대 변경은 전체 조회가 끝날 때까지 마지막 정상본을 유지한다.
-                    con.execute('UPDATE google_api_calendars SET sync_token=NULL WHERE id=?', (calendar_id,))
-                if args != tuple(previous[k] for k in ('name', 'color', 'time_zone', 'access_role')):
-                    con.execute('''UPDATE google_api_calendars SET name=?,color=?,time_zone=?,access_role=?,
-                                   revision=revision+1 WHERE id=?''', (*args, calendar_id))
-            return self._get(con, account, calendar_id)
+        if expected is not None:
+            if expected.account != account or expected.remote_id != value.remote_id:
+                raise ConflictError(_CHANGED)
+            self._check(con, expected, sync=True)
+        previous = con.execute('SELECT * FROM google_api_calendars WHERE account_id=? AND remote_id=?',
+                               (account.id, value.remote_id)).fetchone()
+        args = (value.name, value.color, value.time_zone, value.access_role)
+        if not previous:
+            calendar_id = con.execute('''INSERT INTO google_api_calendars
+                (account_id,remote_id,name,color,time_zone,access_role) VALUES (?,?,?,?,?,?)''',
+                (account.id, value.remote_id, *args)).lastrowid
+        else:
+            calendar_id = previous['id']
+            if previous['access_role'] != value.access_role:
+                self._clear(con, calendar_id)
+            elif previous['time_zone'] != value.time_zone:
+                # 시간대 변경은 전체 조회가 끝날 때까지 마지막 정상본을 유지한다.
+                con.execute('UPDATE google_api_calendars SET sync_token=NULL WHERE id=?', (calendar_id,))
+            if args != tuple(previous[k] for k in ('name', 'color', 'time_zone', 'access_role')):
+                con.execute('''UPDATE google_api_calendars SET name=?,color=?,time_zone=?,access_role=?,
+                               revision=revision+1 WHERE id=?''', (*args, calendar_id))
+        return self._get(con, account, calendar_id)
 
-    def set_preferences(self, calendar: GoogleApiCalendar, *, visible: bool, sync_enabled: bool):
+    def set_preferences(self, calendar: GoogleApiCalendar, *, visible: bool, sync_enabled: bool, color=None):
         if type(visible) is not bool or type(sync_enabled) is not bool:
             raise ValueError('캘린더 설정을 확인해 주세요.')
         with self._session(write=True) as con:
-            self._check(con, calendar)
-            if (visible, sync_enabled) != (calendar.visible, calendar.sync_enabled):
-                con.execute('UPDATE google_api_calendars SET visible=?,sync_enabled=?,revision=revision+1 WHERE id=?',
-                            (visible, sync_enabled, calendar.id))
+            self._display_calendar(con, calendar)
+            color = calendar.color if color is None else color
+            GoogleApiCalendar.model_validate(calendar.model_copy(update={'color': color}))
+            if (visible, sync_enabled, color) != (calendar.visible, calendar.sync_enabled, calendar.color):
+                con.execute('UPDATE google_api_calendars SET visible=?,sync_enabled=?,color=?,revision=revision+1 WHERE id=?',
+                            (visible, sync_enabled, color, calendar.id))
             return self._get(con, calendar.account, calendar.id)
 
     def disconnect_calendar(self, calendar: GoogleApiCalendar):
         with self._session(write=True) as con:
-            self._check(con, calendar)
+            self._display_calendar(con, calendar)
             con.execute('DELETE FROM google_api_calendars WHERE id=?', (calendar.id,))
 
     @staticmethod
@@ -355,7 +380,7 @@ class GoogleApiRepository:
 
     def pending_split(self, calendar):
         with self._session() as con:
-            self._check(con, calendar)
+            self._display_calendar(con, calendar)
             if not calendar.visible or calendar.error_code == 'permission':
                 return None
             return self._split(con, calendar)
@@ -412,7 +437,8 @@ class GoogleApiRepository:
         else:
             batch = GoogleSyncBatch(calendar)
             batch.append(events)
-        with batch.rows() as (updates, deletions), self._session(write=True) as con:
+        metadata_only = not full and batch.empty and not calendar.error_code
+        with batch.rows() as (updates, deletions), self._session(write=True, metadata_only=metadata_only) as con:
             batch.check(calendar)
             self._check(con, calendar, sync=True)
             con.set_progress_handler(lambda: int(batch.cancelled.is_set()), 10000)
@@ -424,8 +450,9 @@ class GoogleApiRepository:
                                AND (remote_event_id=? OR recurring_event_id=?)''',
                             ((calendar.id, key, key) for key in deletions))
             con.execute('''UPDATE google_api_calendars SET sync_token=?,query_version=?,last_success_at=?,
-                           error_code=NULL,revision=revision+1 WHERE id=?''',
-                        (next_token, query_version, datetime.now(timezone.utc).isoformat(), calendar.id))
+                           error_code=NULL,revision=revision+? WHERE id=?''',
+                        (next_token, query_version, datetime.now(timezone.utc).isoformat(), int(not metadata_only),
+                         calendar.id))
             batch.check(calendar)
             return self._get(con, calendar.account, calendar.id)
 
@@ -452,16 +479,19 @@ class GoogleApiRepository:
                            for day in (end, start))
             args.extend((last, first, end.isoformat(), last, start.isoformat(), first))
         with self._session() as con:
-            self._check(con, calendar)
+            self._display_calendar(con, calendar)
             if not calendar.visible or calendar.error_code == 'permission':
                 return []
             return [_event(row) for row in con.execute(query + ' ORDER BY id', args)]
 
     def event(self, calendar: GoogleApiCalendar, event_id: int):
+        return self.display_event(calendar, event_id)[1]
+
+    def display_event(self, calendar: GoogleApiCalendar, event_id: int):
         with self._session() as con:
-            self._check(con, calendar)
+            calendar = self._display_calendar(con, calendar)
             row = con.execute('SELECT * FROM google_api_events WHERE api_calendar_id=? AND id=?',
                               (calendar.id, event_id)).fetchone()
             if not calendar.visible or calendar.error_code == 'permission' or not row:
                 raise NotFoundError('일정을 찾을 수 없습니다.')
-            return _event(row)
+            return calendar, _event(row)

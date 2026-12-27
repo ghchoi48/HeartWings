@@ -81,9 +81,13 @@ async def authorize(client_id, check):
     verifier = secrets.token_urlsafe(64)
     challenge = urlsafe_b64encode(sha256(verifier.encode()).digest()).rstrip(b'=').decode()
     result = asyncio.get_running_loop().create_future()
+    clients = set()
 
     async def receive(reader, writer):
+        clients.add(writer)
         try:
+            if result.done():
+                return
             async with asyncio.timeout(2):
                 raw = await reader.readuntil(b'\r\n\r\n')
                 value = _callback(raw, host, state)
@@ -100,6 +104,7 @@ async def authorize(client_id, check):
             # 불완전한 요청이나 브라우저의 사전 연결도 시도 자체를 끝내지 않는다.
             pass
         finally:
+            clients.discard(writer)
             writer.close()
 
     try:
@@ -127,7 +132,9 @@ async def authorize(client_id, check):
     finally:
         result.cancel()
         server.close()
-        server.close_clients()
+        # uvloop 서버에는 close_clients()가 없다. 브라우저의 사전 연결도 직접 닫는다.
+        for writer in clients:
+            writer.close()
         await server.wait_closed()
 
 
@@ -162,8 +169,18 @@ async def request(url, *, check, data=None, access=None, transport=None):
             raise GoogleAuthError(_INVALID)
         if response.status_code == 200:
             return payload
-        if url == TOKEN and payload.get('error') == 'invalid_grant':
-            raise InvalidGrant()
+        if url == TOKEN:
+            error = payload.get('error')
+            if error == 'invalid_grant':
+                raise InvalidGrant()
+            if error == 'invalid_request' and 'client_secret' in str(payload.get('error_description', '')).lower():
+                raise GoogleAuthError('구글에서 Client Secret을 요구합니다. 데스크톱 앱 인증 설정을 확인해 주세요.')
+            if error in ('invalid_client', 'unauthorized_client'):
+                raise GoogleAuthError('구글이 앱 인증을 거부했습니다. 데스크톱 앱의 Client ID와 인증 설정을 확인해 주세요.')
+            if error == 'redirect_uri_mismatch':
+                raise GoogleAuthError('로그인 응답 주소가 일치하지 않습니다. 데스크톱 앱용 Client ID를 사용해 주세요.')
+        if url == USER_INFO:
+            raise GoogleAuthError('구글 계정 식별 정보를 확인하지 못했습니다. 다시 로그인해 주세요.')
         raise GoogleAuthError('구글에서 연결을 허용하지 않았습니다. 계정과 앱 설정을 확인해 주세요.')
     except GoogleAuthError:
         raise

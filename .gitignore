@@ -64,6 +64,8 @@
 !/tests/test_google_sync.py
 !/tests/test_google_event_editor.py
 !/tests/test_google_recurrence.py
+!/tests/test_google_calendar_ui.py
+!/tests/test_google_release.py
 !/tests/test_followups.py
 !/tests/test_report_history.py
 !/tests/test_case_templates.py

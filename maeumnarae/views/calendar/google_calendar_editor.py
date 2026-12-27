@@ -13,7 +13,7 @@ from maeumnarae.services.calendar.google_calendar import download, events_from_i
 def show_google_event(entry):
     with ui.dialog() as dialog, ui.card().classes('w-full max-w-lg p-6'):
         ui.label(entry.title).classes('text-xl font-bold break-words')
-        ui.label(f'{entry.calendar_name} · 구글 캘린더 · 읽기 전용')
+        ui.label(f'{entry.calendar_name} · 구독 캘린더 · 읽기 전용')
         first = entry.starts_at.astimezone(KST)
         end = first + timedelta(minutes=entry.duration_minutes)
         if entry.all_day:
@@ -38,7 +38,8 @@ async def edit_google_calendar(database, item=None):
     try:
         with ui.context.client.content:
             with ui.dialog().props('persistent') as dialog, ui.card().classes('w-full max-w-lg p-6'):
-                ui.label('구글 캘린더 연결 수정' if item else '구글 캘린더 연결').classes('text-xl font-bold')
+                ui.label('구독 캘린더 수정' if item else '주소로 구독하기').classes('text-xl font-bold')
+                ui.label('구글 계정으로 이미 연결했다면 같은 일정이 두 번 표시될 수 있습니다.').classes('text-sm')
                 name = ui.input('캘린더 이름', value=item.name if item else '구글 캘린더').props('outlined maxlength=100').classes('w-full')
                 color = ui.color_input('색상', value=item.color if item else '#4285f4', preview=True).classes('w-full')
                 color.picker.q_color.props('format-model=hex')

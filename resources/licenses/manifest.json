@@ -10093,6 +10093,28 @@
       "asset_audit": true
     },
     {
+      "name": "tzdata",
+      "version": "2026.6",
+      "license": "Apache-2.0",
+      "source": "https://github.com/python/tzdata",
+      "text_file": "libraries/tzdata.txt",
+      "license_sha256": "efdb21d00fd7c3ba7c9a523984c5d4a037dce65d8f35a4abe2bf58d3a17ff24f",
+      "license_files": [
+        {
+          "file": "python/tzdata/tzdata-2026.6.dist-info/licenses/LICENSE",
+          "origin": "tzdata-2026.6.dist-info/licenses/LICENSE",
+          "source": "https://pypi.org/project/tzdata/2026.6/",
+          "sha256": "df58f69ea88683035d720b5375bcef0cf5aeaa98a1d098d572e0992c378deb46"
+        },
+        {
+          "file": "python/tzdata/tzdata-2026.6.dist-info/licenses/licenses/LICENSE_APACHE",
+          "origin": "tzdata-2026.6.dist-info/licenses/licenses/LICENSE_APACHE",
+          "source": "https://pypi.org/project/tzdata/2026.6/",
+          "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+        }
+      ]
+    },
+    {
       "name": "icalendar",
       "version": "6.3.2",
       "license": "BSD-2-Clause",

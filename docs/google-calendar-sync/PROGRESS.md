@@ -1,5 +1,42 @@
 # Google Calendar 동기화 진행 기록
 
+## 9단계 후속 수정 · DB를 연 뒤 빈 화면 · 2026-12-26
+
+`maeumnarae/application.py`에서 구글 설정이 있을 때 삭제된 로그인·최초 설정 화면을 참조하던 문제를 수정했다. 남아 있는 화면에서 동기화와 온라인 복귀 이벤트를 등록한다. `tests/test_google_release.py`에 회귀 검사를 추가했다. [검증 기록](TEST_PLAN.md#db-열기-후-빈-화면)에서 관련 43건과 Chrome 재로그인 결과를 확인할 수 있다. 실제 Google 승인과 수정 후 설치본은 미검증이다. 기존 시험 DMG에는 이 수정이 없으므로 배포 전 다시 빌드한다.
+
+## 9단계 통합 검증·배포 준비 · 2026-12-26
+
+**현 환경의 통합 검증과 수정 완료, 공개 배포 보류.** [검증 결과](TEST_PLAN.md#9단계-통합-검증) · [사용 설명서](USER_GUIDE.md) · [계정 설정](GOOGLE_SETUP.md) · [출시 전 확인](RELEASE_CHECKLIST.md)
+
+| 변경 파일 | 주요 내용 |
+| --- | --- |
+| `maeumnarae/core/database.py`, `maeumnarae/repositories/calendar/{calendar_repo,google_api_repo}.py`, `maeumnarae/services/calendar/{calendar_window,google_sync,google_display,fullcalendar_events}.py` | 빈 증분·인증 갱신 때 표시 자료 유지, 엄격한 커밋과 최신 시각 표시, 권한 확인 실패 시 숨김, 회차 조회 중 불필요한 갱신 제거, 표시 요약 출력과 대비색 계산 개선 |
+| `maeumnarae/views/calendar/{calendar_loading,calendar_view,google_api_editor}.py`, `maeumnarae/widgets/calendar.py` | 홈·전체 화면의 변경 감지와 상세 재확인 |
+| `maeumnarae/core/distribution_check.py`, `packaging/{release_sources.py,maeumnarae.spec,maeumnarae-data.spec}`, `.github/workflows/windows-build.yml` | 인증 파일·표식 검사와 리소스 제외 통일, 임시 경로 보정, 시간대·구독·빈 DB 서비스 검사, Windows 업로드 전 실행 검사 |
+| `requirements/base.txt`, `resources/licenses/{manifest.json,THIRD_PARTY_NOTICES.md,libraries/tzdata.txt,python/tzdata/}` | 기존 의존성 tzdata 버전 고정, 저작권과 Apache 원문 2개 및 해시 추가 |
+| `.gitignore`, `tests/test_google_{release,sync,recurrence}.py`, 이 폴더의 문서 6개 | 통합·회귀 검사 8건 추가, 설계·진행·검증·설정 갱신과 사용자·배포 문서 작성 |
+
+**검증** · 전체 342건 통과(235.383초), 실패·오류·건너뜀 0건. 합성 자료로 1천·1만 건, 반복 6,200회, 두 계정과 세 캘린더의 요청·표시·메모리, 실제 로컬 콜백과 모의 Google 통신을 확인했다. Chrome 두 테마와 macOS pywebview 시험 창, PyInstaller 앱·CLI와 DMG 생성·검증, 마운트한 앱의 임시 DB 로그인 페이지, 대응 소스 해시를 확인했다. 기존 작업 트리와 dist를 보존하고 임시 사본에서 빌드했다.
+
+**남은 문제와 인계** · 새 번들 Python 고지 87개 중 32개에 버전·명칭 차이가 있고 새 자산 감사가 필요하다. 기존 고지 전체를 이 개발 환경에 맞춰 덮어쓰지 않았다. 전용 Google 계정의 승인·갱신·웹 대조, Windows 설치·Actions, macOS 설치·업데이트·공증, 장기·강제 종료 검증을 남겼다. 배포용 클라이언트 ID 전달과 공개 검증을 마친 후 체크리스트에 따라 재검증한다. 배포·업로드·버전 변경은 하지 않았다.
+
+## 8단계 완료 · 2026-12-26
+
+기존 캘린더 목록·일정 편집기·홈 위젯에 구글 계정과 양방향 일정을 통합했다. 오프라인 기본 저장, 상담 예약과 읽기 전용 구독을 유지했다. 유형 간 자동 복사·이전은 없다. DB 스키마, 배포 설정, 프로젝트 의존성 및 라이선스는 변경하지 않았다.
+
+| 변경 파일 · 앱 경로는 `maeumnarae/` 기준 | 주요 내용 |
+| --- | --- |
+| `application.py`, `views/shell/app_layout.py`, `services/calendar/{calendar_window,google_display,fullcalendar_events,google_sync}.py` | 기존 서비스와 기간 캐시 공유, 회차 표시, 수동 갱신과 통신 오류 상태 |
+| `repositories/calendar/google_api_repo.py`, `views/calendar/{calendar_view,google_accounts,google_calendar_editor,calendar_loading}.py` | 계정별 연결·재연결·해제, 표시·동기화·색상, 구독 중복 안내와 상태 표시 |
+| `views/calendar/{calendar_event_editor,event_time_fields,google_api_editor}.py`, `widgets/calendar.py` | 날짜·시간 입력 공유, 초안 분리, 읽기 제한, 반복 범위·삭제 확인, 충돌 비교와 재검토, 홈 갱신 |
+| `.gitignore`, [test_google_calendar_ui.py](../../tests/test_google_calendar_ui.py), [ARCHITECTURE.md](ARCHITECTURE.md), [TEST_PLAN.md](TEST_PLAN.md), `PROGRESS.md` | 합성 자료 회귀 검사와 검증 기록 |
+
+**검증** · [자동 검사 173건 통과](TEST_PLAN.md#8단계-검증-결과). macOS Chrome의 실제 NiceGUI 화면에서 두 테마, 작은 창, 긴 이름과 다중 계정, 오프라인 저장, 구글 생성·충돌 재저장·위젯 삭제, 반복 범위, 연결 오류와 계정 해제를 모의 자료로 확인했다. 초안 폐기 취소 시 원래 캘린더를 복원하도록 수정한 뒤 재확인했다.
+
+**남은 문제** · 125%·150%는 Chrome 모의 배율이다. 실제 Google 인증·일정 변경, Windows와 macOS 네이티브 화면 및 설치본은 검증하지 않았다. 복잡한 반복 변경이나 동일 회차를 특정할 수 없는 충돌은 구글 웹에서 확인해야 한다.
+
+**다음 단계 참고** · [계정 설정](GOOGLE_SETUP.md)과 [통합 방식](ARCHITECTURE.md#8단계-화면-통합)을 참고한다. 9단계는 시작하지 않았다.
+
 ## 7단계 완료 · 2026-12-26
 
 Google 반복 일정의 기간별 표시와 개별 회차 예외, 이 일정만·이 일정 및 이후 일정·모든 일정의 수정과 삭제를 서비스에 구현했다. 로컬·ICS의 처리 코드, 의존성, 라이선스와 배포 설정은 유지했다.

@@ -12,7 +12,7 @@ from maeumnarae.repositories.calendar.google_api_repo import GoogleSyncBatch
 from maeumnarae.services.calendar._google_oauth import ConnectionFailed
 from maeumnarae.services.calendar.google_api import GoogleApiClient, GoogleApiError
 from maeumnarae.services.calendar.google_auth import GoogleAuthError, GoogleAuthService
-from maeumnarae.services.calendar.google_event_editor import GoogleEventEditor
+from maeumnarae.services.calendar.google_event_editor import GoogleEventEditor, GoogleWriteResult
 from maeumnarae.services.calendar.google_series_editor import GoogleSeriesEditor, check_split, read_period
 
 QUERY_VERSION = 1
@@ -46,6 +46,7 @@ class _Schedule:
         self.jobs = {}
         self.locks = defaultdict(asyncio.Lock)
         self.due = {}
+        self.success_times = {}
         self.retry_after = {}
         self.next_scan = 0
         self.last_wake = None
@@ -61,6 +62,8 @@ class _Schedule:
             self.retry_after[item.id] = now + retry_after
         deadline = now + max(delay, retry_after)
         self.due[item.id] = (item.revision, deadline, failures)
+        if item.last_success_at:
+            self.success_times[item.id] = item.last_success_at
         self.next_scan = min(self.next_scan, deadline)
 
 
@@ -179,6 +182,8 @@ class GoogleSyncService:
             return []
         if automatic:
             selected = {item.id for item in targets}
+            for key in schedule.success_times.keys() - selected:
+                del schedule.success_times[key]
             for key in schedule.due.keys() - selected:
                 del schedule.due[key]
             for key in schedule.retry_after.keys() - selected:
@@ -203,6 +208,29 @@ class GoogleSyncService:
             return True
         schedule.retry_after.pop(item.id, None)
         return False
+
+    def last_success(self, calendar):
+        return self._schedule.success_times.get(calendar.id, calendar.last_success_at)
+
+    @property
+    def syncing(self):
+        return bool(self._schedule.jobs)
+
+    @property
+    def auth(self):
+        self._check()
+        return self._auth
+
+    async def calendar_choices(self, account):
+        return await GoogleApiClient(self.auth, account, transport=self._transport).list_calendars()
+
+    def selection_changed(self):
+        self._schedule.next_scan = 0
+        self._wake.set()
+
+    async def request_refresh(self):
+        """화면은 요청 등록까지만 기다리고 커밋된 결과를 DB 변경으로 받는다."""
+        await self._scan(automatic=False)
 
     async def refresh(self):
         """수동 전체 새로고침. 한 계정의 실패나 해제는 다른 작업에 전파하지 않는다."""
@@ -270,17 +298,21 @@ class GoogleSyncService:
                 api = GoogleApiClient(self._auth, current.account, transport=self._transport)
                 try:
                     result = await operation(api, self.repo, current)
-                except GoogleApiError as error:
+                except (GoogleApiError, ConnectionFailed) as error:
+                    if _error_code(error) == 'network':
+                        await asyncio.to_thread(self.repo.record_error, current, 'network')
+                        raise
                     if error.retry_after:
                         self._schedule.retry_after[current.id] = time.monotonic() + error.retry_after
                     if error.code == 'permission' and error.status:
                         await asyncio.to_thread(self.repo.record_error, current, 'permission')
                     raise
                 self._check()
-                # 단건 결과로 목록 토큰을 바꾸지 않고 기존 자동 조회에서 확인한다.
-                self._schedule.next_scan = 0
-                self._schedule.due.pop(current.id, None)
-                self._wake.set()
+                # 단건 변경만 증분으로 확인한다. 회차를 열어 조회만 한 경우 예약을 유지한다.
+                if isinstance(result, GoogleWriteResult):
+                    self._schedule.next_scan = 0
+                    self._schedule.due.pop(current.id, None)
+                    self._wake.set()
                 return result
 
         self._check()
@@ -341,6 +373,7 @@ class GoogleSyncService:
             api = GoogleApiClient(self._auth, calendar.account, transport=self._transport)
             full = not calendar.sync_token or calendar.query_version != QUERY_VERSION
             expired = False
+            denied = False
             retry_after = 0
             try:
                 self._check()
@@ -351,6 +384,7 @@ class GoogleSyncService:
                         expired = True
                     elif error.code in ('permission', 'missing', 'gone'):
                         # 실제 권한이나 시간대가 바뀌었을 때만 선택 정보를 조건부 갱신한다.
+                        denied = True
                         await self._auth.check_access(calendar.account, calendar)
                         current = await api.get_calendar(calendar.remote_id)
                         if (current.access_role, current.time_zone) == (calendar.access_role, calendar.time_zone):
@@ -366,8 +400,9 @@ class GoogleSyncService:
                 if isinstance(error, GoogleApiError):
                     retry_after = error.retry_after
                 try:
-                    result = await asyncio.to_thread(self.repo.record_error, calendar, _error_code(error),
-                                                     expired=expired)
+                    # 목록 재확인 중 통신이 끊겨도 권한을 잃은 캐시를 다시 보여 주지 않는다.
+                    code = 'permission' if denied else _error_code(error)
+                    result = await asyncio.to_thread(self.repo.record_error, calendar, code, expired=expired)
                 except Exception:
                     return None  # 잠금·해제 또는 더 최신 변경이 있으면 실패 기록도 남기지 않는다.
             self._schedule.completed(result, retry_after)
