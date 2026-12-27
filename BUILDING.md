@@ -90,6 +90,8 @@ python main.py --browser --db ./dev.db
 python main.py --db ./dev.db
 ```
 
+캘린더 목록의 **구글 계정 연결** 버튼은 기본적으로 숨겨집니다. 데스크톱이나 브라우저에서 새 계정 연결을 시험하려면 실행 명령에 `--show-google-connect`를 추가하세요. 이 옵션은 버튼 표시만 제어합니다. 실제 연결에는 Google OAuth 설정이 별도로 필요합니다.
+
 > [!IMPORTANT]
 > `--db`를 생략하면 사용자 데이터 폴더에서 소스 실행은 `dev.db`, 패키징한 앱은 `maeumnarae.db`를 엽니다. 직접 빌드한 앱도 설치본의 자료를 열 수 있으므로 테스트할 때는 DB 경로를 명시하세요. DB 옆의 보안 설정 파일도 함께 유지하세요.
 
@@ -120,6 +122,10 @@ export TMPDIR="$PWD/build/test-tmp"
 ```
 
 ## 데스크톱 패키지 생성
+
+Google 계정 연결을 제공하려면 빌드 전에 해당 OS의 Desktop app **공개 Client ID**만 지정합니다. Windows PowerShell에서는 `$env:MAEUMNARAE_BUILD_GOOGLE_CLIENT_ID = '<공개 Client ID>'`, macOS에서는 `export MAEUMNARAE_BUILD_GOOGLE_CLIENT_ID='<공개 Client ID>'`를 사용합니다. Windows 태그 빌드는 GitHub Actions 저장소 변수 `GOOGLE_CLIENT_ID_WINDOWS`를 사용합니다. 소스 ZIP에서 재빌드할 때도 별도로 지정합니다.
+
+설치본은 번들의 `google-desktop-id.txt`만 읽습니다. ID를 생략하면 오프라인 일정과 주소 구독을 사용할 수 있습니다. Secret과 OAuth JSON은 제공하지 마세요. 배포 전 전용 시험 계정에서 최초 승인과 재실행 후 토큰 갱신을 모두 확인하세요.
 
 실행용 의존성만 설치했다면 먼저 빌드용 패키지를 설치하세요. Windows에서 설치 컴파일러를 찾지 못하면 `ISCC.exe`가 있는 폴더를 PATH에 추가하거나 `ISCC_PATH`에 실행 파일의 전체 경로를 지정합니다.
 

@@ -42,6 +42,8 @@ jobs:
               run: choco install innosetup --version=6.7.1 --yes --allow-downgrade --no-progress
 
             - name: Build Windows installer and source archive
+              env:
+                  MAEUMNARAE_BUILD_GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID_WINDOWS }}
               run: python scripts/build_desktop.py
 
             - name: Verify bundled database and calendar before upload

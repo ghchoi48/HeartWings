@@ -2,8 +2,6 @@
 
 import asyncio
 from functools import wraps
-import os
-import re
 from threading import Event, Lock
 from time import monotonic
 from weakref import WeakKeyDictionary
@@ -12,6 +10,7 @@ from pydantic import SecretStr
 
 from maeumnarae.core.database import ConflictError, Database, DatabaseError
 from maeumnarae.core.google_api_models import GoogleAccount, GoogleApiCalendar
+from maeumnarae.core.google_client import CLIENT_ID, configured_client
 from maeumnarae.repositories.calendar.google_api_repo import GoogleApiRepository
 from maeumnarae.services.calendar import _google_oauth as oauth
 from maeumnarae.services.calendar._google_oauth import GoogleAuthError
@@ -39,13 +38,12 @@ class GoogleAuthService:
     """같은 NiceGUI 이벤트 루프에서 사용한다. 창을 닫을 때 close()를 호출한다."""
 
     def __init__(self, database: Database, client_id=None, *, transport=None, session_check=None):
-        configured_id = os.environ.get('MAEUMNARAE_GOOGLE_CLIENT_ID', '')
+        configured_id, secret = configured_client()
         if client_id is None:
             client_id = configured_id
-        if not isinstance(client_id, str) or not re.fullmatch(r'[A-Za-z0-9_-]+\.apps\.googleusercontent\.com', client_id):
+        if not isinstance(client_id, str) or not CLIENT_ID.fullmatch(client_id):
             raise GoogleAuthError('이 앱에 구글 계정 연결 설정이 없습니다.')
-        secret = os.environ.get('MAEUMNARAE_GOOGLE_CLIENT_SECRET') if client_id == configured_id else None
-        self._client_secret = SecretStr(secret) if secret else None
+        self._client_secret = SecretStr(secret) if secret and client_id == configured_id else None
         try:
             self.repo = GoogleApiRepository(database, client_id, session_check=session_check)
         except DatabaseError:

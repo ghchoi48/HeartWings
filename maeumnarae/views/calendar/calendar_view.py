@@ -58,9 +58,11 @@ def show_school_event(entry):
 
 class CalendarView:
     def __init__(self, calendar_repository: CalendarRepository, on_open: Callable[[int], Awaitable[None]],
-                 on_open_linked: Callable[[CalendarEvent], Awaitable[None]] | None = None, *, window=None, is_active=None):
+                 on_open_linked: Callable[[CalendarEvent], Awaitable[None]] | None = None, *, window=None, is_active=None,
+                 show_google_connect: bool = False):
         self.repository = calendar_repository
         self.window = window or CalendarWindow(calendar_repository)
+        self.show_google_connect = show_google_connect
         self.on_open = on_open
         self.on_open_linked = on_open_linked
         self.is_active = is_active or (lambda: True)
@@ -111,7 +113,9 @@ class CalendarView:
                                     self.hide_sunday = ui.checkbox('일요일 감추기', on_change=self.weekend_changed)
                                 ui.separator()
                                 ui.button('오프라인 캘린더 추가', icon='add', on_click=lambda: self.open_calendar_editor()).props('outline').classes('w-full')
-                                ui.button('구글 계정 연결', icon='account_circle', on_click=lambda: self.manage_google('connect')).props('outline').classes('w-full')
+                                if self.show_google_connect:
+                                    ui.button('구글 계정 연결', icon='account_circle',
+                                              on_click=lambda: self.manage_google('connect')).props('outline').classes('w-full')
                                 ui.button('주소로 구독하기 · 읽기 전용', icon='link', on_click=lambda: self.open_google_editor()).props('outline').classes('w-full')
                     self.mode = ui.toggle({'month': '월간', 'week': '주간', 'day': '일간', 'list': '목록'}, value='month', on_change=self.change_mode)
                     self.add_event = ui.button('일정 추가', icon='add', on_click=lambda: self.open_event_editor())

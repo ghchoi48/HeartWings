@@ -47,7 +47,8 @@ def _start_calendar_sync(root, database):
         return sync
 
 
-def register_page(path: Path, *, native_window: bool = False, keyslots: bool = True) -> None:
+def register_page(path: Path, *, native_window: bool = False, keyslots: bool = True,
+                  show_google_connect: bool = False) -> None:
     """페이지마다 비밀번호를 입력받는다. 전역으로 잠금 해제된 저장소를 공유하지 않는다."""
     register_fonts()
     app.on_shutdown(shutdown_google_sync)
@@ -336,7 +337,7 @@ def register_page(path: Path, *, native_window: bool = False, keyslots: bool = T
 
             AppLayout(StudentRepository(database), CounselingRepository(database),
                       ReportingRepository(database), on_lock=lock_database,
-                      display=display, counselor_name=counselor_name,
+                      display=display, counselor_name=counselor_name, show_google_connect=show_google_connect,
                       on_header_change=school_heading.set_text, google_sync=sync).build(root, drawer, header)
             drawer.set_visibility(True)
             drawer.show()
@@ -439,6 +440,7 @@ def main() -> None:
     mode.add_argument('--browser', dest='native', action='store_false', help='브라우저에서 실행')
     parser.set_defaults(native=True)
     parser.add_argument('--no-open', action='store_true', help='브라우저 자동 열기 생략')
+    parser.add_argument('--show-google-connect', action='store_true', help='캘린더 목록에 구글 계정 연결 버튼 표시')
     args = parser.parse_args()
     if args.port is not None and not 1 <= args.port <= 65535:
         parser.error('포트는 1~65535 범위여야 합니다.')
@@ -446,7 +448,7 @@ def main() -> None:
     if args.native:
         configure_native(args.db.parent / 'window-settings.json')
     port = args.port if args.port is not None else native.find_open_port() if args.native else 8080
-    register_page(args.db, native_window=args.native)
+    register_page(args.db, native_window=args.native, show_google_connect=args.show_google_connect)
     ui.run(title='마음나래', favicon=str(ICON_PATH), host='127.0.0.1', port=port,
            native=args.native, window_size=(1440, 1000) if args.native else None,
            reload=not args.native and not getattr(sys, 'frozen', False), language='ko-KR',

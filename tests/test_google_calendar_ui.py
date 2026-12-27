@@ -62,6 +62,19 @@ class GoogleUiTests(DatabaseTest, IsolatedAsyncioTestCase):
         _, entries, _, _, display = self.window.read(PERIOD)
         return display, [e for e in entries if e.source == 'google_api']
 
+    async def test_google_connect_button_is_opt_in(self):
+        for options in ({}, {'show_google_connect': True}):
+            with self.subTest(options=options):
+                client = Client(ui.page('/'))
+                self.addCleanup(client.delete)
+                with client, patch.object(ui, 'timer'):
+                    CalendarView(self.repo, None, window=self.window, **options).build()
+                labels = [e.text for e in client.elements.values() if isinstance(e, ui.button)]
+                self.assertEqual(labels.count('구글 계정 연결'), 1 if options else 0)
+                self.assertIn('오프라인 캘린더 추가', labels)
+                self.assertIn('주소로 구독하기 · 읽기 전용', labels)
+        self.assertFalse(self.requests)
+
     async def test_choose_multiple_calendars(self):
         original = self.add()
         account = original.account

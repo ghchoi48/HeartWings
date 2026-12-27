@@ -5,6 +5,8 @@ from base64 import urlsafe_b64encode
 from hashlib import sha256
 import logging
 import os
+from pathlib import Path
+import sys
 import traceback
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
@@ -15,6 +17,7 @@ import httpx
 from pydantic import SecretBytes
 
 from maeumnarae.core.database import DatabaseError
+from maeumnarae.core.google_client import bundle_data
 from maeumnarae.services.calendar import _google_oauth as oauth
 from maeumnarae.services.calendar.google_auth import GoogleAuthError, GoogleAuthService
 from tests.test_case_management import DatabaseTest, snapshot
@@ -230,6 +233,42 @@ class AuthTests(DatabaseTest, IsolatedAsyncioTestCase):
         self.assertFalse(repo.events(selected))
         with self.assertRaises(GoogleAuthError):
             await self.service.access_token(account)
+
+    async def test_frozen_client_uses_only_build_id_for_exchange_and_refresh(self):
+        self.enterContext(patch.object(sys, 'frozen', True, create=True))
+        self.enterContext(patch.object(sys, '_MEIPASS', str(self.root), create=True))
+        self.enterContext(patch.dict(os.environ, MAEUMNARAE_GOOGLE_CLIENT_ID=CLIENT,
+                                    MAEUMNARAE_GOOGLE_CLIENT_SECRET='private-desktop',
+                                    MAEUMNARAE_BUILD_GOOGLE_CLIENT_ID=''))
+        self.assertEqual(bundle_data(self.root), [])
+        with self.assertRaises(GoogleAuthError):
+            GoogleAuthService(self.db)
+        for invalid in ('private-desktop', CLIENT + '\nsecret', '{"installed":{}}'):
+            with patch.dict(os.environ, MAEUMNARAE_BUILD_GOOGLE_CLIENT_ID=invalid):
+                with self.assertRaises(ValueError):
+                    bundle_data(self.root)
+        with patch.dict(os.environ, MAEUMNARAE_BUILD_GOOGLE_CLIENT_ID=CLIENT):
+            (path, destination), = bundle_data(self.root)
+        self.assertEqual(destination, '.')
+        self.assertEqual(Path(path).read_bytes(), CLIENT.encode())
+        service = GoogleAuthService(self.db, transport=self.transport)
+        task, query = await self.start(service)
+        self.assertEqual(query['client_id'], CLIENT)
+        self.responses.extend([response(), httpx.Response(200, json={'sub': 'private-sub'}), response()])
+        await callback(query)
+        account = await task
+        service.close()
+        os.environ['MAEUMNARAE_GOOGLE_CLIENT_ID'] = 'other.apps.googleusercontent.com'
+        reopened = GoogleAuthService(self.db, transport=self.transport)
+        await reopened.access_token(account)
+        tokens = [fields(r.content.decode()) for r in self.requests if str(r.url) == oauth.TOKEN]
+        self.assertEqual([t['grant_type'] for t in tokens], ['authorization_code', 'refresh_token'])
+        for token in tokens:
+            self.assertEqual(token['client_id'], CLIENT)
+            self.assertNotIn('client_secret', token)
+        Path(path).write_bytes(b'bad-id')
+        with self.assertRaises(GoogleAuthError):
+            GoogleAuthService(self.db)
 
     async def test_desktop_secret_only_in_token_requests(self):
         with patch.dict(os.environ, MAEUMNARAE_GOOGLE_CLIENT_ID=CLIENT,

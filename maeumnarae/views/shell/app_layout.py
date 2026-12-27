@@ -43,7 +43,8 @@ class AppLayout:
     def __init__(self, students: StudentRepository, counseling: CounselingRepository, reporting: ReportingRepository,
                  on_lock: Callable[[], Awaitable[None]] | None = None,
                  display: DisplaySettings | None = None,
-                 *, google_sync=None, counselor_name: str = '', on_header_change: Callable[[str], None] | None = None):
+                 *, google_sync=None, show_google_connect: bool = False,
+                 counselor_name: str = '', on_header_change: Callable[[str], None] | None = None):
         self.students = students
         self.counseling = counseling
         self.transcripts = TranscriptView(students.database, lambda: self.navigate('transcripts'), self.open_journal)
@@ -65,6 +66,7 @@ class AppLayout:
         self.calendar_view: CalendarView | None = None
         self.calendar_repository = CalendarRepository(reporting.database)
         self.calendar_window = CalendarWindow(self.calendar_repository, google_sync)
+        self.show_google_connect = show_google_connect
         self.statistics_view: StatisticsView | None = None
         self.refresh_settings: Callable[[], Awaitable[None]] | None = None
         self.consultation_view: ConsultationView | None = None
@@ -323,6 +325,7 @@ class AppLayout:
             with self.panels['calendar']:
                 self.calendar_view = CalendarView(self.calendar_repository, self.open_schedule, self.open_linked_schedule,
                                                   window=self.calendar_window,
+                                                  show_google_connect=self.show_google_connect,
                                                   is_active=lambda: self.active_page == 'calendar')
                 self.calendar_view.build()
         elif page == 'calendar' and self.calendar_view is not None:

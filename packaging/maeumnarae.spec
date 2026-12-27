@@ -13,6 +13,7 @@ _, app_version = runpy.run_path(str(root / 'scripts/build_desktop.py'))['windows
 runpy.run_path(str(root / 'packaging' / 'verify_certifi.py'), run_name='__main__')
 app_icon = root / 'resources' / 'icons' / ('icon.icns' if sys.platform == 'darwin' else 'icon.ico')
 datas = [(str(Path(nicegui.__file__).parent), 'nicegui')]
+datas += runpy.run_path(str(root / 'maeumnarae/core/google_client.py'))['bundle_data'](workpath)
 resource_data = runpy.run_path(str(root / 'packaging/release_sources.py'))['resource_data']
 datas += resource_data(root)
 datas += resource_data(root, 'website/privacy')
