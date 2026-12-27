@@ -123,9 +123,9 @@ class DatabaseTest(TestCase):
 
 class MigrationTests(DatabaseTest):
     def test_v11_and_fresh_database_share_one_case_schema(self):
-        self.assertEqual(schema.SCHEMA_VERSION, 14)
-        self.assertEqual(schema.BACKUP_SCHEMA_VERSIONS, (9, 10, 11, 12, 13, 14))
-        self.assertEqual(set(full_columns(12)) - set(full_columns(11)), set(files.CASE_LABELS))
+        self.assertEqual(schema.SCHEMA_VERSION, 16)
+        self.assertEqual(schema.BACKUP_SCHEMA_VERSIONS, (9, 10, 11, 12, 13, 14, 15, 16))
+        self.assertEqual(set(full_columns(15)) - set(full_columns(11)), set(files.CASE_LABELS))
         self.assertEqual(len(CASE_TABLES), 11)
         self.assertEqual(sum(sql.startswith('CREATE TABLE ') for sql in CASE_SCHEMA), len(CASE_TABLES))
         self.assertTrue(all(sql.startswith('CREATE ') for sql in CASE_SCHEMA))
@@ -276,7 +276,7 @@ DEFINITION = (ReportField(id='memo', label='상담 기록', searchable=True),
 
 
 def report(text='현재표식', kind='closing'):
-    return CaseReportInput(kind=kind, format='structured', status='in_progress',
+    return CaseReportInput(kind=kind, format='structured',
                            template_id='sample', template_version=1, schema_version=1,
                            data=ReportData(definition=DEFINITION, values={'memo': [text, '  공백\n'],
                                                                          'hidden': '제외표식'}))
@@ -439,29 +439,27 @@ class RepositoryTests(DatabaseTest):
         self.assertEqual((rows[0].completed_count, rows[0].last_completed), (0, None))
         self.assertEqual((rows[-1].completed_count, rows[-1].scheduled_count), (2, 1))
         self.assertIn('2026.02.02', case_label(rows[-1]))
-        self.assertIsNone(rows[-1].formulation)
+        self.assertNotIn('case_reports', queries[0])
         self.assertIsNone(rows[-1].status)
         self.assertIsNone(self.repo.state())
 
-    def test_step2_document_status_and_closure_independent(self):
+    def test_report_edits_preserve_case_state_and_check_revision(self):
         cases = CaseRepository(self.db)
         cases.save(CounselingCaseInput(student_id=1, title='신규'), report_field='intake_html',
-                   register=True, status='in_progress')
+                   register=True)
         new = cases.summaries(1)[0]
-        self.assertEqual((new.status, new.intake, new.formulation, new.closing),
-                         ('intake', 'in_progress', 'not_started', 'not_started'))
-        for field, status in [('intake_html', 'completed'), ('report_html', 'in_progress'), ('closing_html', 'completed')]:
+        self.assertEqual(new.status, 'intake')
+        for field in ('intake_html', 'report_html', 'closing_html'):
             current = cases.summaries(1)[0]
             value = CounselingCaseInput(student_id=1, title='수정', **{field: '본문'})
-            cases.save(value, new.id, field, expected=current, revision=1, status=status)
+            cases.save(value, new.id, field, expected=current, revision=1)
             with self.assertRaises(ConflictError):
-                cases.save(value, new.id, field, expected=current, revision=1, status='not_started')
+                cases.save(value, new.id, field, expected=current, revision=1)
         row = cases.summaries(1)[0]
-        self.assertEqual((row.status, row.intake, row.formulation, row.closing),
-                         ('intake', 'completed', 'in_progress', 'completed'))
-        self.assertEqual(CaseReportRepository(self.db, row).history('closing', 'legacy_html')[0].status, 'not_started')
+        self.assertEqual(row.status, 'intake')
+        self.assertEqual(CaseReportRepository(self.db, row).history('closing', 'legacy_html')[0].html, '')
         with self.assertRaises(ConflictError):
-            cases.save(value, new.id, 'closing_html', expected=row, revision=1, status='not_started')
+            cases.save(value, new.id, 'closing_html', expected=row, revision=1)
         self.assertEqual(cases.summaries(1)[0], row)
 
     def test_case_filter_selection_and_dirty_journal(self):
@@ -555,9 +553,9 @@ class RepositoryTests(DatabaseTest):
         for kind, field in (('intake', 'intake_html'), ('formulation', 'report_html'), ('closing', 'closing_html')):
             original = self.reports.get(kind, 'legacy_html')
             self.assertEqual(original.html, getattr(self.case, field))
-            self.assertIsNone(original.status)
+            self.assertNotIn('status', original.model_dump())
             self.assertIsNone(self.reports.get(kind, 'structured'))
-            self.reports.save(original.model_copy(update={'status': 'completed'}), revision=1)
+            self.assertEqual(self.reports.save(original, revision=1), original)
             first = self.reports.save(report(kind=kind))
             self.assertEqual(first.data.values['memo'][1], '  공백\n')
             second = self.reports.save(report('수정본', kind), revision=1)
@@ -569,10 +567,10 @@ class RepositoryTests(DatabaseTest):
         self.assertIsNone(self.repo.state())
         cases = CaseRepository(self.db)
         updated = cases.save(self.case.model_copy(update={'title': '제목'}), 1)
-        self.assertEqual(len(self.reports.history('formulation', 'legacy_html')), 1)
+        self.assertEqual(len(self.reports.history('formulation', 'legacy_html')), 0)
         cases.save(updated.model_copy(update={'report_html': ' 새 본문 '}), 1)
         history = self.reports.history('formulation', 'legacy_html')
-        self.assertEqual([row.html for row in history], [self.case.report_html] * 2)
+        self.assertEqual([row.html for row in history], [self.case.report_html])
         self.assertEqual(self.reports.get('formulation', 'legacy_html').html, ' 새 본문 ')
         self.assertEqual(self.reports.get('closing', 'legacy_html').html, self.case.closing_html)
         self.assertEqual(self.reports.get('formulation', 'structured').revision, 2)
@@ -790,7 +788,7 @@ class BackupTests(DatabaseTest):
         closing.change_consultation(closing.consultations()[0])
         other = ClosingRepository(source, CaseRepository(source).summaries(1)[0])
         data = FormData.new(CLOSING).updated(dict(other.summary(), outcomes=[{'points': '1회기 = 0'}]))
-        other.save(CaseReportInput.from_form(data, status='completed'))
+        other.save(CaseReportInput.from_form(data))
         goal = repo.save_goal(CaseGoalInput(goal='빈도', evaluation='frequency', target='0', scale='주간',
                                             status='revised', direction='lower', indicator='늦은 횟수'))
         repo.save_review(GoalReviewInput(goal_id=goal.id, reviewed_on='2026-01-01', evaluator='client',

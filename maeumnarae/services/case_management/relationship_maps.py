@@ -2,43 +2,37 @@
 
 from collections import deque
 from dataclasses import dataclass, replace
-from math import cos, pi, sin
+from math import cos, floor, pi, sin
 
 from maeumnarae.core.relationship_maps import (
     CENTER, CENTERS, DIRECTION, KINSHIP, LIFE, QUALITY, RESOURCES, STRENGTH, SYMBOLS, TIES,
     Ecomap, FamilyLink, Genogram, Member, Resource, ResourceLink, Vertex,
 )
-from maeumnarae.core.report_forms import FormData
-from maeumnarae.services.case_management.intake import INTAKE
 
 
-def intake_rows(report):
-    if not report or not isinstance(report.data, FormData) or report.data.definition != INTAKE:
-        return ()
-    return tuple(Member(source=(report.revision, i), name=row.get('member', ''),
-                        **{key: row.get(key, '') for key in ('relationship', 'cohabitation', 'characteristics')})
-                 for i, row in enumerate(report.data.values.get('family_members') or (), 1)
-                 if any(text.strip() for text in row.values()))
+GRID = 20
+
+
+def snap(point):
+    """화면 드래그의 Math.round와 같은 방향으로 반 칸을 반올림한다."""
+    x, y = point
+    return floor(x / GRID + .5) * GRID, floor(y / GRID + .5) * GRID
 
 
 def joined(*parts):
     return ' · '.join(x for x in parts if x)
 
 
-def generation(node):
-    return f'{node.generation}세대' if node.generation else '세대 미지정'
-
-
 def brief(node):
     if isinstance(node, Member):
-        return joined(generation(node), node.relationship, node.cohabitation)
+        return joined(node.relationship, node.cohabitation)
     return RESOURCES[node.category]
 
 
 def details(node):
     if isinstance(node, Resource):
         return RESOURCES[node.category]
-    return joined(generation(node), SYMBOLS[node.symbol] if node.symbol != 'unknown' else '',
+    return joined(SYMBOLS[node.symbol] if node.symbol != 'unknown' else '',
                   LIFE[node.life] if node.life != 'unknown' else '',
                   node.relationship, node.cohabitation, node.characteristics)
 
@@ -100,6 +94,13 @@ class MapEditor:
         records = {obj.id: obj for obj in getattr(self.data, key)}
         records[item.id] = item
         changes = {key: tuple(records.values())}
+        if key == 'nodes' and item.position is not None and len(records) > len(self.data.nodes):
+            # 새 항목을 놓을 때 자동 배치된 기존 항목이 같이 움직이지 않게 한다.
+            current = positions(self.data)
+            if overlaps(item.position, current.values()):
+                raise ValueError('다른 항목과 겹칩니다. 조금 더 떨어진 위치를 선택하세요.')
+            changes[key] = tuple(n.model_copy(update={'position': current[n.id]})
+                                 for n in self.data.nodes) + (item,)
         if isinstance(item, Member):
             if client:
                 changes['client'] = item.id
@@ -116,8 +117,8 @@ class MapEditor:
 
     def append_rows(self, rows):
         if isinstance(self.data, Ecomap):
-            rows = [Resource(name=row.name, category='family', source=row.source,
-                             memo=joined(row.relationship, row.cohabitation, row.characteristics)) for row in rows]
+            rows = [Resource(name=row.name or row.relationship, category='family',
+                             memo=joined(row.relationship, row.cohabitation)) for row in rows]
         self.change(nodes=(*self.data.nodes, *rows))
 
     def arrange(self):
@@ -127,7 +128,9 @@ class MapEditor:
         current = positions(self.data)
         node = next(n for n in self.data.nodes if n.id == key)
         x, y = current[key]
-        target = (x + dx, y + dy)
+        target = snap((x + dx, y + dy))
+        if target == current[key]:
+            return
         if overlaps(target, (p for k, p in current.items() if k != key)):
             raise ValueError('다른 항목과 겹칩니다. 조금 더 떨어진 위치로 옮겨 주세요.')
         self.put(type(node).model_validate({**node.model_dump(), 'position': target}))
@@ -139,18 +142,16 @@ def overlaps(point, others):
 
 def _automatic(data):
     if isinstance(data, Genogram):
-        rows = {}
-        for n in data.nodes:
-            rows.setdefault(n.generation, []).append(n)
-        for row, key in enumerate(sorted(rows, key=lambda k: k or 31)):
-            for column, n in enumerate(rows[key]):
-                yield n, ((2*column - len(rows[key]) + 1) * 159, row * 206)
+        for offset in range(0, len(data.nodes), 4):
+            row = data.nodes[offset:offset+4]
+            for column, n in enumerate(row):
+                yield n, ((2*column - len(row) + 1) * 160, (offset // 4) * 200)
     else:
         count = len(data.nodes)
         for i, n in enumerate(data.nodes):
             angle = 2*pi*i/count - pi/2
             radius = max(350, count * 38)
-            yield n, (round(radius * cos(angle)), round(radius * .77 * sin(angle)))
+            yield n, (radius * cos(angle), radius * .77 * sin(angle))
 
 
 def positions(data):
@@ -158,6 +159,7 @@ def positions(data):
     result.update((n.id, n.position) for n in data.nodes if n.position is not None)
     for n, point in _automatic(data):
         if n.position is None:
+            point = snap(point)
             while overlaps(point, result.values()):
                 point = point[0] + 200, point[1]
             result[n.id] = point
@@ -190,6 +192,41 @@ class Wire:
             yield arrow(self.path[0], self.path[1])
 
 
+PORTS = {'top': (0, -48), 'right': (78, 0), 'bottom': (0, 48), 'left': (-78, 0)}
+
+
+def port_path(link, points):
+    """선택한 변에서 바깥으로 나온 뒤 양쪽 카드와 겹치지 않는 경로를 고른다."""
+    def endpoint(key, side):
+        x, y = points[key]
+        dx, dy = PORTS[side]
+        return (x+dx, y+dy), (x+dx+24*(dx//78), y+dy+24*(dy//48))
+
+    start, a = endpoint(link.start, link.start_side)
+    end, b = endpoint(link.end, link.end_side)
+    x, y = a
+    u, v = b
+    routes = [[(x, v)], [(u, y)]]
+    sx, sy = points[link.start]
+    ex, ey = points[link.end]
+    for mid in ((x+u)/2, min(sx, ex)-108, max(sx, ex)+108):
+        routes.append([(mid, y), (mid, v)])
+    for mid in ((y+v)/2, min(sy, ey)-78, max(sy, ey)+78):
+        routes.append([(x, mid), (u, mid)])
+
+    def score(path):
+        crossings = length = 0
+        for (x1, y1), (x2, y2) in zip(path, path[1:]):
+            length += abs(x2-x1) + abs(y2-y1)
+            left, right = min(x1, x2)-78, max(x1, x2)+78
+            top, bottom = min(y1, y2)-48, max(y1, y2)+48
+            crossings += sum(left < px < right and top < py < bottom for px, py in points.values())
+        return crossings, length
+
+    route = min(([a, *middle, b] for middle in routes), key=score)
+    return (start, a, *(q for p, q in zip(route, route[1:]) if p != q), end)
+
+
 def wire(link, points, captions):
     """양 끝 기호 바깥에 선을 멈춘다. 같은 좌표계로 화면과 PDF를 그린다."""
     x, y = points[link.start]
@@ -200,7 +237,9 @@ def wire(link, points, captions):
     end = u - dx*inset, v - dy*inset
     path = (start, end)
     # 같은 줄의 중간 구성원을 통과하면 연결 대상이 달라 보이므로 바깥으로 우회한다.
-    if dy == 0 and any(min(x, u) < a < max(x, u) and abs(b-y) < 52 for a, b in points.values()):
+    if link.start_side and link.end_side:
+        path = port_path(link, points)
+    elif dy == 0 and any(min(x, u) < a < max(x, u) and abs(b-y) < 52 for a, b in points.values()):
         path = ((x, y-52), (x, y-80), (u, v-80), (u, v-52))
     elif dx == 0 and any(min(y, v) < b < max(y, v) and abs(a-x) < 82 for a, b in points.values()):
         path = ((x+82, y), (x+156, y), (u+156, v), (u+82, v))
@@ -216,7 +255,8 @@ def wire(link, points, captions):
         width = {'unknown': 2, 'weak': 1, 'medium': 3, 'strong': 6}[link.strength]
         forward, reverse = link.direction in ('forward', 'both'), link.direction in ('reverse', 'both')
     tone = 'conflict' if style in ('conflict', 'both') else 'support' if style in ('close', 'support') else 'plain'
-    (a, b), (c, d) = path if len(path) == 2 else path[1:3]
+    (a, b), (c, d) = max(zip(path, path[1:]), key=lambda pair:
+                         abs(pair[0][0]-pair[1][0]) + abs(pair[0][1]-pair[1][1]))
     mid = (a+c)/2, (b+d)/2 - (19 if abs(a-c) > abs(b-d) else 0)
     # 겹칠 때는 기호나 앞서 놓은 설명을 가리지 않는 가까운 자리를 찾는다.
     for offset in (0, 28, -28, 56, -56):
@@ -237,18 +277,18 @@ def arrow(tip, origin):
     return [(x, y), (x-dx+dy*.5, y-dy-dx*.5), (x-dx-dy*.5, y-dy+dx*.5)]
 
 
-def scene(data):
+def scene(data, *, interactive=False):
     points = positions(data)
     if not points:
         return {}, [], 510, 240
-    xs, ys = zip(*points.values())
+    captions = []
+    wires = [wire(e, points, captions) for e in data.links]
+    xs, ys = zip(*points.values(), *(point for w in wires for point in w.path))
     left, right, top, bottom = min(xs), max(xs), min(ys), max(ys)
-    if CENTER in points:
+    if interactive or CENTER in points:
         right, bottom = max(right, -left), max(bottom, -top)
         left, top = -right, -bottom
     # 위치를 옮긴 기호와 우회선 설명까지 화면과 인쇄 영역에 포함한다.
-    captions = []
-    wires = [wire(e, points, captions) for e in data.links]
     pad_x = max(110, max((x-right+80 for x, y in captions), default=0))
     pad_y = max(90, max((max(top-y, y-bottom)+20 for x, y in captions), default=0))
 

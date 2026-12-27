@@ -9,6 +9,7 @@ from nicegui import Client, ui
 
 from maeumnarae.core.case_models import CaseEvidenceInput, CaseGoalInput, CaseReportInput, FollowupInput
 from maeumnarae.core.database import ConflictError, DatabaseError, NotFoundError
+from maeumnarae.core.models import FamilyInput, FamilyMember
 from maeumnarae.core.report_forms import FormData, ReportForm
 from maeumnarae.repositories.journals.case_data_repo import CaseDataRepository
 from maeumnarae.repositories.journals.case_reference_repo import CaseReferenceRepository
@@ -145,20 +146,18 @@ class ScreenTests(DatabaseTest):
             self.assertFalse(screen.outline.buttons['detail'][0].visible)
             fields['tags'].value = ['b']
             self.assertTrue(screen.outline.buttons['detail'][0].visible)
-            await screen.save(complete=True)
-            self.assertIn('세부기록', screen.error.text)
             await screen.save()
             self.assertEqual(screen.unsaved(), ['자유서식'])
-            self.assertEqual(self.reports.get('intake', 'structured').status, 'in_progress')
+            self.assertEqual(self.reports.get('intake', 'structured').data.values['score'], 0)
             fields['flag'].value = False
             self.assertEqual(screen.outline.buttons['flag'][0].icon, 'check_circle')
             fields['method'].value = 'b'
-            await screen.save(complete=True)
+            await screen.save()
             self.assertFalse(screen.error.text)
-            self.assertEqual(self.reports.get('intake', 'structured').status, 'completed')
+            self.assertIs(self.reports.get('intake', 'structured').data.values['flag'], False)
             fields['title'].value = ''
             await screen.save()
-            self.assertEqual(self.reports.get('intake', 'structured').status, 'in_progress')
+            self.assertEqual(self.reports.get('intake', 'structured').data.values['title'], '')
             self.assertEqual(self.reports.get('intake', 'legacy_html').html, self.case_html)
             screen.toggle_preview()
             self.assertFalse(screen.save_button.enabled)
@@ -347,6 +346,12 @@ class ScreenTests(DatabaseTest):
             self.assertFalse(screen.outline.buttons['onset'][0].visible)
             self.assertEqual(set(screen.editor.data.values), {'student_snapshot'})
             controls = view.controls
+            for key in ('received_on', 'interviewed_on', 'crisis_confirmed_on'):
+                self.assertIsInstance(controls[key], ui.date_input)
+            controls['received_on'].picker.value = '2026-12-19'
+            self.assertEqual(controls['received_on'].value, '2026-12-19')
+            controls['received_on'].value = None
+            self.assertFalse(screen.unsaved())
             controls['presenting_problem'].value = '발표 부담'
             controls['received_on'].value = '2026-12-20'
             controls['referral_types'].value = ['friend', 'other']
@@ -374,7 +379,7 @@ class ScreenTests(DatabaseTest):
             self.assertIn('꾸준함', screen.editor.preview())
             self.assertNotIn('상담기관', screen.editor.preview())
             screen.toggle_preview()
-            await screen.save(complete=True)
+            await screen.save()
             self.assertFalse(screen.error.text)
             self.assertFalse(screen.unsaved())
             self.student = self.student.model_copy(update={'name': '변경된 이름'})
@@ -393,6 +398,40 @@ class ScreenTests(DatabaseTest):
             reopened.body.content.controls['treatment_status'].value = 'present'
             self.assertEqual(reopened.body.content.controls['treatment_provider'].value, '상담기관')
             self.assertIsNone(self.data.state())
+        self.exercise(check)
+
+    def test_intake_imports_family_without_overwriting_report(self):
+        async def check():
+            students = StudentRepository(self.db)
+            parent = FamilyMember(name='가족가', relationship='모', lives_together=True,
+                                  contact='연락처표식', occupation='직업표식')
+            students.update_family(1, FamilyInput(family_members=[parent]))
+            screen = self.screen()
+            screen.switch('detail')
+            table = screen.body.content.controls['family_members']
+            self.assertEqual(table.value, [dict(member='가족가', relationship='모',
+                                                cohabitation='동거', characteristics='')])
+            self.assertFalse(screen.unsaved())
+            next(iter(table.rows.values()))['characteristics'].value = '직접 작성'
+            await screen.save()
+            self.assertFalse(screen.error.text)
+            sibling = FamilyMember(name='가족나', relationship='누나')
+            students.update_family(1, FamilyInput(family_members=[parent, sibling]))
+            reopened = self.screen()
+            reopened.switch('detail')
+            table = reopened.body.content.controls['family_members']
+            self.assertEqual(len(table.value), 1)
+            await reopened.import_family()
+            await reopened.import_family()
+            self.assertEqual(len(table.value), 2)
+            self.assertEqual(table.value[0]['characteristics'], '직접 작성')
+            self.assertEqual(table.value[1]['cohabitation'], '비동거')
+            self.assertTrue(reopened.unsaved())
+            await reopened.save()
+            self.assertFalse(reopened.error.text)
+            saved = self.reports.get('intake', 'structured').data.values
+            self.assertEqual(list(saved['family_members']), table.value)
+            self.assertEqual(students.get(1).family_members, [parent, sibling])
         self.exercise(check)
 
     def test_intake_simple_only_reopens_without_detail(self):
@@ -453,7 +492,7 @@ class ScreenTests(DatabaseTest):
             self.assertNotIn('합의한 목표', screen.editor.preview())
             self.assertIn('본문free', screen.editor.preview())
             screen.toggle_preview()
-            await screen.save(complete=True)
+            await screen.save()
             self.assertFalse(screen.error.text)
             self.assertEqual(screen.unsaved(), ['자유서식'])
             self.assertIn('개념원문', self.reports.get('formulation', 'legacy_html').html)
@@ -522,6 +561,8 @@ class ScreenTests(DatabaseTest):
             panel = screen.references
             control = screen.body.content.controls['hypotheses']
             a, b = control.add(), control.add()
+            for key in ('reviewed_on', 'revised_on'):
+                self.assertIsInstance(a.inputs[key], ui.date_input)
             a.inputs['content'].value = '가설 <1>'
             b.inputs['content'].value = '다른 가설'
             a.inputs['questions'].value = '후속 질문'
@@ -804,11 +845,11 @@ class ScreenTests(DatabaseTest):
             self.assertEqual(len(fields['plans'].value), 1)
             self.assertEqual(len(fields['outcomes'].value), 1)
             await screen.save()
-            self.assertEqual(self.reports.get('closing', 'structured').status, 'in_progress')
+            self.assertEqual(self.reports.get('closing', 'structured').revision, 1)
             self.assertIsNone(self.data.state())
-            await screen.save(complete=True)
+            await screen.save()
             saved = self.reports.get('closing', 'structured')
-            self.assertEqual(saved.status, 'completed')
+            self.assertEqual(saved.revision, 1)
             self.assertEqual(saved.data.definition, CLOSING)
             self.assertIsNone(self.data.state())
             html = render_html(saved.data)
@@ -845,7 +886,7 @@ class ScreenTests(DatabaseTest):
             self.assertEqual(fields['minutes'].value, 45)
             self.assertEqual(fields['sessions'].value, 1)
             fields['opinion'].value = '종결 후 보완'
-            await reopened.save(complete=True)
+            await reopened.save()
             updated = self.reports.get('closing', 'structured')
             self.assertEqual(updated.data.values['opinion'], '종결 후 보완')
             self.assertEqual(self.reports.history('closing', 'structured')[0].data, saved.data)
@@ -883,6 +924,8 @@ class ScreenTests(DatabaseTest):
             self.assertEqual(fields['understanding'].value, '직접 작성\n종합표식')
             fields['sessions'].value = 0
             self.assertFalse(tools.can_fill('sessions'))
+            for key in ('started_on', 'closed_on'):
+                self.assertIsInstance(fields[key], ui.date_input)
             fields['closed_on'].value = '2025-01-01'
             await screen.save()
             self.assertIn('종결일', screen.error.text)
@@ -970,7 +1013,7 @@ class ScreenTests(DatabaseTest):
             await screen.save()
             controls['followup_needed'].value = 'yes'
             controls['follow_up'].value = '추수 계획 서술'
-            await screen.save(complete=True)
+            await screen.save()
             saved = self.screen('closing')
             self.assertEqual(saved.body.content.controls['followup_needed'].value, 'yes')
             self.assertIn('실시 예정', saved.editor.preview())
@@ -1252,8 +1295,6 @@ class ScreenTests(DatabaseTest):
             self.assertFalse(screen.body.content.groups['note'].visible)
             controls['choice'].value = 'yes'
             self.assertTrue(screen.body.content.groups['note'].visible)
-            await screen.save(complete=True)
-            self.assertIn('비출력', screen.error.text)
             controls['note'].value = '작성 중인 값'
             self.assertFalse(screen.can_select())
             await screen.select_form(INTAKE)
@@ -1270,7 +1311,7 @@ class ScreenTests(DatabaseTest):
             reopened.toggle_preview()
             self.assertNotIn('작성 중인 값', reopened.editor.preview())
             reopened.toggle_preview()
-            await reopened.save(complete=True)
+            await reopened.save()
             self.assertFalse(reopened.error.text)
             saved = self.screen()
             self.assertFalse(saved.can_select())

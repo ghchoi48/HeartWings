@@ -21,6 +21,7 @@ from maeumnarae.repositories.students.student_repo import StudentRepository
 from maeumnarae.repositories.settings.school_settings_repo import SchoolSettingsRepository
 from maeumnarae.views.students.enrollment_fields import bind_grade_state
 from maeumnarae.views.students.student_list import StudentList
+from maeumnarae.views.journals.case_management.relationship_dialog import RelationshipDialog
 from maeumnarae.views.journals.counseling_view import TARGET_LABELS, normalize_target
 from maeumnarae.services.reports.journal_print_models import PrintRequest
 from maeumnarae.views.reports.journal_print_view import print_dialog
@@ -164,7 +165,11 @@ class StudentView:
                         ui.separator()
                         with ui.row().classes('w-full items-center justify-between'):
                             ui.label('가족 정보').classes('text-xl font-bold')
-                            ui.button('가족 정보 수정', icon='edit', on_click=lambda: self.open_family_editor(student)).props('outline')
+                            with ui.row().classes('items-center gap-2'):
+                                ui.button('가계도', icon='account_tree',
+                                          on_click=lambda: self.open_genogram(student)).props('outline')
+                                ui.button('가족 정보 수정', icon='edit',
+                                          on_click=lambda: self.open_family_editor(student)).props('outline')
                         profile_fields(('가족 유형', student.family_type), ('가족 복지 유형', student.family_welfare_type))
                         if student.family_members:
                             ui.table(columns=[
@@ -264,6 +269,29 @@ class StudentView:
             if request == self.detail_request:
                 self.timeline_busy = False
                 self.more.enable()
+
+    async def open_genogram(self, student: Student) -> None:
+        if self.editor_open or self.selected is not student:
+            return
+        client = self.detail.client
+        request = self.detail_request
+
+        def active():
+            return not client.is_deleted and self.detail_request == request and self.selected is student
+
+        self.editor_open = True
+        try:
+            with client.content:
+                screen = RelationshipDialog(self.students.database, student, active)
+            try:
+                await screen.load()
+                if screen.live():
+                    await screen.dialog
+            finally:
+                if not screen.dialog.is_deleted:
+                    screen.dialog.delete()
+        finally:
+            self.editor_open = False
 
     async def open_family_editor(self, student: Student) -> None:
         """가족 정보 전용 모달. 실패 시 입력을 보존하고 재시도를 허용한다."""

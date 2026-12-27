@@ -76,6 +76,13 @@ body.body--dark .case-writer [role=alert] { color:#fca5a5; }
 '''
 
 
+def writer_bar():
+    with ui.row().classes('writer-bar relative isolate') as bar:
+        # 드래그 영역의 자식은 클릭이 차단되므로 입력란과 버튼 뒤에 별도 배경을 둔다.
+        ui.element('div').classes('pywebview-drag-region absolute inset-0 -z-10')
+    return bar
+
+
 def panel_button(name, icon, pane):
     button = ui.button(name, icon=icon, color=None).props(f'flat dense aria-label="{name} 접기/펼치기"')
     button.on('vnodeMounted', js_handler=f'''({{el}}) => {{

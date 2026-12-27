@@ -75,6 +75,11 @@ def open_source(uploaded, credential, operation, *, recovery=False):
 
 def full_columns(version):
     columns = dict(partial.COLUMNS)
+    if 12 <= version < 16:
+        for table in partial.REPORT_CONTENT_TABLES:
+            fields = columns[table]
+            index = fields.index('format') + 1
+            columns[table] = (*fields[:index], 'status', *fields[index:])
     for table in partial._missing_case_tables('full', version):
         del columns[table]
     if version < 6:

@@ -49,19 +49,24 @@ MOUNT = '''({el}) => {
     const draw = () => {
         if (!view.clientWidth || !view.clientHeight || !tree.offsetHeight) return;
         const fit = Math.min(view.clientWidth / tree.offsetWidth, view.clientHeight / tree.offsetHeight, 1);
-        const scale = zoom ?? (overview ? fit : Math.max(.75, fit));
+        const scale = zoom ?? (overview ? fit : previous?.scale ?? Math.max(.75, fit));
         if (pan) {
             size.style.boxSizing = 'content-box';
-            size.style.padding = view.clientHeight/2 + 'px ' + view.clientWidth/2 + 'px';
+            size.style.padding = view.clientHeight + 'px ' + view.clientWidth + 'px';
+            const spacing=Number(view.dataset.grid)*scale;
+            size.style.backgroundSize=spacing<4 ? '0 0' : spacing+'px '+spacing+'px';
         }
         tree.style.transform = 'scale(' + scale + ')';
         size.style.width = Math.ceil(tree.offsetWidth * scale) + 'px';
         size.style.height = Math.ceil(tree.offsetHeight * scale) + 'px';
         if (pan) {
-            const w=tree.offsetWidth, h=tree.offsetHeight;
-            if (!previous || previous.w!==w || previous.h!==h) view.scrollTo(w*scale/2,h*scale/2);
-            else if (previous.scale!==scale) view.scrollTo(view.scrollLeft*scale/previous.scale,view.scrollTop*scale/previous.scale);
-            previous={w,h,scale};
+            const x=(view.clientWidth+tree.offsetWidth*scale)/2;
+            const y=(view.clientHeight+tree.offsetHeight*scale)/2;
+            if (!previous || overview) view.scrollTo(x,y);
+            else view.scrollTo(x+(view.scrollLeft-previous.x)*scale/previous.scale,
+                               y+(view.scrollTop-previous.y)*scale/previous.scale);
+            previous={x,y,scale};
+            overview=false;
         }
         el.querySelector('.map-percent').textContent = scale < .01 ? '<1%' : Math.round(scale*100) + '%';
         return scale;

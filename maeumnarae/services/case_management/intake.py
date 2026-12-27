@@ -1,5 +1,7 @@
 """학교 접수 면접 v1. 항목·선택지·열 ID는 후속 보고서에서도 같은 의미로 사용한다."""
 
+from collections import Counter
+
 from maeumnarae.core.report_forms import FormData, ReportForm
 
 TEMPLATE = 'school.intake'
@@ -13,6 +15,22 @@ def student_summary(student):
         if value:
             parts.append(f'{label} {value}')
     return ' · '.join(parts)
+
+
+def family_rows(student, existing=()):
+    """이름과 관계가 같은 행은 인원수만큼 유지하고 학생 정보의 새 구성원만 복사한다."""
+    present = Counter((row.get('member', '').strip(), row.get('relationship', '').strip()) for row in existing)
+    rows = []
+    for member in student.family_members:
+        key = member.name, member.relationship
+        if not any(key):
+            continue
+        if present[key]:
+            present[key] -= 1
+            continue
+        rows.append(dict(member=member.name, relationship=member.relationship,
+                         cohabitation='동거' if member.lives_together else '비동거', characteristics=''))
+    return rows
 
 
 def _items(items):

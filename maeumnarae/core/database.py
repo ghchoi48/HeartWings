@@ -12,12 +12,12 @@ from weakref import WeakSet, WeakValueDictionary
 from maeumnarae.core.dates import current_school_year
 from maeumnarae.core import key_manager
 from maeumnarae.core.models import SchoolSettings
-from maeumnarae.core.case_schema import CASE_SCHEMA, CASE_TABLES
+from maeumnarae.core.case_schema import CASE_SCHEMA, CASE_TABLES, GENOGRAM_SCHEMA, REPORT_CONTENT_TABLES, migrate_genograms
 from maeumnarae.core.google_api_schema import GOOGLE_API_SCHEMA, SPLIT_SCHEMA, valid_google_api_schema
 from maeumnarae.core.search_index import drop_index, register_search_functions
 
-SCHEMA_VERSION = 14
-BACKUP_SCHEMA_VERSIONS = (9, 10, 11, 12, 13, SCHEMA_VERSION)
+SCHEMA_VERSION = 16
+BACKUP_SCHEMA_VERSIONS = (9, 10, 11, 12, 13, 14, 15, SCHEMA_VERSION)
 REFERRALS_COLUMN = "external_referrals TEXT NOT NULL DEFAULT '[]'"
 RISK_GROUP_COLUMN = "risk_group TEXT CHECK(risk_group IN ('위험군','고위험군','관심군(일반)','관심군(우선)'))"
 TRANSCRIPT_SCHEMA = (
@@ -91,12 +91,12 @@ class NotFoundError(DatabaseError):
 
 def read_schema_version(connection) -> int:
     version = connection.execute('PRAGMA user_version').fetchone()[0]
-    if version in (12, 13, 14):
+    if 12 <= version <= SCHEMA_VERSION:
         # 통합 전 개발 DB도 같은 번호를 사용했다. 필수 표가 없으면 쓰기 전에 중단한다.
         tables = {r[0] for r in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        if not CASE_TABLES.keys() <= tables:
+        if not CASE_TABLES.keys() <= tables or (version >= 15 and 'student_genograms' not in tables):
             raise DatabaseOpenError('사례 관리 DB 구조가 맞지 않습니다. 이 파일을 만든 프로그램 버전을 확인해 주세요.')
-    if version in (13, 14) and not valid_google_api_schema(connection, version):
+    if 13 <= version <= SCHEMA_VERSION and not valid_google_api_schema(connection, version):
         raise DatabaseOpenError('구글 캘린더 DB 구조가 맞지 않습니다. 이 파일을 만든 프로그램 버전을 확인해 주세요.')
     return version
 
@@ -531,6 +531,7 @@ SCHEMA = (
         WHERE rowid=NEW.rowid;
     END""",
     *CASE_SCHEMA,
+    GENOGRAM_SCHEMA,
 )
 
 
@@ -946,6 +947,13 @@ class Database:
                         connection.execute(statement)
                 elif version == 13 and SCHEMA_VERSION >= 14:
                     connection.execute(SPLIT_SCHEMA)
+                if version < 15 <= SCHEMA_VERSION:
+                    connection.execute(GENOGRAM_SCHEMA)
+                    migrate_genograms(connection)
+                if 12 <= version < 16 <= SCHEMA_VERSION:
+                    for table in REPORT_CONTENT_TABLES:
+                        if any(col[1] == 'status' for col in connection.execute(f'PRAGMA table_info({table})')):
+                            connection.execute(f'ALTER TABLE {table} DROP COLUMN status')
                 if version < SCHEMA_VERSION:
                     connection.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')
                 return
@@ -957,7 +965,8 @@ class Database:
                 validate_new_password(self._legacy_secret or '')
             school = SchoolSettings.model_validate(school.model_dump()) if school is not None else SchoolSettings()
             for statement in (*SCHEMA, *GOOGLE_API_SCHEMA):
-                connection.execute(statement)
+                if statement != GENOGRAM_SCHEMA or SCHEMA_VERSION >= 15:
+                    connection.execute(statement)
             if prepare_version:
                 prepare_version(connection, 0)
             connection.execute(GOOGLE_CALENDAR_SCHEMA)

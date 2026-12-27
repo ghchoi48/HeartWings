@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from maeumnarae.core.case_models import CaseReportInput, ReportData, ReportKind, ReportStatus
+from maeumnarae.core.case_models import CaseReportInput, ReportData, ReportKind
 from maeumnarae.core.report_forms import FormData, ReportForm
 from maeumnarae.core.rich_text import clean_html
 from maeumnarae.repositories.journals.case_report_repo import CaseReportRepository
@@ -20,7 +20,7 @@ class ReportEditor:
         if reports:
             self.legacy, self.original, self.draft_count, self.notice = reports.editor_snapshot(kind)
         else:
-            self.legacy = CaseReportInput(kind=kind, format='legacy_html', html='', status='not_started')
+            self.legacy = CaseReportInput(kind=kind, format='legacy_html', html='')
             self.original, self.draft_count, self.notice = None, 0, ''
         self._initial_html = clean_html(self.legacy.html)
         self._html = self._initial_html
@@ -95,13 +95,12 @@ class ReportEditor:
     def preview(self, *, show_empty=False):
         return render_html(self.html if self._source == 'legacy_html' else self.data, show_empty=show_empty)
 
-    def for_save(self, *, status: ReportStatus | None = None) -> CaseReportInput:
+    def for_save(self) -> CaseReportInput:
         if self.mode == 'preview':
             raise ValueError('작성 모드에서 저장하세요.')
         if self.mode == 'legacy_html':
             html = self.legacy.html if self._html == self._initial_html else self._html
-            return CaseReportInput(kind=self.legacy.kind, format='legacy_html',
-                                   status=status or self.legacy.status, html=html)
+            return CaseReportInput(kind=self.legacy.kind, format='legacy_html', html=html)
         if not isinstance(self.data, FormData):
             raise ValueError('입력 유형을 확인할 수 없는 이전 항목별 서식은 읽기 전용입니다.')
-        return CaseReportInput.from_form(self.data, status=status or (self.original.status if self.original else None))
+        return CaseReportInput.from_form(self.data)

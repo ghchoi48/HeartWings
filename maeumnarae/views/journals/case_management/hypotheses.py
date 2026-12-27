@@ -22,8 +22,8 @@ class HypothesisRow:
                     f'outlined dense autogrow maxlength={MAX_TEXT}').classes('w-full')
             with ui.row().classes('w-full gap-2'):
                 for key, label in [('reviewed_on', '검토일'), ('revised_on', '수정일')]:
-                    self.inputs[key] = ui.input(label, value=getattr(item, key)).props(
-                        'type=date stack-label outlined dense').classes('flex-1 min-w-40')
+                    self.inputs[key] = ui.date_input(label, value=getattr(item, key), placeholder='YYYY-MM-DD').props(
+                        'clearable stack-label outlined dense').classes('flex-1 min-w-40')
             for control in self.inputs.values():
                 control.on_value_change(owner.notify)
             self.sources = ui.column().classes('w-full gap-2')

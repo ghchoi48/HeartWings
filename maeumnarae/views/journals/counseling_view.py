@@ -190,7 +190,7 @@ class CounselingView:
                         self.edit_case = ui.button('사례 개념화 보고서', icon='description',
                                                    on_click=lambda: self.open_case_editor(self.selected_case)).props('outline')
                         self.edit_case.disable()
-                        self.relationships = ui.button('가계도·생태도', icon='hub',
+                        self.relationships = ui.button('생태도', icon='hub',
                                                        on_click=lambda: self.open_case_tool(RelationshipDialog)).props('outline')
                         self.relationships.disable()
                         self.goal_button = ui.button('상담 목표', icon='flag', on_click=self.open_goals).props('outline')

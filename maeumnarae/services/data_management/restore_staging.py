@@ -4,6 +4,7 @@ import os
 from contextlib import closing
 
 from maeumnarae.core import key_manager as km, live_database as live
+from maeumnarae.core.case_schema import migrate_genograms
 from maeumnarae.core.database import (Database, DatabaseError, SCHEMA, SCHEMA_VERSION,
                                       GOOGLE_CALENDAR_SCHEMA, SCHOOL_CALENDAR_SCHEMA)
 from maeumnarae.core.google_api_schema import GOOGLE_API_SCHEMA, GOOGLE_API_TABLES
@@ -53,7 +54,7 @@ def stage_full(source, candidate, info, operation):
         for table in partial.ORDER:
             if table not in tables:
                 continue
-            fields = columns[table]
+            fields = tuple(c for c in columns[table] if c in partial.COLUMNS[table])
             names = ','.join(f'"{c}"' for c in fields)
             for row in incoming.execute(f'SELECT {names} FROM "{table}" NOT INDEXED ORDER BY rowid'):
                 operation.check()
@@ -68,6 +69,7 @@ def stage_full(source, candidate, info, operation):
                     if values.get('status') in ('졸업', '조기졸업', '자퇴', '전학'):
                         values['grade'] = None
                 partial._insert(target, table, values)
+        migrate_genograms(target)
         if not target.execute('SELECT 1 FROM school_settings WHERE id=1').fetchone():
             raise DatabaseError('학교 정보가 없습니다. 다른 백업 파일을 선택해 주세요.')
         if 'sqlite_sequence' in tables:

@@ -67,7 +67,7 @@ class ReportAutosave:
                 view = self.view
                 title = view.title.value if view.title.value != view.initial_title else None
                 # 사례명만 편집했다면 임시본 하나로 충분하다. 본문이 있다면 거기에 함께 기록한다.
-                sources = [s for s in view.status if view.document_changed(s)]
+                sources = [s for s in view.baseline if view.changed(s)]
                 if not sources and title is not None:
                     sources.append(self.title_source or view.editor.source)
                 for source in sources:
@@ -101,9 +101,8 @@ class ReportAutosave:
     async def _write(self, source, title):
         view = self.view
         old = self.drafts.get(source)
-        status = view.progress_for(source)
-        value = view.body.snapshot(source, status)
-        if old and old.case_title == title and old.status == status and old.html == value.html and old.data == value.data:
+        value = view.body.snapshot(source)
+        if old and old.case_title == title and old.html == value.html and old.data == value.data:
             return
         saved = await run.io_bound(self.repo.save_draft, value, old.session_id if old else uuid4().hex,
                                    base_revision=view.editor.revision_for(source),

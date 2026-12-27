@@ -46,7 +46,7 @@ def _current(con, case_id, kind, mode):
     if row:
         return dict(row, html=original[0])
     # 구버전 원본은 읽기만으로 메타데이터를 만들지 않는다.
-    return dict(case_id=case_id, kind=kind, format=mode, status=None, revision=1,
+    return dict(case_id=case_id, kind=kind, format=mode, revision=1,
                 template_id=None, template_version=None, schema_version=None, data_json=None,
                 html=original[0], created_at=original[1], updated_at=original[2], author=original[3])
 
@@ -70,7 +70,7 @@ def _replace(con, key, previous, content, note=None):
                     ON CONFLICT(case_id,kind,format) DO UPDATE SET {fields}''', tuple(data.values()))
 
 
-def archive_html_change(con, student_id, case_id, field, html, *, status=None, revision=None, note=None):
+def archive_html_change(con, student_id, case_id, field, html, *, revision=None, note=None):
     """기존 사례 편집기에서 실제로 바뀐 열만 같은 트랜잭션에서 이력으로 옮긴다."""
     if not con.execute('SELECT 1 FROM counseling_cases WHERE id=? AND student_id=?', (case_id, student_id)).fetchone():
         return
@@ -79,10 +79,8 @@ def archive_html_change(con, student_id, case_id, field, html, *, status=None, r
     previous = _current(con, *key)
     if revision is not None and previous['revision'] != revision:
         raise ConflictError('보고서가 변경되었습니다. 다시 열어 주세요.')
-    if status is None:
-        status = previous['status']
-    if previous['html'] != html or previous['status'] != status:
-        _replace(con, key, previous, dict(previous, status=status), note)
+    if previous['html'] != html:
+        _replace(con, key, previous, previous, note)
 
 
 class CaseReportRepository(ReportDraftRepository):
@@ -107,7 +105,7 @@ class CaseReportRepository(ReportDraftRepository):
 
     def save(self, value: CaseReportInput, *, revision=0, draft: ReportDraft | None = None,
              note: VersionNote | None = None) -> CaseReport:
-        """항목별 원본 또는 자유서식 작성 상태 저장. 기존 본문 편집은 CaseRepository에서만 한다."""
+        """항목별 원본 저장. 기존 본문 편집은 CaseRepository에서만 한다."""
         with self._session(write=True) as con:
             return self.save_in_session(con, value, revision=revision, draft=draft, note=note)
 

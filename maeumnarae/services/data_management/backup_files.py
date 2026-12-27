@@ -28,7 +28,7 @@ CASE_LABELS = {
     'case_states': '사례 상태', 'case_reports': '보고서 정보', 'case_report_versions': '보고서 이력',
     'case_report_drafts': '보고서 임시본', 'case_goals': '상담 목표', 'case_goal_reviews': '목표 평가',
     'case_followups': '추수 계획', 'case_evidence': '근거 연결', 'case_templates': '사례 서식',
-    'case_consultations': '사례별 자문 연결', 'case_diagrams': '가계도·생태도',
+    'case_consultations': '사례별 자문 연결', 'case_diagrams': '생태도', 'student_genograms': '가계도',
 }
 
 DESCRIPTIONS = {

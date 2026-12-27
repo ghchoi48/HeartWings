@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 from typing import Literal
 
 from maeumnarae.core.case_models import case_record
-from maeumnarae.core.case_schema import CASE_TABLES
+from maeumnarae.core.case_schema import CASE_TABLES, REPORT_CONTENT_TABLES, migrate_genograms
 from maeumnarae.core.database import (Database, DatabaseError, SCHEMA, SCHEMA_VERSION,
                                      GOOGLE_CALENDAR_SCHEMA, SCHOOL_CALENDAR_SCHEMA, LEGACY_IMPORT_SCHEMAS)
 from maeumnarae.core.google_api_schema import GOOGLE_API_TABLES, valid_google_api_schema
@@ -78,9 +78,19 @@ def _tables(kind):
 
 def _missing_case_tables(kind, version):
     """해당 버전에 없었던 표만 빈 상태로 복원한다."""
-    if version >= 12:
-        return set()
-    return set(CASE_TABLES) if kind == 'full' else _tables(kind).intersection(CASE_TABLES)
+    missing = set(CASE_TABLES) if version < 12 else set()
+    if version < 15:
+        missing.add('student_genograms')
+    return missing if kind == 'full' else _tables(kind).intersection(missing)
+
+
+def upgrade_report_row(table, row, version):
+    # v12~15의 위치 기반 부분 백업에는 format 바로 다음에 status가 있다.
+    if 12 <= version < 16 <= SCHEMA_VERSION and table in REPORT_CONTENT_TABLES:
+        columns = COLUMNS[table]
+        if not isinstance(row, list) or len(row) != len(columns) + 1:
+            raise DatabaseError('보고서 백업의 행이 올바르지 않습니다.')
+        row.pop(columns.index('format') + 1)
 
 
 def _columns(table, kind):
@@ -200,7 +210,7 @@ def _insert(connection, table, values):
     if any(value is not None and type(value) is not expected[TYPES[table][column]]
            for column, value in values.items()):
         raise DatabaseError('백업에 잘못된 형식의 자료가 있습니다. 다른 파일을 선택해 주세요.')
-    if table in CASE_TABLES:
+    if table in CASE_TABLES or table == 'student_genograms':
         try:
             case_record(table, values)
         except (ValueError, TypeError, RecursionError):
@@ -257,6 +267,8 @@ def _apply(connection, data, kind):
                 values['id'] = next_event
                 next_event += 1
             _insert(connection, table, values)
+    if kind == 'counseling_school':
+        migrate_genograms(connection)
     if connection.execute('PRAGMA foreign_key_check').fetchone() is not None:
         raise DatabaseError('복원 데이터의 연결 관계가 올바르지 않습니다.')
 
@@ -319,6 +331,10 @@ def read_legacy_partial(source, kind):
         if not isinstance(data, dict) or missing.intersection(data):
             raise DatabaseError('부분 백업 테이블 목록이 올바르지 않습니다.')
         data.update({table: [] for table in missing})
+        if 12 <= rows[0][2] < 16 and kind == 'counseling_school':
+            for table in REPORT_CONTENT_TABLES:
+                for row in data.get(table, []):
+                    upgrade_report_row(table, row, rows[0][2])
         if rows[0][2] < 11 and kind == 'counseling_school':
             for enrollment in data['student_enrollments']:
                 enrollment.append('[]')

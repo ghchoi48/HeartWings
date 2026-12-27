@@ -13,7 +13,6 @@ from maeumnarae.core.report_forms import (
 from maeumnarae.core.relationship_maps import Ecomap, Genogram, MapKind
 from maeumnarae.core.rich_text import editor_text
 
-ReportStatus = Literal['not_started', 'in_progress', 'completed']
 ReportFormat = Literal['legacy_html', 'structured']
 HTML_FIELDS = {'intake': 'intake_html', 'formulation': 'report_html', 'closing': 'closing_html'}
 
@@ -25,7 +24,10 @@ class CaseStamp(AuthoredRecord):
     updated_at: datetime
 
 
-class CaseDiagram(CaseStamp):
+class DiagramRecord(AuthoredRecord):
+    revision: Positive
+    created_at: datetime
+    updated_at: datetime
     kind: MapKind
     data: Genogram | Ecomap = Field(discriminator='kind')
 
@@ -47,6 +49,16 @@ class CaseDiagram(CaseStamp):
         if self.kind != self.data.kind:
             raise ValueError('사례 도식의 종류가 다릅니다.')
         return self
+
+
+class CaseDiagram(DiagramRecord):
+    case_id: Positive
+
+
+class StudentGenogram(DiagramRecord):
+    student_id: Positive
+    kind: Literal['genogram']
+    data: Genogram
 
 
 class CaseStateInput(InputModel):
@@ -71,12 +83,6 @@ class CaseSummary(CaseStateInput):
     created_at: datetime
     updated_at: datetime
     revision: int
-    intake: ReportStatus | None
-    formulation: ReportStatus | None
-    closing: ReportStatus | None
-    structured_intake: ReportStatus | None = None
-    structured_formulation: ReportStatus | None = None
-    structured_closing: ReportStatus | None = None
     completed_count: int
     last_completed: datetime | None
     scheduled_count: int
@@ -145,7 +151,6 @@ def report_search_text(content: ReportBody | str) -> str:
 class CaseReportInput(InputModel):
     kind: ReportKind
     format: ReportFormat
-    status: ReportStatus | None = None
     template_id: Identifier | None = None
     template_version: Positive | None = None
     schema_version: VersionOne | None = None
@@ -153,9 +158,9 @@ class CaseReportInput(InputModel):
     html: Text | None = None
 
     @classmethod
-    def from_form(cls, data: FormData, *, status: ReportStatus | None = None):
+    def from_form(cls, data: FormData):
         form = data.definition
-        return cls(kind=form.kind, format='structured', status=status, schema_version=1,
+        return cls(kind=form.kind, format='structured', schema_version=1,
                    template_id=form.template_id, template_version=form.template_version, data=data)
 
     @model_validator(mode='after')
@@ -170,8 +175,6 @@ class CaseReportInput(InputModel):
             form = self.data.definition
             if (self.kind, self.template_id, self.template_version) != (form.kind, form.template_id, form.template_version):
                 raise ValueError('보고서 종류 또는 서식 버전이 원본과 다릅니다.')
-            if self.status == 'completed' and self.data.missing():
-                raise ValueError('작성 완료 전에 필수 항목을 입력하세요.')
         return self
 
 
@@ -362,7 +365,7 @@ def decode_json(value):
 
 
 _RECORDS = {
-    'case_diagrams': CaseDiagram,
+    'case_diagrams': CaseDiagram, 'student_genograms': StudentGenogram,
     'case_consultations': CaseConsultation,
     'case_states': CaseState, 'case_reports': CaseReport, 'case_report_versions': CaseReport,
     'case_report_drafts': ReportDraft, 'case_templates': CaseTemplate, 'case_goals': CaseGoal,

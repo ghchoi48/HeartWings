@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from maeumnarae.core.case_models import HTML_FIELDS, CaseSummary, ReportStatus, CaseReportInput, VersionNote
+from maeumnarae.core.case_models import HTML_FIELDS, CaseSummary, CaseReportInput, VersionNote
 from maeumnarae.core.database import ConflictError, Database, NotFoundError
 from maeumnarae.core.dates import today_kst
 from maeumnarae.repositories.journals.case_data_repo import insert, stamp
@@ -23,7 +23,7 @@ class CaseRepository:
             return [CounselingCase.model_validate(dict(row)) for row in rows]
 
     def summaries(self, student_id: int) -> list[CaseSummary]:
-        # 종류와 형식별 현재본은 최대 한 행이다. 회기는 조인 전에 사례별로 집계한다.
+        # 회기는 조인 전에 사례별로 집계한다.
         with self.database.session() as con:
             rows = con.execute('''
                 WITH sessions AS (
@@ -34,27 +34,18 @@ class CaseRepository:
                 )
                 SELECT c.id,c.student_id,c.title,c.created_at,c.updated_at,
                        s.status,s.status_changed_on,s.started_on,s.closed_on,coalesce(s.revision,0) AS revision,
-                       i.status AS intake,f.status AS formulation,r.status AS closing,
-                       si.status AS structured_intake,sf.status AS structured_formulation,
-                       sr.status AS structured_closing,
                        coalesce(j.completed_count,0) AS completed_count,j.last_completed,
                        coalesce(j.scheduled_count,0) AS scheduled_count
                 FROM counseling_cases c LEFT JOIN case_states s ON s.case_id=c.id
                 LEFT JOIN sessions j ON j.case_id=c.id
-                LEFT JOIN case_reports i ON i.case_id=c.id AND i.kind='intake' AND i.format='legacy_html'
-                LEFT JOIN case_reports f ON f.case_id=c.id AND f.kind='formulation' AND f.format='legacy_html'
-                LEFT JOIN case_reports r ON r.case_id=c.id AND r.kind='closing' AND r.format='legacy_html'
-                LEFT JOIN case_reports si ON si.case_id=c.id AND si.kind='intake' AND si.format='structured'
-                LEFT JOIN case_reports sf ON sf.case_id=c.id AND sf.kind='formulation' AND sf.format='structured'
-                LEFT JOIN case_reports sr ON sr.case_id=c.id AND sr.kind='closing' AND sr.format='structured'
                 WHERE c.student_id=? ORDER BY c.id DESC''', (now_text(), student_id, student_id))
             return [CaseSummary.model_validate(dict(row)) for row in rows]
 
     def save(self, value: CounselingCaseInput, case_id: int | None = None, report_field: str = 'report_html',
-             *, status: ReportStatus | None = None, expected: CaseSummary | None = None,
+             *, expected: CaseSummary | None = None,
              revision: int | None = None, register: bool = False) -> CounselingCase:
         with self.database.session(write=True) as connection:
-            return self._save_case(connection, value, case_id, report_field, status=status,
+            return self._save_case(connection, value, case_id, report_field,
                                    expected=expected, revision=revision, register=register)
 
     def save_document(self, student: Student, title: str, document: CaseReportInput, *,
@@ -82,7 +73,7 @@ class CaseRepository:
                         (note.counseling_id, expected.id if expected else None, student.id)).fetchone():
                     raise ConflictError('이 사례의 완료된 상담 회기를 다시 선택하세요.')
             case = self._save_case(connection, value, expected.id if expected else None, field,
-                                   status=None if structured else document.status, expected=expected,
+                                   expected=expected,
                                    revision=revision, register=expected is None, structured=structured,
                                    note=None if structured else note)
             if other_draft:
@@ -93,30 +84,24 @@ class CaseRepository:
             return case, reports.get_in_session(connection, document.kind, 'legacy_html')
 
     @staticmethod
-    def _save_case(connection, value, case_id, report_field, *, status, expected, revision, register, structured=False,
+    def _save_case(connection, value, case_id, report_field, *, expected, revision, register, structured=False,
                    note=None):
         if report_field not in HTML_FIELDS.values():
             raise ValueError('지원하지 않는 보고서입니다.')
         data = input_values(value, CounselingCaseInput)
         kind = next(k for k, field in HTML_FIELDS.items() if field == report_field)
-        if status is not None:
-            CaseReportInput(kind=kind, format='legacy_html', status=status, html=data[report_field])
         data['updated_at'] = now_text()
         if case_id is None:
             cursor = connection.execute('''INSERT INTO counseling_cases
                 (student_id, title, report_html, intake_html, closing_html, created_at, updated_at)
                 VALUES (:student_id, :title, :report_html, :intake_html, :closing_html, :updated_at, :updated_at)''', data)
             case_id = cursor.lastrowid
-            if register or status is not None:
+            if register:
                 info = dict(stamp(connection), case_id=case_id, revision=1)
-                if register:
-                    insert(connection, 'case_states', dict(info, status='intake',
-                           status_changed_on=today_kst().isoformat()))
-                for name in HTML_FIELDS:
-                    if register or name == kind:
-                        metadata = note.model_dump() if note and name == kind else {}
-                        insert(connection, 'case_reports', dict(info, **metadata, kind=name, format='legacy_html',
-                               status=status if name == kind and status else 'not_started'))
+                insert(connection, 'case_states', dict(info, status='intake', status_changed_on=today_kst().isoformat()))
+                if not structured and (data[report_field] or note and (note.change_reason or note.counseling_id)):
+                    metadata = note.model_dump() if note else {}
+                    insert(connection, 'case_reports', dict(info, **metadata, kind=kind, format='legacy_html'))
         else:
             if expected is not None:
                 row = connection.execute('SELECT created_at,updated_at FROM counseling_cases WHERE id=? AND student_id=?',
@@ -131,7 +116,7 @@ class CaseRepository:
                                        (data['title'], data['updated_at'], case_id))
             else:
                 archive_html_change(connection, data['student_id'], case_id, report_field, data[report_field],
-                                    status=status, revision=revision, note=note)
+                                    revision=revision, note=note)
                 data['id'] = case_id
                 cursor = connection.execute(f'''UPDATE counseling_cases SET title=:title,
                     {report_field}=:{report_field}, updated_at=:updated_at

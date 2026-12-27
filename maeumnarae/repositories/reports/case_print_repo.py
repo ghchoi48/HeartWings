@@ -56,7 +56,7 @@ class CasePrintRepository(CaseReportRepository):
             for key in selected:
                 check()
                 if key in TITLES:
-                    doc = map_document(key, read_diagram(con, self.case_id, key), request)
+                    doc = map_document(key, read_diagram(con, self.student_id, self.case_id, key), request)
                 elif key in HTML_FIELDS:
                     mode = 'legacy_html' if key in request.legacy else 'structured'
                     doc = report_document(key, self.get_in_session(con, key, mode), request)

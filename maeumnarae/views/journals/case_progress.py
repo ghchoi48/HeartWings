@@ -6,7 +6,6 @@ from maeumnarae.core.case_models import CaseStateInput, CaseSummary
 from maeumnarae.core.dates import KST, today_kst
 
 STATES = {'intake': '접수', 'active': '진행 중', 'paused': '일시 중단', 'closed': '종결', 'follow_up': '추수 관리'}
-DOCUMENTS = {'not_started': '미작성', 'in_progress': '작성 중', 'completed': '작성 완료'}
 FILTERS = {'all': '전체', 'active': '진행 중', 'closed': '종결'}
 
 # 사용자 입력은 Vue의 텍스트 보간으로만 표시한다.
@@ -19,11 +18,6 @@ SELECTED = r"""
       </strong>
     </div>
     <div class="text-caption">{{ props.opt.label.split('\n')[2] }}</div>
-    <div class="row q-gutter-xs">
-      <q-badge v-for="item in props.opt.label.split('\n').slice(3)" :key="item" outline>
-        {{ item }}
-      </q-badge>
-    </div>
   </div>
 """
 OPTION = '<q-item v-bind="props.itemProps"><q-item-section>' + SELECTED + '</q-item-section></q-item>'
@@ -34,12 +28,6 @@ def case_label(case: CaseSummary) -> str:
     return '\n'.join([
         ' '.join(case.title.splitlines()), STATES.get(case.status, '미지정'),
         f'완료 {case.completed_count}회 · 최근 상담 {last}',
-        f'접수 {DOCUMENTS.get(case.intake, "미지정")}',
-        f'개념화 {DOCUMENTS.get(case.formulation, "미지정")}',
-        f'종결 {DOCUMENTS.get(case.closing, "미지정")}',
-        *(f'{name} 항목별 {DOCUMENTS[status]}' for name, status in (
-            ('접수', case.structured_intake), ('개념화', case.structured_formulation),
-            ('종결', case.structured_closing)) if status),
     ])
 
 

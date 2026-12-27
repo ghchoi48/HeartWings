@@ -9,7 +9,6 @@ _JOURNAL = 'counseling_id INTEGER REFERENCES counseling(id) ON DELETE SET NULL'
 
 # 현재 자유서식 본문은 counseling_cases에만 있다. 과거본과 임시본만 별도 HTML을 가진다.
 _REPORT_FIELDS = f"""{_KIND}, {_FORMAT},
-    status TEXT CHECK(status IN ('not_started','in_progress','completed')),
     template_id TEXT, template_version INTEGER, schema_version INTEGER, data_json TEXT"""
 _REPORT = f'{_CASE}, {_REPORT_FIELDS}'
 _CONTENT_CHECK = """CHECK(
@@ -22,8 +21,25 @@ _SNAPSHOT_FIELDS = f'{_REPORT_FIELDS}, html TEXT, {_STAMP}'
 _SNAPSHOT_CHECK = f"""CHECK((format='legacy_html')=(html IS NOT NULL)), {_CONTENT_CHECK}"""
 _REPORT_NOTE = f"""change_reason TEXT NOT NULL DEFAULT '' CHECK(length(change_reason)<=500), {_JOURNAL}"""
 _REPORT_TABLES = ('case_reports', 'case_report_versions')
+REPORT_CONTENT_TABLES = (*_REPORT_TABLES, 'case_report_drafts')
 _DRAFT_KEY = """session_id TEXT NOT NULL CHECK(length(session_id)>0),
         base_revision INTEGER NOT NULL CHECK(base_revision>=0)"""
+
+GENOGRAM_SCHEMA = f"""CREATE TABLE student_genograms (
+    student_id INTEGER PRIMARY KEY REFERENCES students(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK(kind='genogram'),
+    data_json TEXT NOT NULL CHECK(json_valid(data_json) AND json_type(data_json)='object'),
+    {_STAMP})"""
+
+
+def migrate_genograms(con):
+    con.execute("""INSERT INTO student_genograms
+        (student_id,kind,data_json,revision,created_at,updated_at,author)
+        SELECT c.student_id,d.kind,d.data_json,d.revision,d.created_at,d.updated_at,d.author
+        FROM case_diagrams d JOIN counseling_cases c ON c.id=d.case_id WHERE d.kind='genogram'""")
+    con.execute("""DELETE FROM case_diagrams
+                   WHERE kind='genogram' AND case_id IN (SELECT id FROM counseling_cases)""")
+
 
 CASE_TABLES = {
     'case_diagrams': f"""

@@ -51,10 +51,12 @@ class CaseAIRepository(CaseReferenceRepository):
         return table, where, moment, label, content
 
     def _last_formulation(self, con):
-        # 사례 등록과 근거 연결도 자유서식 첫 행을 만든다. 미작성 메타데이터는 제외한다.
+        # 근거 연결만 있는 빈 자유 서식은 기준일에서 제외한다.
         rows = con.execute("""SELECT updated_at FROM case_reports
                               WHERE case_id=? AND kind='formulation'
-                              AND (format='structured' OR revision>1 OR status IN ('in_progress','completed'))""",
+                              AND (format='structured' OR revision>1 OR EXISTS (
+                                  SELECT 1 FROM counseling_cases c
+                                  WHERE c.id=case_reports.case_id AND c.report_html<>''))""",
                            (self.case_id,))
         return max((datetime.fromisoformat(row[0]) for row in rows), default=None)
 

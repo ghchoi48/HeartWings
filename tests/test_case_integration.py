@@ -110,7 +110,7 @@ class CaseIntegrationTests(DatabaseTest):
         ending.switch('structured')
         plan, outcomes = goal_rows(history)
         ending.update(dict(plans=[plan], outcomes=outcomes, opinion='종결의견표식'))
-        saved = refs.save(ending.for_save(status='completed'))
+        saved = refs.save(ending.for_save())
         self.assertEqual((saved.data.values['sessions'], saved.data.values['minutes']), (3, 120))
         self.assertEqual(data.state().status, 'intake')
 
@@ -164,6 +164,7 @@ class CaseIntegrationTests(DatabaseTest):
             refs.read(item)
         self.assertEqual(cases.list(owner.id)[-1], edited)
         self.integrity(db)
+        db.lock()
         for file in self.root.rglob('*'):
             if file.is_file():
                 raw = file.read_bytes()

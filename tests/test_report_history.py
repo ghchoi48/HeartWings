@@ -22,7 +22,7 @@ from tests.test_report_engine import filled
 
 
 def html(text, kind='intake'):
-    return CaseReportInput(kind=kind, html=text, format='legacy_html', status='in_progress')
+    return CaseReportInput(kind=kind, html=text, format='legacy_html')
 
 
 class HistoryTests(DatabaseTest):
@@ -38,6 +38,25 @@ class HistoryTests(DatabaseTest):
     def save(self, document, expected, revision, **kwargs):
         return self.cases.save_document(self.student, expected.title, document, expected=expected,
                                         generation=self.db.session_generation, revision=revision, **kwargs)
+
+    def test_upgrade_preserves_reports_history_and_drafts(self):
+        self.repo.save(report('이전'))
+        self.repo.save(report('현재'), revision=1)
+        self.repo.save_draft(html('임시본'), 'a', base_revision=1)
+        SearchRepository(self.db).rebuild()
+        tables = ('case_reports', 'case_report_versions', 'case_report_drafts')
+        before = snapshot(self.db, tables)
+        with self.db.session(write=True) as con:
+            for table in tables:
+                con.execute(f"""ALTER TABLE {table} ADD COLUMN status TEXT
+                               CHECK(status IN ('not_started','in_progress','completed'))""")
+                con.execute(f"UPDATE {table} SET status='completed'")
+            con.execute('PRAGMA user_version=15')
+        self.db.initialize()
+        self.integrity(self.db)
+        self.assertEqual(snapshot(self.db, tables), before)
+        self.assertEqual(self.repo.get('closing', 'structured').revision, 2)
+        self.assertEqual(self.repo.drafts('intake', 'legacy_html')[0].html, '임시본')
 
     def test_all_kinds_and_modes_restore_as_new_and_skip_duplicates(self):
         case = self.case

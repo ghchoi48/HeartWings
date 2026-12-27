@@ -117,10 +117,10 @@ def _control(field, value, *, closing=False):
             control.label = f'{field.minimum}~{field.maximum}'
     elif field.type == 'multiline':
         control = ui.textarea(value=value or '').props('autogrow rows=6').classes('report-multiline')
+    elif field.type == 'date':
+        control = ui.date_input(value=value or '', placeholder='YYYY-MM-DD').props('clearable')
     else:
         control = ui.input(value=value or '')
-        if field.type == 'date':
-            control.props('type=date')
     return control.props('outlined dense').classes('w-full')
 
 
@@ -176,6 +176,8 @@ class ReportFields:
             if field.id not in self.controls:
                 continue
             value = self.controls[field.id].value
+            if field.type == 'date':
+                value = value or ''
             if field.type == 'multiple':
                 value = list(value or [])
             if field.type == 'scale' and isinstance(value, float) and value.is_integer():
@@ -218,7 +220,7 @@ class ReportContent:
             return bool(self.content.changes())
         return self.editor.mode == 'legacy_html' and self.content.value != self.captured_html
 
-    def snapshot(self, source, status):
+    def snapshot(self, source):
         """편집기와 변경 감지 기준을 그대로 두고 입력된 값의 사본만 만든다."""
         editor = copy(self.editor)
         editor.switch(source)
@@ -227,7 +229,7 @@ class ReportContent:
                 editor.set_html(self.content.value or '')
             elif isinstance(self.content, ReportFields):
                 editor.update(self.content.changes())
-        return editor.for_save(status=status)
+        return editor.for_save()
 
     def capture(self):
         try:

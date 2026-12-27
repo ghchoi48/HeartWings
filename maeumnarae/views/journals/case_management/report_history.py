@@ -14,7 +14,6 @@ from maeumnarae.core.rich_text import clean_html
 from maeumnarae.repositories.journals.case_report_repo import CaseReportRepository
 from maeumnarae.services.case_management.report_diff import Difference, changed_span, differences
 from maeumnarae.services.case_management.report_render import render_html
-from maeumnarae.views.journals.case_progress import DOCUMENTS
 from maeumnarae.views.shared.confirm_dialog import confirm_discard
 
 
@@ -30,12 +29,9 @@ def _comparison(before, after, left, right, title=None):
     changes = differences(before, after)
     if title:
         changes.insert(0, title)
-    if (before and before.status) != after.status:
-        changes.insert(0, Difference('작성 상태', DOCUMENTS.get(before and before.status, '미지정'),
-                                     DOCUMENTS.get(after.status, '미지정')))
     ui.label(f'{left} → {right} · 변경 {len(changes)}건').classes('font-bold')
     if not changes:
-        ui.label('표시할 텍스트와 작성 상태가 같습니다.')
+        ui.label('표시할 텍스트가 같습니다.')
     ui.label('화면에 표시되는 항목과 본문 텍스트를 비교합니다. 글자 서식과 링크 주소는 제외합니다.').classes('text-sm')
     for change in changes:
         ui.separator()
@@ -93,7 +89,7 @@ class ReportHistory:
                 self.session = ui.select({}, label='관련 상담 회기 (선택)', clearable=True).props(
                     'outlined dense').classes('w-full')
                 self.session.set_enabled(view.case is not None)
-                ui.label('본문이나 작성 상태가 바뀔 때만 새 버전이 생깁니다.').classes('text-sm')
+                ui.label('본문이 바뀔 때만 새 버전이 생깁니다.').classes('text-sm')
                 ui.button('확인', on_click=menu.close).classes('self-end').props('flat')
 
     def update_count(self):
@@ -199,11 +195,10 @@ class ReportHistory:
                 continue
             with _panel(view, f'버전 {number} · {_time(selected.updated_at)}') as dialog:
                 if action == 'read':
-                    ui.label(DOCUMENTS.get(selected.status, '미지정'))
                     ui.html(render_html(selected.data or selected.html)).classes('w-full break-words overflow-auto')
                 else:
                     base = current if action == 'restore' else target
-                    _comparison(base, selected, f'버전 {base.revision}' if base else '미작성', f'버전 {number}')
+                    _comparison(base, selected, f'버전 {base.revision}' if base else '현재본 없음', f'버전 {number}')
                 if action == 'restore':
                     ui.label('현재본을 이력에 남기고 선택한 내용을 새 버전으로 저장합니다. 상담 일정과 결과는 유지됩니다.')
                     if view.unsaved() or view.autosave.drafts:
@@ -239,8 +234,6 @@ class ReportHistory:
             view.dialog.submit(view.case)
             return
         view.editor.saved(report)
-        view.status[mode] = report.status
-        view.choices.pop(mode, None)
         view.baseline[mode] = clean_html(report.html) if mode == 'legacy_html' else report.data
         self.apply(report)
         self.committed()
@@ -305,7 +298,7 @@ class ReportHistory:
 
     def problem(self, draft):
         view = self.view
-        if (view.document_changed(draft.format)
+        if (view.changed(draft.format)
                 or draft.format in view.autosave.drafts or draft.case_title is not None
                 and view.title.value not in (view.initial_title, draft.case_title)):
             return '현재 작성 중인 내용을 먼저 저장해 주세요.'
@@ -334,8 +327,6 @@ class ReportHistory:
         if adopted.case_title is not None:
             view.title.value = adopted.case_title
             view.autosave.title_source = mode
-        if adopted.status is not None and adopted.status != view.status[mode]:
-            view.choices[mode] = adopted.status
         self.apply(adopted)
         view.autosave.show('임시본 복구 완료')
 

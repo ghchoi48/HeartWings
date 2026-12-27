@@ -8,10 +8,11 @@ from maeumnarae.core.report_forms import MAX_TEXT, FormData
 from maeumnarae.repositories.journals.case_report_repo import CaseReportRepository, CaseTemplateRepository
 from maeumnarae.repositories.journals.closing_repo import ClosingRepository
 from maeumnarae.repositories.journals.report_draft_repo import ReportDraftRepository
+from maeumnarae.repositories.students.student_repo import StudentRepository
 from maeumnarae.services.case_management.closing import CLOSING_FORMS, COUNTS
 from maeumnarae.services.case_management.formulation import FORMULATION_FORMS
 from maeumnarae.services.case_management.formulation_diagram import LAYOUTS, diagram_for
-from maeumnarae.services.case_management.intake import detail_ids, student_summary
+from maeumnarae.services.case_management.intake import INTAKE, detail_ids, family_rows, student_summary
 from maeumnarae.services.case_management.report_ai import REPORTS as NAMES
 from maeumnarae.services.case_management.report_editor import ReportEditor
 from maeumnarae.services.case_management.templates import BUILTINS
@@ -27,8 +28,7 @@ from maeumnarae.views.journals.case_management.report_ai import ReportAI
 from maeumnarae.views.journals.case_management.report_fields import ReportContent, ReportFields
 from maeumnarae.views.journals.case_management.report_autosave import ReportAutosave
 from maeumnarae.views.journals.case_management.report_history import ReportHistory
-from maeumnarae.views.journals.case_management.report_layout import CSS, Outline, panel_button
-from maeumnarae.views.journals.case_progress import DOCUMENTS
+from maeumnarae.views.journals.case_management.report_layout import CSS, Outline, panel_button, writer_bar
 from maeumnarae.views.shared.confirm_dialog import confirm_discard
 
 MODES = {'legacy_html': '자유서식', 'structured': '항목별'}
@@ -52,9 +52,20 @@ def open_document(database, case, kind, student):
     return editor
 
 
+def student_family(database, student):
+    current = StudentRepository(database).get(student.id)
+    if not current or current.created_at != student.created_at:
+        raise DatabaseError('학생 정보를 다시 확인해 주세요.')
+    return current
+
+
 def new_document(database, case, form, student):
     linked = {f.id: student_summary(student) for f in form.fields() if f.type == 'linked'}
     data = FormData.new(form, linked=linked)
+    if form == INTAKE:
+        rows = family_rows(student_family(database, student))
+        if rows:
+            data = data.updated({'family_members': rows})
     if form in CLOSING_FORMS:
         values = ClosingRepository(database, case).summary() if case else {}
         try:
@@ -81,9 +92,6 @@ class ReportDialog:
         self.ai_open = False
         self.ai_changes = []
         self.baseline = {'legacy_html': editor.html, 'structured': editor.data}
-        self.status = {'legacy_html': editor.legacy.status,
-                       'structured': editor.original.status if editor.original else 'not_started'}
-        self.choices = {}
         self.kind = editor.legacy.kind
         self.configure_form()
         personal = isinstance(editor.data, FormData) and editor.data.definition.template_id.startswith('user.')
@@ -102,11 +110,8 @@ class ReportDialog:
                     menu = ui.column().classes('w-full gap-3')
                 with ui.element('div').classes('writer-main bg-slate-50'):
                     with ui.column().classes('writer-paper w-full gap-3'):
-                        if self.kind == 'closing':
-                            ui.label('저장과 작성 완료는 보고서에만 적용됩니다. 사례 종결은 상담 일지의 ‘상태 변경’에서 선택하세요.').classes(
-                                'text-sm text-slate-600')
                         self.scope_note = ui.label(
-                            '간편·상세 접수는 한 문서이며 저장과 미리보기에 상세 내용도 포함됩니다.'
+                            '간편·상세 접수는 한 문서이며 상세 내용도 함께 저장됩니다.'
                         ).classes('text-sm text-slate-600')
                         self.body = ReportContent(editor)
                         self.body.region.classes('bg-white rounded-2xl p-5 border border-slate-200')
@@ -133,24 +138,22 @@ class ReportDialog:
         self.autosave.changed()
 
     def toolbar(self):
-        with ui.row().classes('writer-bar'):
+        with writer_bar():
             name = NAMES[self.kind]
-            self.heading = ui.label(name if self.case else f'새 상담 사례 · {name}').classes('text-xl font-bold')
-            student_label = '현재 학생 · ' + student_summary(self.student) if self.detail_ids else self.student.name
-            ui.label(student_label).classes('max-w-52 truncate text-slate-600').tooltip(student_label)
+            self.heading = ui.label(name if self.case else f'새 상담 사례 · {name}').classes(
+                'pywebview-drag-region select-none text-xl font-bold')
+            student_parts = [self.student.name]
+            if self.student.grade:
+                student_parts.append(f'{self.student.grade}학년')
+            if self.student.classroom:
+                student_parts.append(self.student.classroom.removesuffix('반') + '반')
+            ui.label('·'.join(student_parts)).classes(
+                'pywebview-drag-region select-none shrink-0 max-w-full break-all text-slate-600')
             self.title = ui.input('사례명', value=self.initial_title).props('outlined dense maxlength=200').classes(
                 'flex-1 min-w-40')
-            self.progress = ui.button(icon='edit_note', color=None).props('flat dense icon-right=arrow_drop_down')
-            self.progress.tooltip('작성 상태 변경')
-            with self.progress, ui.menu():
-                for key in ('not_started', 'in_progress'):
-                    ui.menu_item(DOCUMENTS[key], on_click=lambda k=key: self.choose(k))
-            self.preview = ui.button('미리보기', icon='visibility', on_click=self.toggle_preview).props('flat')
             self.save_button = ui.button('저장', icon='save', on_click=self.save)
-            self.complete = ui.button('작성 완료', icon='task_alt', on_click=lambda: self.save(complete=True)).props('outline')
-            self.complete.tooltip('현재 형식을 작성 완료로 저장')
             self.close_button = ui.button('닫기', icon='close', color=None, on_click=self.close).props('flat')
-        with ui.row().classes('writer-bar'):
+        with writer_bar():
             panel_button('목차', 'format_list_bulleted', 'outline-pane')
             self.mode_bar = ui.row().classes('gap-1 items-center')
             self.mode_buttons()
@@ -162,13 +165,13 @@ class ReportDialog:
                 self.diagram_button = ui.button('도식 보기', icon='account_tree', on_click=self.open_diagram).props(
                     'flat dense')
             if self.kind in ('intake', 'formulation'):
-                self.maps_button = ui.button('가계도·생태도', icon='hub', on_click=self.open_maps).props('flat dense')
+                self.maps_button = ui.button('생태도', icon='hub', on_click=self.open_maps).props('flat dense')
                 self.maps_button.set_enabled(self.case is not None)
                 self.maps_button.tooltip('사례를 먼저 저장한 후 두 보고서에서 같은 도식을 편집할 수 있습니다.')
             self.state = ui.label().classes('text-sm text-slate-600').props('role=status')
             self.autosave = ReportAutosave(self)
             self.history = ReportHistory(self, MODES)
-            ui.space()
+            ui.space().classes('pywebview-drag-region')
             if self.kind == 'closing':
                 self.followup_button = ui.button('추수 상담 관리', icon='event_repeat',
                                                  on_click=self.open_followups).props('outline dense')
@@ -192,9 +195,9 @@ class ReportDialog:
             self.modes = {}
             modes = MODES
             if self.detail_ids:
-                modes = {'legacy_html': '기존 자유 작성', 'simple': '간편 접수', 'detail': '상세 접수'}
+                modes = {'legacy_html': '자유 서술', 'simple': '간편 접수', 'detail': '상세 접수'}
             elif self.formulation or self.closing:
-                modes = {'legacy_html': '기존 자유서식', 'structured': '종결보고서 서식' if self.closing else '사례개념화 서식'}
+                modes = {'legacy_html': '자유 서술', 'structured': '종결보고서 서식' if self.closing else '사례개념화 서식'}
             elif isinstance(self.editor.data, FormData):
                 form = self.editor.data.definition
                 modes = {'legacy_html': '자유서식', 'structured': f'{form.name} · v{form.template_version}'}
@@ -204,7 +207,7 @@ class ReportDialog:
 
     def can_select(self):
         return (not self.editor.original and isinstance(self.editor.data, FormData)
-                and not self.document_changed('structured') and 'structured' not in self.autosave.drafts)
+                and not self.changed('structured') and 'structured' not in self.autosave.drafts)
 
     async def templates(self):
         if not self.live() or self.saving or self.confirming:
@@ -327,28 +330,15 @@ class ReportDialog:
             if not screen.dialog.is_deleted:
                 screen.dialog.delete()
 
-    def choose(self, key):
-        if self.live() and not self.saving:
-            self.choices[self.editor.source] = key
-            self.input_changed()
-
     def changed(self, source):
         current = self.editor.html if source == 'legacy_html' else self.editor.data
         return (current != self.baseline[source] or
                 (source == self.editor.source and self.body.pending()))
 
-    def progress_for(self, source):
-        if source in self.choices:
-            return self.choices[source]
-        return 'in_progress' if self.changed(source) else self.status[source]
-
-    def document_changed(self, source):
-        return self.changed(source) or self.progress_for(source) != self.status[source]
-
     def unsaved(self):
         names = ['사례명'] if self.title.value != self.initial_title else []
         for key, name in MODES.items():
-            if self.document_changed(key):
+            if self.changed(key):
                 names.append(name)
         return names
 
@@ -364,7 +354,6 @@ class ReportDialog:
         self.state.text = ' / '.join(messages)
         self.card.props.set_bool('data-unsaved', bool(dirty))
         self.history.keep.set_visibility(bool(dirty))
-        self.progress.text = DOCUMENTS.get(self.progress_for(self.editor.source), '미지정')
         if self.kind == 'formulation':
             supported = self.formulation and self.editor.source == 'structured'
             if supported:
@@ -382,10 +371,7 @@ class ReportDialog:
 
     def show_mode(self, *, rebuild=True):
         mode = self.editor.mode
-        preview = mode == 'preview'
-        readonly = preview or (mode == 'structured' and isinstance(self.editor.data, ReportData))
-        self.preview.text = '작성으로 돌아가기' if preview else '미리보기'
-        self.preview.set_icon('edit' if preview else 'visibility')
+        readonly = mode == 'preview' or (mode == 'structured' and isinstance(self.editor.data, ReportData))
         active = self.editor.source
         self.scope_note.set_visibility(bool(self.detail_ids and active == 'structured'))
         if self.detail_ids:
@@ -398,7 +384,7 @@ class ReportDialog:
                 button.classes(add='app-primary-soft')
             button.props(f'aria-pressed={str(selected).lower()}')
             button.set_enabled(key != 'structured' or self.editor.data is not None)
-        for control in (self.title, self.progress, self.save_button, self.complete):
+        for control in (self.title, self.save_button):
             control.set_enabled(not readonly)
         if self.detail_ids and isinstance(self.body.content, ReportFields):
             self.body.content.hidden_ids = set() if self.detailed else self.detail_ids
@@ -406,6 +392,10 @@ class ReportDialog:
         if rebuild:
             self.outline.build()
             if isinstance(self.body.content, ReportFields):
+                if self.body.content.form == INTAKE:
+                    with self.body.content.groups['family_members']:
+                        ui.button('학생 가족 정보 불러오기', icon='file_download', on_click=self.import_family).props(
+                            'flat dense').tooltip('이름과 관계가 같은 구성원은 유지하고 새 구성원만 추가합니다.')
                 if self.closing:
                     self.tools = ClosingTools(self, self.body.content)
                 for control in self.body.content.controls.values():
@@ -417,11 +407,32 @@ class ReportDialog:
                     ui.timer(0.1, self.references.check_links, once=True)
         self.refresh()
 
+    async def import_family(self):
+        view = self.body.content
+        if not self.live() or self.saving or self.confirming or not isinstance(view, ReportFields) or view.form != INTAKE:
+            return
+        try:
+            student = await run.io_bound(student_family, self.cases.database, self.student)
+        except DatabaseError as error:
+            if self.live() and self.body.content is view:
+                self.error.text = str(error)
+            return
+        if not self.live() or self.body.content is not view or self.saving or self.confirming:
+            return
+        table = view.controls['family_members']
+        rows = family_rows(student, table.value)
+        if not rows:
+            ui.notify('추가할 가족 구성원이 없습니다. 학생 관리에서 가족 정보를 확인해 주세요.')
+            return
+        for row in rows:
+            table.add(row)
+        ui.notify(f'가족 구성원 {len(rows)}명을 추가했습니다.')
+
     def open_diagram(self):
         if not self.live() or self.saving or self.confirming or self.editor.source != 'structured':
             return
         try:
-            data = self.body.snapshot('structured', None).data
+            data = self.body.snapshot('structured').data
         except ValueError:
             self.error.text = '입력 형식과 길이를 확인해 주세요. 작성한 내용은 유지됩니다.'
             return
@@ -505,7 +516,7 @@ class ReportDialog:
             if self.live():
                 self.card.props(remove='inert')
 
-    async def save(self, *, complete=False):
+    async def save(self):
         if not self.live() or self.saving or self.confirming or not self.save_button.enabled:
             return
         self.saving = True
@@ -513,14 +524,14 @@ class ReportDialog:
         try:
             async with self.autosave.lock:
                 if self.live():
-                    await self._save(complete)
+                    await self._save()
         finally:
             self.saving = False
             if self.live():
                 self.card.props(remove='inert')
                 self.refresh()
 
-    async def _save(self, complete):
+    async def _save(self):
         self.error.text = ''
         if not self.body.capture():
             self.error.text = self.body.message.text
@@ -543,26 +554,17 @@ class ReportDialog:
                 if not self.body.capture():
                     self.error.text = self.body.message.text
                     return
-        if complete and source == 'structured' and isinstance(self.editor.data, FormData):
-            missing = self.editor.data.missing()
-            if missing:
-                labels = [f.label for f in self.editor.data.definition.fields() if f.id in missing]
-                self.error.text = '작성 완료 전에 입력해 주세요 · ' + ', '.join(labels[:4])
-                return
-        status = 'completed' if complete else self.progress_for(source)
-        if self.closing and source == 'structured' and not self.editor.original and not complete and source not in self.choices:
-            status = 'in_progress'
         drafts = self.autosave.drafts
         other = next((d for mode, d in drafts.items() if mode != source), None)
-        drop_other = bool(other and not self.document_changed(other.format))
+        drop_other = bool(other and not self.changed(other.format))
         if (source not in drafts and not drop_other and self.case and self.initial_title == title and not self.changed(source)
-                and status == self.status[source] and (source == 'legacy_html' or self.editor.original)):
+                and (source == 'legacy_html' or self.editor.original)):
             self.refresh()
             ui.notify('현재 문서에 저장할 변경 내용이 없습니다.')
             return
         self.state.text = '저장 중…'
         try:
-            value = self.editor.for_save(status=status)
+            value = self.editor.for_save()
             saved, report = await run.io_bound(self.cases.save_document, self.student, title, value,
                                                expected=self.case, revision=self.editor.revision,
                                                generation=self.generation, draft=drafts.get(source),
@@ -581,8 +583,6 @@ class ReportDialog:
             if self.closing and source == 'structured':
                 self.automatic.clear()
             self.baseline[source] = self.editor.html if source == 'legacy_html' else report.data
-            self.status[source] = report.status
-            self.choices.pop(source, None)
             self.autosave.committed(source, first_save, drop_other)
             self.history.committed()
             if first_save:

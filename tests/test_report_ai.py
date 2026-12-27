@@ -554,9 +554,8 @@ class WritingTests(AISetup):
     def test_only_new_records_and_recheck_cutoff(self):
         self.fake = WritingSession()
         self.assertIsNone(self.repo.last_formulation())
-        self.repo.save(CaseReportInput(kind='formulation', format='legacy_html',
-                                       html=self.repo.get('formulation', 'legacy_html').html,
-                                       status='in_progress'), revision=1)
+        case = self.cases.list(1)[-1]
+        self.cases.save(case.model_copy(update={'report_html': '수정된 개념화'}), case.id)
         with self.db.session(write=True) as con:
             con.execute("UPDATE case_reports SET updated_at='2026-01-02T00:00:00+00:00'")
             con.execute("UPDATE counseling SET created_at='2026-01-01T00:00:00+00:00' WHERE id=1")

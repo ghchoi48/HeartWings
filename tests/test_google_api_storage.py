@@ -305,7 +305,7 @@ class BackupTests(DatabaseTest):
         self.addCleanup(db.lock)
         return db
 
-    def check_clean(self, path, credential, kind='full', version=14):
+    def check_clean(self, path, credential, kind='full', version=16):
         with restore_source.open_source(path, credential, BackupOperation()) as (source, info, metadata):
             self.assertEqual((info['kind'], info['schema_version']), (kind, version))
             with source.session() as con:
@@ -385,13 +385,27 @@ class BackupTests(DatabaseTest):
                 backup_files.create_local_backup(db, kind=kind)
 
     def test_authenticated_v12_backup_compatibility(self):
-        # 백업용 일반 표의 열은 v12와 동일하다. 실제 이전 버전의 메타데이터로 발행한다.
-        with patch.multiple(schema, SCHEMA_VERSION=12, GOOGLE_API_SCHEMA=()), \
+        ddl = tuple(sql.replace('template_id TEXT, template_version', 'status TEXT, template_id TEXT, template_version')
+                    if sql.startswith(tuple(f'CREATE TABLE {t} ' for t in schema.REPORT_CONTENT_TABLES)) else sql
+                    for sql in schema.SCHEMA if sql != schema.GENOGRAM_SCHEMA)
+        columns = restore_source.full_columns(12)
+        with patch.multiple(schema, SCHEMA_VERSION=12, SCHEMA=ddl, GOOGLE_API_SCHEMA=()), \
                 patch.object(live, 'SCHEMA_VERSION', 12), patch.object(backup_keys, 'SCHEMA_VERSION', 12), \
                 patch.object(partial_backup, 'SCHEMA_VERSION', 12), patch.object(independent_backup, 'SCHEMA_VERSION', 12), \
-                patch.object(partial_backup_files, 'SCHEMA_VERSION', 12):
+                patch.object(partial_backup_files, 'SCHEMA_VERSION', 12), \
+                patch.object(partial_backup, 'COLUMNS', columns), patch.object(independent_backup, 'SCHEMA', ddl):
             source = self.open()
             local_data(source)
+            seed(source)
+            with source.session(write=True) as con:
+                for table, extra, values in (
+                        ('case_reports', '', ''),
+                        ('case_report_versions', ',html', ",'이전 본문'"),
+                        ('case_report_drafts', ',html,session_id,base_revision', ",'임시 본문','session',1")):
+                    con.execute(f"""INSERT INTO {table}
+                        (case_id,kind,format,status,revision,created_at,updated_at,author{extra})
+                        SELECT id,'intake','legacy_html','completed',1,created_at,updated_at,author{values}
+                        FROM counseling_cases WHERE id=1""")
             paths = {kind: independent_backup.create(source, self.root / f'old-{kind}.mnbak', PASSWORD, kind=kind)
                      for kind in ('full', 'personal', 'counseling_school')}
         for kind, path in paths.items():
@@ -402,6 +416,11 @@ class BackupTests(DatabaseTest):
             backup_files.apply_restore(target, plan, current_password=PASSWORD)
             restored = self.open(kind, create=False)
             self.integrity(restored)
+            if kind != 'personal':
+                with restored.session() as con:
+                    self.assertEqual(con.execute('SELECT revision FROM case_reports').fetchone()[0], 1)
+                    self.assertEqual(con.execute('SELECT html FROM case_report_versions').fetchone()[0], '이전 본문')
+                    self.assertEqual(con.execute('SELECT html FROM case_report_drafts').fetchone()[0], '임시 본문')
             self.assertFalse(any(snapshot(restored, GOOGLE_API_TABLES).values()))
 
     def test_injected_table_sequence_and_failed_replacement(self):

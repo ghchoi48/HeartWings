@@ -1,4 +1,4 @@
-"""사례별 가계도·생태도 원본. 표시명과 접수 표의 행 번호는 연결 키로 쓰지 않는다."""
+"""학생별 가계도와 사례별 생태도 원본. 표시명과 접수 표의 행 번호는 연결 키로 쓰지 않는다."""
 
 from typing import Annotated, Literal
 from uuid import uuid4
@@ -22,6 +22,7 @@ DIRECTION = dict(unknown='미상', forward='시작 → 끝', reverse='시작 ←
 SYMBOLS = dict(unknown='미지정', male='남성', female='여성')
 LIFE = dict(unknown='미상', alive='생존', deceased='사망')
 MapKind = Literal['genogram', 'ecomap']
+Side = Literal['top', 'right', 'bottom', 'left']
 Coordinate = Annotated[int, Field(strict=True, ge=-30000, le=30000)]
 
 
@@ -43,12 +44,19 @@ class Vertex(Item):
 
 
 class Member(Vertex):
-    generation: Annotated[int, Field(strict=True, ge=1, le=30)] | None = None
     symbol: Literal['unknown', 'male', 'female'] = 'unknown'
     life: Literal['unknown', 'alive', 'deceased'] = 'unknown'
     relationship: Text = ''
     cohabitation: Text = ''
     characteristics: Text = ''
+
+    @model_validator(mode='before')
+    @classmethod
+    def read_legacy_member(cls, value):
+        # 이전 저장본의 세대 값은 읽을 때만 허용하고 다시 기록하지 않는다.
+        if isinstance(value, dict) and 'generation' in value:
+            return {key: item for key, item in value.items() if key != 'generation'}
+        return value
 
 
 class Resource(Vertex):
@@ -58,6 +66,8 @@ class Resource(Vertex):
 class Link(Item):
     start: Identifier
     end: Identifier
+    start_side: Side | None = None
+    end_side: Side | None = None
 
 
 class FamilyLink(Link):

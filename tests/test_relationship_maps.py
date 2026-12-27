@@ -12,32 +12,36 @@ import pypdfium2 as pdfium
 from maeumnarae.core import live_database as live
 from maeumnarae.core.case_models import CaseReportInput
 from maeumnarae.core.database import ConflictError, DatabaseError, NotFoundError
+from maeumnarae.core.models import FamilyInput, FamilyMember
 from maeumnarae.core.relationship_maps import (
     CENTER, RESOURCES, Ecomap, FamilyLink, Genogram, Member, Resource, ResourceLink,
 )
 from maeumnarae.core.report_forms import FormData
+from maeumnarae.repositories.students.student_repo import StudentRepository
 from maeumnarae.repositories.journals.case_repo import CaseRepository
 from maeumnarae.repositories.journals.case_report_repo import CaseReportRepository
-from maeumnarae.repositories.journals.diagram_repo import DiagramRepository
+from maeumnarae.repositories.journals.counseling_repo import CounselingRepository
+from maeumnarae.repositories.journals.diagram_repo import DiagramRepository, StudentGenogramRepository
 from maeumnarae.repositories.reports.case_print_repo import CasePrintRepository
 from maeumnarae.repositories.search_repo import SearchRepository
 from maeumnarae.repositories.shared.deletion_repo import DeletionRepository
 from maeumnarae.services.case_management.intake import INTAKE
-from maeumnarae.services.case_management.relationship_maps import MapEditor, intake_rows, names, positions, scene
+from maeumnarae.services.case_management.relationship_maps import PORTS, MapEditor, positions, scene
 from maeumnarae.services.data_management import backup_files, independent_backup
 from maeumnarae.services.reports.case_pdf import build_case_pdf
 from maeumnarae.services.reports.case_print_models import CasePrintRequest
 from maeumnarae.views.journals.case_management.relationship_canvas import svg
 from maeumnarae.views.journals.case_management.relationship_dialog import RelationshipDialog
+from maeumnarae.views.students.student_view import StudentView
 from tests.test_case_management import DatabaseTest, LEGACY_TABLES, PASSWORD, seed, snapshot
 from tests.test_report_screen import immediate
 
 
 def family():
     return Genogram(nodes=[
-        Member(id='a', name='가족표식', life='deceased', symbol='male', generation=1, characteristics='특성표식'),
-        Member(id='b', name='가족표식', generation=1, cohabitation='동거표식', memo='메모표식'),
-        Member(id='c', name='내담표식', generation=2, relationship='관계표식', position=(10, 300))],
+        Member(id='a', name='가족표식', life='deceased', symbol='male', characteristics='특성표식'),
+        Member(id='b', name='가족표식', cohabitation='동거표식', memo='메모표식'),
+        Member(id='c', name='내담표식', relationship='관계표식', position=(10, 300))],
         links=[FamilyLink(start='a', end='b', kind='separated', quality='distant'),
                FamilyLink(start='a', end='c', kind='parent', quality='conflict'),
                FamilyLink(start='b', end='c', kind='parent', quality='close')], client='c')
@@ -51,28 +55,59 @@ def eco():
 
 
 class MapTests(TestCase):
-    def test_unknown_intake_same_names_no_inference_or_merge(self):
-        form = FormData.new(INTAKE).updated(dict(family_members=[
-            dict(member='같은명', relationship='부', cohabitation='비동거', characteristics='사망, 갈등'),
-            {}, dict(member='같은명', relationship='모'), dict(relationship='관계 미상')]))
-        rows = intake_rows(SimpleNamespace(data=form, revision=7))
-        self.assertEqual([r.source for r in rows], [(7, 1), (7, 3), (7, 4)])
-        edit = MapEditor(Genogram())
-        edit.append_rows(rows)
-        self.assertEqual((edit.data.client, edit.data.links), (None, ()))
-        self.assertEqual(len(set(names(edit.data).values())), 3)
-        member = edit.data.nodes[0]
-        self.assertEqual((member.symbol, member.generation, member.life), ('unknown', None, 'unknown'))
-        self.assertEqual((member.cohabitation, member.characteristics), ('비동거', '사망, 갈등'))
-        with self.assertRaises(ValueError):
-            edit.append_rows(intake_rows(SimpleNamespace(data=form, revision=7)))
-        custom = INTAKE.model_copy(update={'template_id': 'user.copy'})
-        self.assertFalse(intake_rows(SimpleNamespace(data=form.model_copy(update={'definition': custom}))))
-        self.assertFalse(intake_rows(SimpleNamespace(data=None)))
-        resources = MapEditor(Ecomap())
-        resources.append_rows(rows)
-        self.assertEqual(resources.data.nodes[1].category, 'family')
-        self.assertFalse(resources.data.links)
+    def test_drag_snaps_absolute_position_and_preserves_legacy_until_moved(self):
+        for data in (Genogram(nodes=[Member(id='a', position=(-133, 187))]),
+                     Ecomap(nodes=[Resource(id='a', category='family', position=(-133, 187))])):
+            editor = MapEditor(data)
+            editor.move('a', -20, 28)
+            self.assertEqual(positions(editor.data)['a'], (-160, 220))
+            editor.move('a', 9, -9)
+            self.assertEqual(len(editor.past), 1)
+            editor.undo()
+            self.assertEqual(editor.data, data)
+        for data in (family(), eco()):
+            editor = MapEditor(data)
+            editor.arrange()
+            for x, y in positions(editor.data).values():
+                self.assertEqual((x % 20, y % 20), (0, 0))
+
+    def test_grid_position_and_connection_sides(self):
+        for data, new, link, start in [
+                (Genogram(nodes=[Member(id='first')]), Member(id='next', position=(360, -140)), FamilyLink, 'first'),
+                (Ecomap(), Resource(id='next', category='school', position=(360, -140)), ResourceLink, CENTER)]:
+            edit = MapEditor(data)
+            edit.put(new)
+            self.assertEqual(positions(edit.data), {start: (0, 0), 'next': new.position})
+            self.assertEqual(svg(edit.data).count('class="port"'), 8)
+            edit.undo()
+            self.assertEqual(edit.data, data)
+            edit.redo()
+            for first, (dx, dy) in PORTS.items():
+                for last, (du, dv) in PORTS.items():
+                    edge = link(start=start, end='next', start_side=first, end_side=last)
+                    updated = edit.data.updated(links=[edge])
+                    restored = type(data).model_validate_json(updated.model_dump_json())
+                    for interactive in (False, True):
+                        points, wires, width, height = scene(restored, interactive=interactive)
+                        x, y = points[start]
+                        u, v = points['next']
+                        path = wires[0].path
+                        self.assertEqual(path[0], (x+dx, y+dy))
+                        self.assertEqual(path[-1], (u+du, v+dv))
+                        self.assertTrue(all(0 <= a <= width and 0 <= b <= height for a, b in path))
+                        if interactive:
+                            self.assertEqual((u-width/2, v-height/2), new.position)
+
+    def test_legacy_generation_does_not_affect_layout_or_output(self):
+        original = family()
+        old = original.model_dump()
+        old['nodes'][0]['generation'] = 5
+        old['nodes'][1]['generation'] = 1
+        data = Genogram.model_validate(old)
+        self.assertEqual(data, original)
+        self.assertNotIn('generation', data.model_dump_json())
+        self.assertNotIn('세대', svg(data))
+        self.assertEqual(positions(data)['c'], (10, 300))
 
     def test_invalid_pair_direction_cycle_and_unsupported_input(self):
         graph = family()
@@ -133,7 +168,7 @@ class MapTests(TestCase):
         edit.arrange()
         points = positions(edit.data)
         self.assertEqual(points['a'][1], points['b'][1])
-        self.assertLess(points['a'][1], points['c'][1])
+        self.assertEqual(points['a'][1], points['c'][1])
         self.assertEqual(edit.data.links, old.links)
         with self.assertRaises(ValueError):
             edit.move('a', points['b'][0] - points['a'][0], 0)
@@ -167,18 +202,20 @@ class DiagramStoreTests(DatabaseTest):
 
     def test_intake_and_diagram_edits_preserve_both_originals(self):
         report = self.intake()
+        students = StudentRepository(self.db)
+        students.update_family(1, FamilyInput(family_members=[FamilyMember(name='학생가족', relationship='부')]))
         tables = (*LEGACY_TABLES, 'case_reports', 'case_report_versions')
         before = snapshot(self.db, tables)
         edit = MapEditor(Genogram())
-        edit.append_rows(intake_rows(report))
+        edit.append_rows(self.repo.family_members())
         edit.put(Member(name='수동 입력', memo='비밀메모'))
         saved = self.repo.save(edit.data, revision=0)
         self.assertEqual(snapshot(self.db, tables), before)
         changed = report.data.updated(dict(family_members=[dict(member='수정표식')]))
         updated = self.reports.save(CaseReportInput.from_form(changed), revision=1)
         self.assertEqual(self.repo.get('genogram'), saved)
-        edit.append_rows(intake_rows(updated))
-        self.assertEqual([n.name for n in edit.data.nodes], ['가족표식', '수동 입력', '수정표식'])
+        self.assertEqual([n.name for n in self.repo.family_members()], ['학생가족'])
+        self.assertEqual([n.name for n in edit.data.nodes], ['학생가족', '수동 입력'])
         edit.remove(edit.data.nodes[0].id)
         self.repo.save(edit.data, revision=1)
         self.assertEqual(self.reports.get('intake','structured'), updated)
@@ -186,10 +223,36 @@ class DiagramStoreTests(DatabaseTest):
         self.assertEqual(self.repo.get('genogram').data, edit.data)
         self.assertEqual(snapshot(self.db), {k:before[k] for k in LEGACY_TABLES})
 
+    def test_student_genogram_without_case_and_deletion(self):
+        students = StudentRepository(self.db)
+        repo = StudentGenogramRepository(self.db, students.get(1))
+        for case in (self.case, self.other):
+            DeletionRepository(self.db).delete('case', case.id)
+        saved = repo.save(family(), revision=0)
+        self.assertEqual(repo.get('genogram'), saved)
+        self.assertIsNone(StudentGenogramRepository(self.db, students.get(2)).get('genogram'))
+        DeletionRepository(self.db).delete('student', 1)
+        with self.assertRaises(NotFoundError):
+            repo.get('genogram')
+        self.assertFalse(snapshot(self.db, ['student_genograms'])['student_genograms'])
+
+    def test_v14_genogram_moves_to_student(self):
+        saved = self.repo.save(family(), revision=0)
+        with self.db.session(write=True) as con:
+            con.execute("""INSERT INTO case_diagrams SELECT ?,kind,data_json,revision,created_at,updated_at,author
+                           FROM student_genograms""", (self.case.id,))
+            con.execute('DROP TABLE student_genograms')
+            con.execute('PRAGMA user_version=14')
+        self.db.initialize()
+        self.assertEqual(self.repo.get('genogram'), saved)
+        DeletionRepository(self.db).delete('case', self.case.id)
+        self.assertEqual(DiagramRepository(self.db, self.other).get('genogram'), saved)
+
     def test_conflict_lock_owner_delete_and_damaged_original(self):
         saved = self.repo.save(family(), revision=0)
         saved_eco = self.repo.save(eco(), revision=0)
-        self.assertIsNone(DiagramRepository(self.db, self.other).get('genogram'))
+        self.assertEqual(DiagramRepository(self.db, self.other).get('genogram'), saved)
+        self.assertIsNone(DiagramRepository(self.db, self.other).get('ecomap'))
         wrong = self.case.model_copy(update={'student_id': 2})
         with self.assertRaises(NotFoundError):
             DiagramRepository(self.db, wrong).save(family(), revision=1)
@@ -200,14 +263,14 @@ class DiagramStoreTests(DatabaseTest):
             con.execute('UPDATE case_diagrams SET case_id=?', (self.other.id,))
         self.assertEqual(self.repo.get('genogram'), saved)
         with self.db.session(write=True) as con:
-            con.execute("""UPDATE case_diagrams SET data_json='{"version":2}' WHERE kind='genogram'""")
+            con.execute("""UPDATE student_genograms SET data_json='{"version":2}' WHERE kind='genogram'""")
         with self.assertRaises(DatabaseError):
             self.repo.save(Genogram(), revision=1)
         with self.assertRaises(DatabaseError):
             self.repo.get('genogram')
         self.assertEqual(self.repo.get('ecomap'), saved_eco)
         DeletionRepository(self.db).delete('case', self.case.id)
-        self.assertFalse(snapshot(self.db,['case_diagrams'])['case_diagrams'])
+        self.assertFalse(snapshot(self.db, ['case_diagrams'])['case_diagrams'])
         with self.assertRaises(NotFoundError):
             self.repo.get('ecomap')
         self.db.lock()
@@ -222,7 +285,7 @@ class DiagramStoreTests(DatabaseTest):
         self.db.lock()
         reopened = self.open(create=False)
         self.assertEqual(DiagramRepository(reopened, self.case).get('genogram'), saved)
-        expected = snapshot(reopened, ['case_diagrams'])
+        expected = snapshot(reopened, ['case_diagrams', 'student_genograms'])
         for kind in ('full', 'personal', 'counseling_school'):
             with self.subTest(kind=kind):
                 target = live.open_live_database(PASSWORD, self.root / kind / 'test.db', create=True,
@@ -231,13 +294,16 @@ class DiagramStoreTests(DatabaseTest):
                 seed(target)
                 case = CaseRepository(target).summaries(1)[1]
                 DiagramRepository(target, case).save(Genogram(nodes=[Member(name='대상')]), revision=0)
-                before = snapshot(target, ['case_diagrams'])
+                before = snapshot(target, ['case_diagrams', 'student_genograms'])
                 path = independent_backup.create(reopened, self.root / f'{kind}.mnbak', PASSWORD, kind=kind)
                 plan = backup_files.prepare_restore(target, path, PASSWORD, expected_kind=kind)
                 backup_files.apply_restore(target, plan, current_password=PASSWORD)
                 restored = self.open(kind, create=False)
                 self.integrity(restored)
-                self.assertEqual(snapshot(restored, ['case_diagrams']), before if kind == 'personal' else expected)
+                self.assertEqual(snapshot(restored, ['case_diagrams', 'student_genograms']), before if kind == 'personal' else expected)
+                restored.lock()
+                target.lock()
+        reopened.lock()
         for path in self.root.rglob('*'):
             if path.is_file():
                 self.assertNotIn('메모표식'.encode(), path.read_bytes())
@@ -249,7 +315,7 @@ class DiagramStoreTests(DatabaseTest):
         self.assertIsNone(repo.get('genogram'))
         saved = repo.save(family(), revision=0)
         repo.save(eco(), revision=0)
-        self.check_local_backups(source, self.db, 'counseling_school', ['case_diagrams'])
+        self.check_local_backups(source, self.db, 'counseling_school', ['case_diagrams', 'student_genograms'])
         source.lock()
         db = self.open('v11', create=False, legacy=True)
         self.assertEqual(DiagramRepository(db, case).get('genogram'), saved)
@@ -273,6 +339,7 @@ class DiagramStoreTests(DatabaseTest):
             text = self.printed()
             con.set_trace_callback(None)
         self.assertNotIn('case_diagrams', ' '.join(queries))
+        self.assertNotIn('student_genograms', ' '.join(queries))
         self.assertNotIn('가계도', text)
         self.assertNotIn('생태도', text)
         self.intake()
@@ -299,26 +366,81 @@ class DiagramStoreTests(DatabaseTest):
         self.assertIn('다른끝', text)
         self.assertGreaterEqual(text.count('긴'), 3100)
 
+    def test_student_profile_and_case_open_separate_maps(self):
+        async def check():
+            client = Client(ui.page('/student_map_test'))
+            try:
+                with client.content, patch('nicegui.core.loop', asyncio.get_running_loop()), patch('nicegui.ui.timer'), \
+                        patch('nicegui.run.io_bound', immediate):
+                    students = StudentRepository(self.db)
+                    students.update_family(1, FamilyInput(family_members=[
+                        FamilyMember(name='가족', relationship='부', lives_together=True)]))
+                    view = StudentView(students, CounselingRepository(self.db))
+                    view.detail = ui.column()
+                    await view.load_profile(1)
+                    buttons = [e.text for e in view.detail.descendants() if isinstance(e, ui.button)]
+                    self.assertEqual(buttons[buttons.index('가족 정보 수정') - 1], '가계도')
+                    task = asyncio.create_task(view.open_genogram(view.selected))
+                    await asyncio.sleep(0)
+                    dialog = next(e for e in client.layout.descendants() if isinstance(e, ui.dialog) and e.value)
+                    self.assertTrue(any(getattr(e, 'text', '') == '가계도' for e in dialog.descendants()))
+                    dialog.submit(False)
+                    await task
+                    self.assertFalse(view.editor_open)
+                    screen = RelationshipDialog(self.db, view.selected, lambda: True)
+                    await screen.load()
+                    await screen.import_family()
+                    self.assertTrue(any('가족 · 부 · 동거' in e.text for e in screen.popup.descendants()
+                                        if isinstance(e, ui.checkbox)))
+                    case_screen = RelationshipDialog(self.db, self.case, lambda: True)
+                    await case_screen.load()
+                    self.assertIsInstance(case_screen.editor.data, Ecomap)
+                    self.intake()
+                    students.update_family(1, FamilyInput(family_members=[
+                        FamilyMember(name='학생가족', relationship='모', contact='연락처표식'),
+                        FamilyMember(name='학생가족', relationship='부', lives_together=True)]))
+                    await case_screen.import_family()
+                    checks = [e.text for e in case_screen.popup.descendants() if isinstance(e, ui.checkbox)]
+                    self.assertEqual(checks, ['1. 학생가족 · 모 · 비동거', '2. 학생가족 · 부 · 동거'])
+                    case_screen.editor.append_rows(case_screen.repo.family_members())
+                    first, second = case_screen.editor.data.nodes
+                    self.assertEqual(first.category, 'family')
+                    self.assertEqual(first.memo, '모 · 비동거')
+                    self.assertEqual(second.memo, '부 · 동거')
+                    self.assertNotIn('연락처표식', case_screen.editor.data.model_dump_json())
+                    self.assertFalse(case_screen.editor.data.links)
+            finally:
+                client.delete()
+        asyncio.run(check())
+
     def test_screen_preserves_unsaved_changes_and_rejects_late_response(self):
         async def check():
             client = Client(ui.page('/case_map_test'))
             try:
                 with client.content, patch('nicegui.core.loop', asyncio.get_running_loop()), patch('nicegui.ui.timer'), \
                         patch('nicegui.run.io_bound', immediate):
-                    screen = RelationshipDialog(self.db, self.case, lambda: True)
+                    screen = RelationshipDialog(self.db, StudentRepository(self.db).get(1), lambda: True)
                     await screen.load()
+                    with patch.object(screen, 'node') as add:
+                        screen.interact(SimpleNamespace(args=dict(x=-230, y=140)))
+                        add.assert_called_once_with(position=(-220, 140))
+                        screen.interact(SimpleNamespace(args=dict(x=99999, y=0)))
+                        add.assert_called_once()
                     screen.editor.put(Member(id='a', name='상담자 입력'))
                     screen.interact(SimpleNamespace(args=dict(key='a', dx=30, dy=20)))
                     self.assertTrue(screen.dirty)
                     with patch.object(screen, 'discard', AsyncMock(return_value=False)):
-                        await screen.load('ecomap')
+                        await screen.close()
+                        self.assertTrue(screen.live())
                         self.assertEqual(screen.kind, 'genogram')
                     await screen.save()
                     self.assertFalse(screen.dirty)
-                    self.assertEqual(self.repo.get('genogram').data.nodes[0].position, (30,20))
+                    self.assertEqual(self.repo.get('genogram').data.nodes[0].position, (40, 20))
                     screen.toggle_mask()
                     self.assertNotIn('상담자 입력', screen.tree.content)
                     self.assertFalse(screen.ready())
+                    screen.interact(SimpleNamespace(args=dict(x=500, y=140)))
+                    self.assertIsNone(screen.popup)
                     self.assertFalse(screen.title.visible)
                     screen.toggle_list()
                     self.assertTrue(screen.listing.visible)

@@ -83,9 +83,7 @@ class FormTests(TestCase):
         self.assertNotIn('미입력', render_html(data))
         self.assertIn('미입력', render_html(data, show_empty=True))
         self.assertNotIn('세부기록', render_html(data, show_empty=True))
-        CaseReportInput.from_form(data, status='in_progress')
-        with self.assertRaises(ValueError):
-            CaseReportInput.from_form(data, status='completed')
+        self.assertEqual(CaseReportInput.from_form(data).data, data)
         data = data.updated({'score': 0, 'flag': False, 'title': None})
         self.assertEqual(data.missing(), ('title',))
         self.assertIsNone(REPORT_BODY.validate_python(decode_json(data.model_dump_json())).values['title'])
@@ -93,7 +91,7 @@ class FormTests(TestCase):
         self.assertTrue(FormField(id='x', type='rich_text', label='본문').empty('<p><br>&nbsp;</p>'))
         self.assertTrue(FormField(id='x', type='list', label='목록').empty((' ', '')))
         self.assertTrue(FormField(id='x', type='table', columns=[dict(id='a', label='열')], label='표').empty(({},)))
-        CaseReportInput.from_form(data.updated({'title': '확인'}), status='completed')
+        CaseReportInput.from_form(data.updated({'title': '확인'}))
 
     def test_nested_visibility_retains_originals(self):
         data = filled()
@@ -235,7 +233,7 @@ class EditorTests(DatabaseTest):
             editor.switch('structured')
             self.assertEqual(editor.revision, 0)
             editor.update({'title': kind[:10]})
-            first = self.reports.save(editor.for_save(status='in_progress'), revision=editor.revision)
+            first = self.reports.save(editor.for_save(), revision=editor.revision)
             with self.assertRaises(ConflictError):
                 self.reports.save(editor.for_save(), revision=editor.revision)
             current = ReportEditor(self.reports, kind)
@@ -244,7 +242,7 @@ class EditorTests(DatabaseTest):
                 opened.switch('structured')
                 self.assertEqual(opened.data, first.data)
             current.update({'score': 0, 'flag': False})
-            second = self.reports.save(current.for_save(status='completed'), revision=current.revision)
+            second = self.reports.save(current.for_save(), revision=current.revision)
             stale.update({'title': '미저장'})
             with self.assertRaises(ConflictError):
                 self.reports.save(stale.for_save(), revision=stale.revision)
