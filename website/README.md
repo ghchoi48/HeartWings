@@ -10,7 +10,7 @@
 
 1. 저장소 Settings → Pages → Build and deployment → Source에서 **GitHub Actions**를 선택합니다.
 2. 사이트와 `.github/workflows/pages.yml`을 `main`에 반영합니다.
-3. Actions의 **Deploy project homepage** 성공과 `https://ghchoi48.github.io/HeartWings/`을 확인합니다. 수동 실행도 지원합니다.
+3. Actions의 **Deploy project homepage** 성공과 `https://마음나래.kr/`을 확인합니다. 수동 실행도 지원합니다.
 
 워크플로는 `website/`만 업로드합니다. 앱 데이터베이스, 개발 환경, 설치 파일은 홈페이지에 포함하지 않습니다. Pages 배포는 저장소 권한과 GitHub Pages 사용 가능 여부에 따라 최초 설정이 필요합니다.
 

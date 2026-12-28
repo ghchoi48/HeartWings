@@ -69,7 +69,7 @@ def check():
     urls = {e.text for e in sitemap.iter('{http://www.sitemaps.org/schemas/sitemap/0.9}loc')}
     for path in (SITE / 'wiki').glob('*.html'):
         suffix = '' if path.name == 'index.html' else path.name
-        assert 'https://ghchoi48.github.io/HeartWings/wiki/' + suffix in urls
+        assert 'https://xn--910bu6k7xbp1x.kr/wiki/' + suffix in urls
     print(f'PASS: {count} local links, {len(index)} search sections, {len(shots)} optional screenshots, sitemap.')
 
 

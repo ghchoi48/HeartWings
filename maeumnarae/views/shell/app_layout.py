@@ -95,7 +95,7 @@ class AppLayout:
                 if page == 'settings':
                     ui.space().classes('min-h-4')
                     with ui.button(icon='help_outline').props(
-                        'flat align=left href=https://ghchoi48.github.io/HeartWings/wiki '
+                        'flat align=left href=https://xn--910bu6k7xbp1x.kr/wiki/ '
                         'target=_blank rel=noopener aria-label="도움말"'
                     ).classes('w-full rounded-lg'):
                         ui.label('도움말').classes('sidebar-label')

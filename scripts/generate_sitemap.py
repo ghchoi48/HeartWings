@@ -11,8 +11,8 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[1]
 WEBSITE = ROOT / "website"
 
-# GitHub Pages 기본 주소
-BASE_URL = "https://ghchoi48.github.io/HeartWings/"
+# 마음나래.kr의 퓨니코드 주소
+BASE_URL = "https://xn--910bu6k7xbp1x.kr/"
 
 # 사이트맵에서 제외할 파일
 EXCLUDED_FILES = {"404.html"}
@@ -32,8 +32,8 @@ def should_include(path: Path) -> bool:
     if path.name in EXCLUDED_FILES:
         return False
 
-    # Google 소유권 확인용 HTML 제외
-    if path.name.startswith("google"):
+    # Google과 네이버의 소유권 확인용 HTML 제외
+    if path.name.startswith(("google", "naver")):
         return False
 
     return True
