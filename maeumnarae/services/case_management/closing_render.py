@@ -9,12 +9,16 @@ def _text(value):
     return escape(value).replace('\n', '<br>')
 
 
-def comparison(values, show_empty):
-    rows = [(label, values.get(f'{k}_before'), values.get(f'{k}_after')) for k, label in DIMENSIONS.items()]
+def comparison(values, show_empty, *, roles=None):
+    if roles is not None:
+        values = {key: values.get(fid) for key, fid in roles.items()}
+    rows = [(label, values.get(f'{k}_before'), values.get(f'{k}_after')) for k, label in DIMENSIONS.items()
+            if roles is None or f'{k}_before' in roles or f'{k}_after' in roles]
+    fixed_count = len(rows)
     rows.extend((r.get('name'), r.get('before'), r.get('after')) for r in values.get('custom') or ())
     body = ''.join(f'<tr><th>{_text(label or "")}</th><td>{_text(before or "")}</td><td>{_text(after or "")}</td></tr>'
                    for i, (label, before, after) in enumerate(rows)
-                   if before or after or show_empty or (i >= len(DIMENSIONS) and label))
+                   if before or after or show_empty or (i >= fixed_count and label))
     if not body:
         return ''
     return ('<table class="closing-compare"><thead><tr><th>항목</th><th>상담 전</th><th>상담 후</th></tr></thead>'

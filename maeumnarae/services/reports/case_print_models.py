@@ -6,7 +6,7 @@ from maeumnarae.core.case_models import HTML_FIELDS, ReportData
 from maeumnarae.core.report_forms import FormData
 from maeumnarae.core.relationship_maps import Ecomap, Genogram, TITLES
 from maeumnarae.core.rich_text import editor_text
-from maeumnarae.services.case_management.closing import CLOSING_FORMS
+from maeumnarae.services.case_management.report_roles import COMPARISON, roles_for
 from maeumnarae.services.case_management.closing_render import comparison
 from maeumnarae.services.case_management.formulation_diagram import Diagram, diagram_for
 from maeumnarae.services.case_management.relationship_maps import display_copy
@@ -88,6 +88,8 @@ class CaseSnapshot:
 
 def _hidden(field, options):
     # 임의의 자유서술은 분류하지 않는다. 고정 ID와 학생 자동 표시, 명시적인 식별 항목만 처리한다.
+    if getattr(field, 'role', None) in ('student', 'counselor', 'family_members', 'case_title'):
+        field = field.model_copy(update={'id': field.role})
     label = ''.join(field.label.split())
     if (getattr(field, 'type', '') == 'linked' or field.id in ('student', 'student_snapshot', 'student_name')
             or label in ('학생명', '학생이름', '학생성명', '학생정보')):
@@ -116,16 +118,19 @@ def report_document(key, report, options):
         blocks = (Block('', html, 'html'),) if editor_text(html) else ()
         return Document(key, blocks, subtitle)
 
-    closing = data.definition in CLOSING_FORMS
+    roles = roles_for(data.definition) if data.definition.kind == 'closing' else {}
+    goals = {roles.get('plans'), roles.get('outcomes')}
     blocks = []
     for section, fields in data.visible_sections():
         heading = section.title
-        if closing and section.id == 'comparison':
-            if html := comparison(data.values, show_empty):
-                blocks.append(Block('', html, 'html', heading))
-            continue
-        for field, value in printable_fields(data, fields, show_empty):
-            if _hidden(field, options):
+        printable = [(f, value) for f, value in printable_fields(data, fields, show_empty) if not _hidden(f, options)]
+        ids = {f.id for f, _ in printable}
+        paired = {k: fid for k, fid in roles.items() if k in COMPARISON and fid in ids}
+        if paired and (html := comparison(data.values, show_empty, roles=paired)):
+            blocks.append(Block('', html, 'html', heading))
+            heading = ''
+        for field, value in printable:
+            if field.id in paired.values():
                 continue
             if field.type == 'table' and value:
                 columns = tuple(c for c in field.columns if not _hidden(c, options))
@@ -136,7 +141,7 @@ def report_document(key, report, options):
                     value = tuple(row for row in value if any(row.get(c.id, '').strip() for c in columns))
                     if not value:
                         continue
-            if closing and value and field.id in ('plans', 'outcomes'):
+            if value and field.id in goals:
                 for index, row in enumerate(value, 1):
                     group = f'{field.label} · {index}'
                     for column in field.columns:

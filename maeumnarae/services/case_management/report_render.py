@@ -5,7 +5,7 @@ from html import escape
 from maeumnarae.core.case_models import ReportBody, ReportData
 from maeumnarae.core.report_forms import FormField, Value
 from maeumnarae.core.rich_text import clean_html
-from maeumnarae.services.case_management.closing import CLOSING_FORMS
+from maeumnarae.services.case_management.report_roles import COMPARISON, roles_for
 from maeumnarae.services.case_management.closing_render import comparison, goal_blocks
 
 
@@ -76,16 +76,20 @@ def render_html(content: ReportBody | str, *, show_empty=False) -> str:
     if isinstance(content, ReportData):
         return _flat_html(content, show_empty)
     result = [f'<h1>{escape(content.definition.name)}</h1>']
-    closing = content.definition in CLOSING_FORMS
+    roles = roles_for(content.definition) if content.definition.kind == 'closing' else {}
+    goals = {roles.get('plans'), roles.get('outcomes')}
     for section, fields in content.visible_sections():
-        if closing and section.id == 'comparison':
-            if table := comparison(content.values, show_empty):
-                result.append(f'<section><h2>{escape(section.title)}</h2>{table}</section>')
-            continue
         parts = []
-        for field, value in printable_fields(content, fields, show_empty):
+        printable = list(printable_fields(content, fields, show_empty))
+        ids = {f.id for f, _ in printable}
+        paired = {k: fid for k, fid in roles.items() if k in COMPARISON and fid in ids}
+        if paired and (table := comparison(content.values, show_empty, roles=paired)):
+            parts.append(table)
+        for field, value in printable:
+            if field.id in paired.values():
+                continue
             body = ('미입력' if value is None else
-                    goal_blocks(field, value) if closing and field.id in ('plans', 'outcomes')
+                    goal_blocks(field, value) if field.id in goals
                     else field_html(field, value))
             parts.append(f'<h3>{escape(field.label)}</h3><div>{body}</div>')
         if parts:

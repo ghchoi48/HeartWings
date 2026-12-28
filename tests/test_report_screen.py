@@ -476,6 +476,7 @@ class ScreenTests(DatabaseTest):
             view = screen.body.content
             fields = view.controls
             self.assertEqual(fields['approach'].value, 'integrated')
+            self.assertIsInstance(fields['approach'], ui.select)
             self.assertEqual(len(fields['approach'].options), 8)
             fields['facts'].value = '관찰한 사실'
             fields['interpretation'].value = '해석한 내용'
@@ -1317,6 +1318,94 @@ class ScreenTests(DatabaseTest):
             self.assertFalse(saved.can_select())
             self.assertEqual(saved.editor.data.definition, record.form())
             self.assertEqual(saved.body.content.controls['note'].value, '작성 중인 값')
+        self.exercise(check)
+
+    def test_followup_delete_confirmation_and_journal_preservation(self):
+        from datetime import datetime, timezone
+        from uuid import uuid4
+
+        from maeumnarae.services.case_management.followups import Appointment, PlanDetails
+        from maeumnarae.views.journals.case_management.followup_dialog import FollowupDialog
+
+        async def check():
+            screen = FollowupDialog(self.db, self.case, lambda: True)
+            target = Appointment(starts_at=datetime(2029, 1, 1, tzinfo=timezone.utc), duration_minutes=45)
+            item = screen.repo.save(PlanDetails(plan='확인', reminder=True), target, request_key=uuid4())
+            await screen.load()
+            confirm = 'maeumnarae.views.journals.case_management.followup_dialog.confirm_discard'
+            with patch(confirm, new=AsyncMock(return_value=False)):
+                await screen.delete(item, '2029.01.01')
+            self.assertFalse(screen.changed)
+            self.assertIn(item, screen.repo.plans())
+            with patch(confirm, new=AsyncMock(return_value=True)):
+                await screen.delete(item, '2029.01.01')
+            self.assertTrue(screen.changed)
+            self.assertNotIn(item, screen.repo.plans())
+            self.assertIn(item.journal, screen.repo.available())
+        self.exercise(check)
+
+    def test_personal_family_section_saved_and_masked(self):
+        from maeumnarae.repositories.journals.case_report_repo import CaseTemplateRepository
+        from maeumnarae.services.case_management.templates import TemplateDraft
+        from maeumnarae.services.reports.case_print_models import CasePrintRequest, report_document
+
+        draft = TemplateDraft('intake')
+        draft.sections.clear()
+        draft.data['name'] = '개인 접수'
+        draft.insert_section('basic')
+        family = draft.insert_section('family')['fields'][0]
+        family['label'] = '관계 자료'
+        repo = CaseTemplateRepository(self.db)
+        repo.set_default('intake', repo.save(draft.validate().as_input()))
+        parent = FamilyMember(name='가족표식', relationship='모', lives_together=True)
+        StudentRepository(self.db).update_family(1, FamilyInput(family_members=[parent]))
+
+        async def check():
+            screen = self.screen()
+            screen.switch('detail')
+            table = screen.body.content.controls[family['id']]
+            self.assertEqual(table.value[0]['member'], '가족표식')
+            await screen.import_family()
+            self.assertEqual(len(table.value), 1)
+            await screen.save()
+            self.assertFalse(screen.error.text)
+            report = self.reports.get('intake', 'structured')
+            self.assertEqual(report.data.values[family['id']][0]['member'], '가족표식')
+            for mask in (False, True):
+                options = CasePrintRequest(target='intake', mask_personal=mask)
+                doc = report_document('intake', report, options)
+                self.assertEqual(any('가족표식' in block.body for block in doc.blocks), not mask)
+        self.exercise(check)
+
+    def test_custom_sections_link_by_role_instead_of_field_id(self):
+        from maeumnarae.services.case_management.templates import BUILTINS, TemplateDraft
+        from maeumnarae.views.journals.case_management.report_dialog import new_document
+
+        async def check():
+            screen = self.screen('closing')
+            draft = TemplateDraft('closing')
+            draft.sections.clear()
+            draft.data['name'] = '나의 종결'
+            for section in BUILTINS['closing'].sections:
+                draft.insert_section(section.id)
+            form = draft.validate().form('user.custom')
+            data, notice = new_document(self.db, self.case, form, self.student)
+            self.assertFalse(notice)
+            screen.editor.switch('structured')
+            screen.replace_form(data)
+            screen.body.show()
+            screen.show_mode()
+            roles = screen.roles
+            self.assertIn(self.student.name, data.values[roles['student']])
+            self.assertIn(roles['sessions'], data.values)
+            self.assertIn('summary', screen.tools.panels)
+            self.data.save_goal(CaseGoalInput(goal='목표', evaluation='ten'))
+            await screen.tools.goal(self.refs.page('goal')[0], 'goals', ui.label())
+            fields = screen.body.content.controls
+            self.assertEqual(fields[roles['plans']].value[0]['goal'], '목표')
+            self.assertTrue(screen.body.capture())
+            await screen.tools.load('summary')
+            self.assertTrue(screen.tools.panels['summary'])
         self.exercise(check)
 
     def test_user_template_management_and_import_review(self):

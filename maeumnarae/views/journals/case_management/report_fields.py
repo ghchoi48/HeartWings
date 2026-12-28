@@ -6,7 +6,7 @@ from nicegui import ui
 
 from maeumnarae.core.report_forms import FormData, FormField
 from maeumnarae.core.rich_text import clean_html
-from maeumnarae.services.case_management.closing import CLOSING_FORMS
+from maeumnarae.services.case_management.report_roles import COMPARISON, closing_actions, roles_for
 from maeumnarae.services.case_management.closing_render import graph
 from maeumnarae.services.case_management.report_editor import ReportEditor
 from maeumnarae.views.journals.case_management.hypotheses import Hypotheses
@@ -43,13 +43,13 @@ class RepeatedRows:
         for item in value or ():
             self.add(item)
         names = {'plans': '목표 추가', 'outcomes': '평가 추가', 'custom': '비교 항목 추가'} if closing else {}
-        ui.button(names.get(field.id, '행 추가' if field.columns else '항목 추가'), icon='add',
+        ui.button(names.get(closing, '행 추가' if field.columns else '항목 추가'), icon='add',
                   on_click=lambda: self.add()).props('flat dense')
 
     def add(self, item=None):
         with self.container, ui.row().classes('w-full items-start gap-2') as row:
             if self.closing:
-                row.classes('closing-row closing-' + self.field.id)
+                row.classes('closing-row closing-' + self.closing)
                 cells = self.rows[row] = {}
                 for col in self.field.columns:
                     with ui.column().classes('w-full min-w-0 gap-1 cell-' + col.id):
@@ -95,6 +95,64 @@ class RepeatedRows:
         return [cell.value or '' for cell in self.rows.values()]
 
 
+class MultipleChoice:
+    def __init__(self, field, value):
+        self._value = list(value or ())
+        self.options = field.options
+        self.boxes = {}
+        with ui.column().classes('w-full gap-2 py-1'):
+            for key, label in field.options.items():
+                box = ui.checkbox(label, value=key in self._value,
+                                  on_change=lambda e, k=key: self.toggle(k, e.value)).props('dense')
+                self.boxes[key] = box
+
+    def toggle(self, key, checked):
+        if checked and key not in self._value:
+            self._value = [*self._value, key]
+        elif not checked:
+            self._value = [item for item in self._value if item != key]
+
+    @property
+    def value(self):
+        return self._value
+
+    @value.setter
+    def value(self, value):
+        self.set_value(value)
+
+    def set_value(self, value):
+        self._value = list(value or ())
+        for key, box in self.boxes.items():
+            box.set_value(key in self._value)
+
+    def on_value_change(self, callback):
+        for box in self.boxes.values():
+            box.on_value_change(callback)
+
+
+def clear_answer(control):
+    ui.button('선택 해제', on_click=lambda: control.set_value(None)).props('flat dense').bind_visibility_from(
+        control, 'value', backward=lambda value: value is not None)
+
+
+def scale_control(field, value):
+    if field.minimum == field.maximum:
+        control = ui.radio({field.minimum: str(field.minimum)}, value=value)
+        clear_answer(control)
+        return control
+    with ui.row().classes('w-full items-center gap-3'):
+        ui.label(str(field.minimum))
+        control = ui.slider(min=field.minimum, max=field.maximum, step=field.step, value=value).props(
+            'snap label').classes('flex-1 min-w-0')
+        ui.label(str(field.maximum))
+    with ui.row().classes('w-full items-center gap-2 text-sm'):
+        ui.label().bind_text_from(control, 'value', backward=lambda v: '미응답' if v is None else f'선택값 {v}')
+        ui.label(f'간격 {field.step}').classes('opacity-70')
+        ui.space()
+        clear_answer(control)
+    return control
+
+
 def _control(field, value, *, closing=False):
     if field.type == 'linked':
         return ui.label(value or '미입력').classes('whitespace-pre-wrap break-words')
@@ -107,14 +165,19 @@ def _control(field, value, *, closing=False):
     if field.type == 'checkbox':
         return ui.checkbox(value=value).props('toggle-indeterminate')
     if field.type == 'multiple':
-        control = ui.select(field.options, value=list(value or ()), multiple=True, clearable=True)
-    elif field.type == 'single':
-        control = ui.select(field.options, value=value, clearable=not field.required)
-    elif field.type in ('number', 'scale'):
-        # QInput의 범위 밖 자동 보정을 피하고 원래 입력을 모델에서 검증한다.
-        control = ui.number(value=value, step=1 if field.type == 'scale' else None)
-        if field.type == 'scale':
-            control.label = f'{field.minimum}~{field.maximum}'
+        return MultipleChoice(field, value)
+    if field.type == 'single':
+        if field.dropdown:
+            return ui.select(field.options, value=value, clearable=not field.required).props(
+                'outlined dense').classes('w-full')
+        control = ui.radio(field.options, value=value).props('dense').classes('w-full space-y-2 py-1')
+        if not field.required:
+            clear_answer(control)
+        return control
+    if field.type == 'scale':
+        return scale_control(field, value)
+    if field.type == 'number':
+        control = ui.number(value=value, step=None)
     elif field.type == 'multiline':
         control = ui.textarea(value=value or '').props('autogrow rows=6').classes('report-multiline')
     elif field.type == 'date':
@@ -133,15 +196,25 @@ class ReportFields:
         self.sections = {}
         self.actions = {}
         self.sources = {}
-        closing = self.form in CLOSING_FORMS
+        self.roles = roles_for(self.form)
+        by_id = {fid: role for role, fid in self.roles.items()}
+        closing = self.form.kind == 'closing' and bool(self.roles)
+        actions = closing_actions(self.roles) if closing else {}
         for section, fields in self.form.ordered():
             with ui.column().classes('w-full gap-5 report-section') as block:
                 self.sections[block] = fields
                 ui.label(section.title).classes('text-lg font-semibold')
+                if section.description:
+                    ui.label(section.description).classes('text-sm whitespace-pre-wrap w-full col-span-full')
                 if closing:
-                    block.classes('closing-section closing-' + section.id)
-                    if section.id in ('basic', 'summary', 'intake', 'formulation', 'goals', 'assessment', 'support_plan'):
-                        self.actions[section.id] = ui.column().classes('closing-actions w-full gap-2')
+                    ids = {f.id for f in fields}
+                    block.classes('closing-section')
+                    if any(by_id.get(fid) in COMPARISON for fid in ids):
+                        block.classes('closing-comparison')
+                    for key, targets in actions.items():
+                        if ids & targets and key not in self.actions:
+                            block.classes('closing-' + key)
+                            self.actions[key] = ui.column().classes('closing-actions w-full gap-2')
                 for field in fields:
                     with ui.column().classes('w-full gap-1') as group:
                         self.groups[field.id] = group
@@ -150,9 +223,11 @@ class ReportFields:
                             ui.label('출력 제외').classes('text-sm font-medium')
                         if field.hint:
                             ui.label(field.hint).classes('text-sm')
-                        if closing:
-                            group.classes('field-' + field.id)
-                        control = _control(field, data.values.get(field.id), closing=closing)
+                        role = by_id.get(field.id)
+                        if closing and role:
+                            group.classes('field-' + role)
+                        table_role = role if closing and role in ('plans', 'outcomes', 'custom') else None
+                        control = _control(field, data.values.get(field.id), closing=table_role)
                         if field.type != 'linked':
                             self.controls[field.id] = control
                         if field.type in ('single', 'multiple', 'checkbox'):

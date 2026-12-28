@@ -72,7 +72,9 @@ class FollowupDialog:
                                          f'일지 #{journal.id}').classes('text-sm')
                             if item.record.plan:
                                 ui.label(item.record.plan).classes('w-full truncate text-sm')
-                        ui.button('수정·결과', on_click=lambda p=item: self.edit(p)).props('flat dense')
+                        ui.button('삭제', color='negative', on_click=lambda p=item, m=moment: self.delete(p, m)).props(
+                            'flat dense')
+                        ui.button('수정·결과', on_click=lambda p=item: self.edit(p)).props('flat dense no-wrap')
                     ui.separator()
             with self.footer:
                 ui.button('추수 계획 추가', icon='add', on_click=self.edit)
@@ -81,6 +83,31 @@ class FollowupDialog:
                 self.message.text = '계획 목록을 불러오지 못했습니다. 사례를 다시 확인하세요.'
         finally:
             self.busy = False
+
+    async def delete(self, item, moment):
+        if self.busy or not self.live():
+            return
+        self.busy = True
+        self.message.text = ''
+        try:
+            message = f'{moment} 추수 상담의 계획, 비고, 결과와 알림을 삭제할까요?'
+            if item.journal:
+                message += ' 연결된 상담 일지와 일정은 유지됩니다.'
+            if not await confirm_discard(message, title='추수 상담 삭제', confirm_text='삭제', cancel_text='취소'):
+                return
+            if not self.live():
+                return
+            await run.io_bound(self.repo.delete_followup, item.record.id, item.record.revision)
+            self.changed = True
+        except DatabaseError as error:
+            if self.live():
+                self.message.text = str(error)
+            return
+        finally:
+            self.busy = False
+        if self.live():
+            ui.notify('추수 상담을 삭제했습니다.', type='positive', position='top', timeout=1600)
+            await self.load()
 
     async def edit(self, original=None):
         if self.busy or not self.live():

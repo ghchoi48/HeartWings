@@ -424,10 +424,11 @@ class ReportAI:
                                 value = '확인 필요 · ' + value
                             elif item.basis == '상담자 해석' and self.task.value not in EDIT:
                                 value = '상담자 해석 · ' + value
-                            if (len(items) > 1 and item.key not in choices) or self.task.value in ('sessions', 'goals'):
+                            target_id = getattr(self.view, 'roles', {}).get(item.key, item.key)
+                            if (len(items) > 1 and target_id not in choices) or self.task.value in ('sessions', 'goals'):
                                 value = item.title + ' · ' + value
                             draft = ui.textarea('검토할 초안', value=value).props('outlined autogrow').classes('w-full')
-                            key = item.key if item.key in choices else single
+                            key = target_id if target_id in choices else single
                             dest = ui.select(choices, label='추가할 항목', value=key).props('outlined dense').classes('w-full')
                             dest.set_enabled(not single)
                             replace = ui.checkbox('선택한 원문만 교체')

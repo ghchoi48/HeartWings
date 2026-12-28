@@ -9,10 +9,10 @@ from maeumnarae.repositories.journals.case_report_repo import CaseReportReposito
 from maeumnarae.repositories.journals.closing_repo import ClosingRepository
 from maeumnarae.repositories.journals.report_draft_repo import ReportDraftRepository
 from maeumnarae.repositories.students.student_repo import StudentRepository
-from maeumnarae.services.case_management.closing import CLOSING_FORMS, COUNTS
-from maeumnarae.services.case_management.formulation import FORMULATION_FORMS
+from maeumnarae.services.case_management.closing import COUNTS
+from maeumnarae.services.case_management.report_roles import BASIC_INFO, SUMMARY, roles_for, summary_targets
 from maeumnarae.services.case_management.formulation_diagram import LAYOUTS, diagram_for
-from maeumnarae.services.case_management.intake import INTAKE, detail_ids, family_rows, student_summary
+from maeumnarae.services.case_management.intake import detail_ids, family_rows, student_summary
 from maeumnarae.services.case_management.report_ai import REPORTS as NAMES
 from maeumnarae.services.case_management.report_editor import ReportEditor
 from maeumnarae.services.case_management.templates import BUILTINS
@@ -62,14 +62,19 @@ def student_family(database, student):
 def new_document(database, case, form, student):
     linked = {f.id: student_summary(student) for f in form.fields() if f.type == 'linked'}
     data = FormData.new(form, linked=linked)
-    if form == INTAKE:
+    roles = roles_for(form)
+    if 'family_members' in roles:
         rows = family_rows(student_family(database, student))
         if rows:
-            data = data.updated({'family_members': rows})
-    if form in CLOSING_FORMS:
+            try:
+                data = data.updated({roles['family_members']: rows})
+            except ValueError:
+                return data, '가족 정보가 표의 입력 한도를 초과했습니다. 열과 글자 수 설정을 확인하세요.'
+    if form.kind == 'closing' and roles.keys() & (BASIC_INFO | SUMMARY):
         values = ClosingRepository(database, case).summary() if case else {}
         try:
-            data = data.updated(dict(values, student=' '.join(student_summary(student).splitlines())))
+            values['student'] = ' '.join(student_summary(student).splitlines())
+            data = data.updated(summary_targets(roles, values))
         except ValueError:
             return data, '집계 자료의 형식 또는 분량을 확인해 주세요. 빈 서식에서 필요한 항목을 다시 불러올 수 있습니다.'
     return data, ''
@@ -181,8 +186,9 @@ class ReportDialog:
     def configure_form(self):
         data = self.editor.data
         form = data.definition if isinstance(data, FormData) else None
-        self.formulation = form in FORMULATION_FORMS
-        self.closing = form in CLOSING_FORMS
+        self.roles = roles_for(form)
+        self.formulation = 'approach' in self.roles
+        self.closing = bool(form and form.kind == 'closing' and self.roles)
         self.has_hypotheses = bool(form and form.kind == 'formulation'
                                    and any(f.type == 'hypotheses' for f in form.fields()))
         self.automatic = dict(data.values) if self.closing and not self.editor.original else {}
@@ -358,8 +364,8 @@ class ReportDialog:
             supported = self.formulation and self.editor.source == 'structured'
             if supported:
                 view = self.body.content
-                approach = (view.controls['approach'].value if isinstance(view, ReportFields)
-                            else self.editor.data.values.get('approach'))
+                approach = (view.controls[self.roles['approach']].value if isinstance(view, ReportFields)
+                            else self.editor.data.values.get(self.roles['approach']))
                 supported = approach in LAYOUTS
             self.diagram_button.set_visibility(supported)
         self.outline.refresh()
@@ -392,8 +398,8 @@ class ReportDialog:
         if rebuild:
             self.outline.build()
             if isinstance(self.body.content, ReportFields):
-                if self.body.content.form == INTAKE:
-                    with self.body.content.groups['family_members']:
+                if 'family_members' in self.roles:
+                    with self.body.content.groups[self.roles['family_members']]:
                         ui.button('학생 가족 정보 불러오기', icon='file_download', on_click=self.import_family).props(
                             'flat dense').tooltip('이름과 관계가 같은 구성원은 유지하고 새 구성원만 추가합니다.')
                 if self.closing:
@@ -402,14 +408,14 @@ class ReportDialog:
                     if isinstance(control, Hypotheses):
                         control.open_source = self.references.open_source
                 if self.formulation:
-                    self.body.content.controls['approach'].on_value_change(self.references.check_links)
+                    self.body.content.controls[self.roles['approach']].on_value_change(self.references.check_links)
                 if self.has_hypotheses and any(row.links for row in self.hypotheses().values()):
                     ui.timer(0.1, self.references.check_links, once=True)
         self.refresh()
 
     async def import_family(self):
         view = self.body.content
-        if not self.live() or self.saving or self.confirming or not isinstance(view, ReportFields) or view.form != INTAKE:
+        if not self.live() or self.saving or self.confirming or not isinstance(view, ReportFields) or 'family_members' not in self.roles:
             return
         try:
             student = await run.io_bound(student_family, self.cases.database, self.student)
@@ -419,10 +425,15 @@ class ReportDialog:
             return
         if not self.live() or self.body.content is not view or self.saving or self.confirming:
             return
-        table = view.controls['family_members']
+        table = view.controls[self.roles['family_members']]
         rows = family_rows(student, table.value)
         if not rows:
             ui.notify('추가할 가족 구성원이 없습니다. 학생 관리에서 가족 정보를 확인해 주세요.')
+            return
+        try:
+            self.editor.data.updated({self.roles['family_members']: table.value + rows})
+        except ValueError:
+            self.error.text = '가족 정보가 표의 입력 한도를 초과했습니다. 열과 글자 수 설정을 확인하세요.'
             return
         for row in rows:
             table.add(row)
@@ -479,8 +490,9 @@ class ReportDialog:
             return {}
         targets = {f.id: (f.label, view.controls[f.id], f.type) for _, fields in view.form.ordered() for f in fields
                    if view.groups[f.id].visible and f.type in ('text', 'multiline', 'rich_text')}
-        if self.detail_ids and 'presenting_problem' in targets:
-            return {'presenting_problem': targets['presenting_problem'], **targets}
+        primary = self.roles.get('presenting_problem')
+        if self.detail_ids and primary in targets:
+            return {primary: targets[primary], **targets}
         if self.closing:
             return {key: item for key, item in targets.items() if item[2] == 'multiline'}
         return targets
@@ -542,15 +554,15 @@ class ReportDialog:
             self.error.text = '사례명을 1~200자로 입력해 주세요.'
             return
         if self.closing and source == 'structured':
-            values = self.editor.data.values
+            values = {k: self.editor.data.values[fid] for k, fid in self.roles.items() if fid in self.editor.data.values}
             if values.get('started_on') and values.get('closed_on') and values['started_on'] > values['closed_on']:
                 self.error.text = '상담 종결일은 시작일과 같거나 이후여야 합니다.'
                 return
             if any(isinstance(values.get(k), float) and not values[k].is_integer() for k in COUNTS):
                 self.error.text = '상담 시간과 횟수는 정수로 입력하세요.'
                 return
-            if not self.editor.original and 'case_title' not in values:
-                self.body.content.controls['case_title'].value = title.strip()
+            if not self.editor.original and 'case_title' in self.roles and 'case_title' not in values:
+                self.body.content.controls[self.roles['case_title']].value = title.strip()
                 if not self.body.capture():
                     self.error.text = self.body.message.text
                     return

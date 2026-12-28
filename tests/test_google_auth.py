@@ -134,6 +134,8 @@ class AuthTests(DatabaseTest, IsolatedAsyncioTestCase):
             row = con.execute('SELECT * FROM google_api_accounts').fetchone()
             self.assertNotIn('private-access', str(tuple(row)))
         self.assertNotIn('private-', repr((account, await self.service.access_token(account))))
+        # Windows에서 열린 DB 파일의 읽기 잠금을 해제한 뒤 검사한다.
+        self.db.lock()
         for path in self.root.rglob('*'):
             if path.is_file():
                 self.assertNotIn(b'private-', path.read_bytes())
@@ -239,7 +241,8 @@ class AuthTests(DatabaseTest, IsolatedAsyncioTestCase):
         self.enterContext(patch.object(sys, '_MEIPASS', str(self.root), create=True))
         self.enterContext(patch.dict(os.environ, MAEUMNARAE_GOOGLE_CLIENT_ID=CLIENT,
                                     MAEUMNARAE_GOOGLE_CLIENT_SECRET='private-desktop',
-                                    MAEUMNARAE_BUILD_GOOGLE_CLIENT_ID=''))
+                                    MAEUMNARAE_BUILD_GOOGLE_CLIENT_ID='',
+                                    MAEUMNARAE_BUILD_GOOGLE_CLIENT_SECRET=''))
         self.assertEqual(bundle_data(self.root), [])
         with self.assertRaises(GoogleAuthError):
             GoogleAuthService(self.db)
@@ -271,18 +274,33 @@ class AuthTests(DatabaseTest, IsolatedAsyncioTestCase):
             GoogleAuthService(self.db)
 
     async def test_desktop_secret_only_in_token_requests(self):
+        with patch.dict(os.environ, MAEUMNARAE_BUILD_GOOGLE_CLIENT_ID=CLIENT,
+                        MAEUMNARAE_BUILD_GOOGLE_CLIENT_SECRET='{"installed":{}}'):
+            with self.assertRaises(ValueError):
+                bundle_data(self.root)
+        with patch.dict(os.environ, MAEUMNARAE_BUILD_GOOGLE_CLIENT_ID=CLIENT,
+                        MAEUMNARAE_BUILD_GOOGLE_CLIENT_SECRET='GOCSPX-example'):
+            bundle_data(self.root)
+        self.enterContext(patch.object(sys, 'frozen', True, create=True))
+        self.enterContext(patch.object(sys, '_MEIPASS', str(self.root), create=True))
+        await self.check_secret_requests('GOCSPX-example')
+
+    async def test_development_secret_only_in_token_requests(self):
         with patch.dict(os.environ, MAEUMNARAE_GOOGLE_CLIENT_ID=CLIENT,
                         MAEUMNARAE_GOOGLE_CLIENT_SECRET='private-desktop'):
-            service = GoogleAuthService(self.db, transport=self.transport)
+            await self.check_secret_requests('private-desktop')
+
+    async def check_secret_requests(self, secret):
+        service = GoogleAuthService(self.db, transport=self.transport)
         task, query = await self.start(service)
-        self.assertNotIn('private-desktop', str(query))
+        self.assertNotIn(secret, str(query))
         self.responses.extend([response(), httpx.Response(200, json={'sub': 'private-sub'}), response()])
         await callback(query)
         account = await task
         await service.access_token(account, rejected=await service.access_token(account))
         self.assertEqual(len(self.requests), 3)
         for request in self.requests:
-            self.assertEqual(b'private-desktop' in request.content, str(request.url) == oauth.TOKEN)
+            self.assertEqual(secret.encode() in request.content, str(request.url) == oauth.TOKEN)
 
     async def test_client_errors_are_sanitized(self):
         for error, message in [('invalid_request', 'Client Secret'), ('invalid_client', 'Client ID'),

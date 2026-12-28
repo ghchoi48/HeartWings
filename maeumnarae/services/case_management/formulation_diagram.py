@@ -3,7 +3,8 @@
 from dataclasses import dataclass
 
 from maeumnarae.core.report_forms import FormData
-from maeumnarae.services.case_management.formulation import APPROACHES, FORMULATION_FORMS
+from maeumnarae.services.case_management.formulation import APPROACHES
+from maeumnarae.services.case_management.report_roles import roles_for
 from maeumnarae.services.case_management.report_render import printable_fields
 
 LAYOUTS = {
@@ -33,13 +34,16 @@ class Diagram:
 
 
 def diagram_for(data: FormData) -> Diagram | None:
-    if not isinstance(data, FormData) or data.definition not in FORMULATION_FORMS:
+    if not isinstance(data, FormData) or data.definition.kind != 'formulation':
         return None
-    approach = data.values.get('approach')
+    roles = roles_for(data.definition)
+    approach = data.values.get(roles.get('approach'))
     if approach not in LAYOUTS:
         return None
-    entries = {field.id: (field, value) for _, fields in data.visible_sections()
-               for field, value in printable_fields(data, fields, False)}
+    by_id = {field.id: (field, value) for _, fields in data.visible_sections()
+             for field, value in printable_fields(data, fields, False)}
+
+    entries = {role: by_id[fid] for role, fid in roles.items() if fid in by_id}
 
     def node(key):
         if key in GROUPS:

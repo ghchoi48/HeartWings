@@ -90,43 +90,49 @@ def _section(key, title, items):
         for name, label, hint in items])
 
 
-FORMULATION = ReportForm(template_id='school.formulation', template_version=2, kind='formulation',
-                         name='사례 개념화 보고서', sections=[
-    dict(id='method', title='상담 접근', fields=[
-        dict(id='approach', type='single', label='작성 서식', default='integrated', required=True,
-             hint='다른 서식에 쓴 내용도 함께 저장됩니다. 미리보기에는 선택한 서식과 공통 기록만 표시합니다.',
-             choices=[dict(id=k, label=v[0]) for k, v in APPROACHES.items()]),
-    ]),
-    dict(id='observations', title='공통 기록', fields=[
-        dict(id='facts', type='multiline', label='관찰된 사실과 진술',
-             hint='직접 관찰한 사실과 다른 사람이 전한 내용을 구분하고 출처와 날짜를 적으세요.'),
-        dict(id='confirmed', type='multiline', label='확인된 정보',
-             hint='상담자가 확인한 내용만 적으세요. 전해 들은 진술과 가설은 따로 기록합니다.'),
-        dict(id='interpretation', type='multiline', label='상담자의 해석',
-             hint='기록을 어떻게 이해했는지, 다른 설명은 가능한지 적으세요.'),
-    ]),
-    *(_section(k, *v) for k, v in APPROACHES.items()),
-    dict(id='review', title='공통 가설 검토', fields=[
-        dict(id='hypotheses', type='hypotheses', label='상담 가설',
-             hint='검토할 설명을 하나씩 추가하세요. 참고자료에서 회기, 접수 면접 항목, 검사 결과를 연결할 수 있습니다.'),
-    ]),
-])
+def _formulation(version):
+    sections = [
+        dict(id='method', title='상담 접근', fields=[
+            dict(id='approach', type='single', label='작성 서식', dropdown=version >= 3, default='integrated', required=True,
+                 hint='다른 서식에 쓴 내용도 함께 저장됩니다. 미리보기에는 선택한 서식과 공통 기록만 표시합니다.',
+                 choices=[dict(id=k, label=v[0]) for k, v in APPROACHES.items()]),
+        ]),
+        dict(id='observations', title='공통 기록', fields=[
+            dict(id='facts', type='multiline', label='관찰된 사실과 진술',
+                 hint='직접 관찰한 사실과 다른 사람이 전한 내용을 구분하고 출처와 날짜를 적으세요.'),
+            dict(id='confirmed', type='multiline', label='확인된 정보',
+                 hint='상담자가 확인한 내용만 적으세요. 전해 들은 진술과 가설은 따로 기록합니다.'),
+            dict(id='interpretation', type='multiline', label='상담자의 해석',
+                 hint='기록을 어떻게 이해했는지, 다른 설명은 가능한지 적으세요.'),
+        ]),
+        *(_section(k, *v) for k, v in APPROACHES.items()),
+        dict(id='review', title='공통 가설 검토', fields=[
+            dict(id='hypotheses', type='hypotheses', label='상담 가설',
+                 hint='검토할 설명을 하나씩 추가하세요. 참고자료에서 회기, 접수 면접 항목, 검사 결과를 연결할 수 있습니다.'),
+        ]),
+    ]
+    return ReportForm(template_id='school.formulation', template_version=version, kind='formulation',
+                      name='사례 개념화 보고서', sections=sections)
 
 
+FORMULATION = _formulation(3)
+FORMULATION_V2 = _formulation(2)
 # 작성 당시 정의로만 대조한다. v1에는 없는 항목을 추정하거나 저장본에 추가하지 않는다.
 _V2_FIELDS = {'confirmed', 'result', 'maintenance'}
 FORMULATION_V1 = ReportForm(
     template_id=FORMULATION.template_id, template_version=1, kind='formulation', name=FORMULATION.name,
     sections=[section.model_copy(update={'fields': tuple(f for f in section.fields if f.id not in _V2_FIELDS)})
-              for section in FORMULATION.sections])
-FORMULATION_FORMS = (FORMULATION_V1, FORMULATION)
+              for section in FORMULATION_V2.sections])
+FORMULATION_FORMS = (FORMULATION_V1, FORMULATION_V2, FORMULATION)
 
 
 def goal_candidate(data):
     """현재 서식의 목표·계획을 수동 검토용으로만 제공한다."""
-    if data.definition not in FORMULATION_FORMS:
+    from maeumnarae.services.case_management.report_roles import roles_for
+    roles = roles_for(data.definition)
+    key = roles.get(GOAL_FIELDS.get(data.values.get(roles.get('approach'))))
+    if key not in data.definition.visible_ids(data.values):
         return None
-    key = GOAL_FIELDS.get(data.values.get('approach'))
     for field in data.definition.fields():
         if field.id == key and not field.empty(data.values.get(key)):
             return key, next(field.texts(data.values[key]))

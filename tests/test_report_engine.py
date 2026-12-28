@@ -365,6 +365,13 @@ class EditorTests(DatabaseTest):
                     controls = view.controls
                     self.assertEqual(view.changes(), {})
                     self.assertNotIn('info', controls)
+                    self.assertIsInstance(controls['method'], ui.radio)
+                    self.assertIsInstance(controls['score'], ui.slider)
+                    self.assertIsNone(controls['score'].value)
+                    self.assertIsInstance(controls['tags'].boxes['b'], ui.checkbox)
+                    controls['tags'].boxes['b'].set_value(True)
+                    self.assertTrue(view.groups['detail'].visible)
+                    controls['tags'].boxes['b'].set_value(False)
                     self.assertFalse(view.groups['detail'].visible)
                     controls['tags'].set_value(['b'])
                     self.assertTrue(view.groups['detail'].visible)

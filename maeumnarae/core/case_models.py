@@ -354,7 +354,7 @@ class CaseConsultation(AuthoredRecord):
 def _unique_fields(pairs):
     result = dict(pairs)
     if len(result) != len(pairs):
-        raise ValueError('중복된 JSON 항목입니다.')
+        raise ValueError('파일에 중복된 항목이 있습니다.')
     return result
 
 

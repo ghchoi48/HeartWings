@@ -87,21 +87,37 @@ class FormField(NamedItem):
     default: Value = None
     show_when: ShowWhen | None = None
     choices: tuple[NamedItem, ...] = Field(default=(), max_length=200)
+    dropdown: StrictBool = False
+    role: Identifier | None = None
+    initial_choice: Identifier | None = None
     columns: tuple[NamedItem, ...] = Field(default=(), max_length=200)
     max_length: int = Field(default=MAX_TEXT, strict=True, gt=0, le=MAX_TEXT)
     minimum: StrictInt | None = None
     maximum: StrictInt | None = None
+    step: StrictInt = Field(default=1, gt=0, le=2**53 - 1)
 
     @model_serializer(mode='wrap')
     def serialize(self, handler):
         # 이전 정의의 바이트 크기와 저장 한도를 유지한다.
         result = handler(self)
+        if self.role is None:
+            result.pop('role', None)
+        if self.initial_choice is None:
+            result.pop('initial_choice', None)
+        if not self.dropdown:
+            result.pop('dropdown', None)
+        if self.step == 1:
+            result.pop('step', None)
         if self.printable:
             result.pop('printable', None)
         return result
 
     @model_validator(mode='after')
     def check_spec(self):
+        if self.initial_choice is not None and (self.type != 'single' or self.initial_choice not in self.options):
+            raise ValueError('기본 선택값을 확인하세요.')
+        if self.dropdown and self.type != 'single':
+            raise ValueError('드롭다운은 객관식 질문에만 사용할 수 있습니다.')
         if bool(self.choices) != (self.type in ('single', 'multiple')):
             raise ValueError('선택 항목에만 선택지를 지정하세요.')
         if bool(self.columns) != (self.type == 'table'):
@@ -116,6 +132,11 @@ class FormField(NamedItem):
                 raise ValueError('숫자와 척도에만 범위를 지정하세요.')
             if self.minimum is not None and self.maximum is not None and self.minimum > self.maximum:
                 raise ValueError('허용 범위를 확인하세요.')
+        if self.step != 1:
+            if self.type != 'scale':
+                raise ValueError('간격은 선형 배율에만 지정하세요.')
+            if (self.maximum - self.minimum) % self.step:
+                raise ValueError('최댓값과 최솟값의 차이가 간격의 배수가 되도록 설정하세요.')
         if self.type == 'linked' and self.default is not None:
             raise ValueError('연동 정보는 문서를 만들 때 지정하세요.')
         if self.type == 'hypotheses' and (self.default is not None or self.searchable):
@@ -146,6 +167,8 @@ class FormField(NamedItem):
             valid = type(value) is int or (self.type == 'number' and type(value) is float)
             valid = valid and (self.minimum is None or value >= self.minimum)
             valid = valid and (self.maximum is None or value <= self.maximum)
+            if self.type == 'scale':
+                valid = valid and (value - self.minimum) % self.step == 0
         elif self.type == 'single':
             valid = isinstance(value, str) and value in self.options
         elif self.type == 'multiple':
@@ -204,6 +227,20 @@ class ReportSection(InputModel):
     title: Label
     order: StrictInt = 0
     fields: tuple[FormField, ...] = Field(min_length=1, max_length=200)
+    description: str = Field(default='', max_length=1000)
+    detailed: StrictBool = False
+    show_when: ShowWhen | None = None
+
+    @model_serializer(mode='wrap')
+    def serialize(self, handler):
+        result = handler(self)
+        if not self.description:
+            result.pop('description', None)
+        if not self.detailed:
+            result.pop('detailed', None)
+        if self.show_when is None:
+            result.pop('show_when', None)
+        return result
 
 
 def _ordered(items):
@@ -218,8 +255,11 @@ def _check_sections(sections):
     if len(fields) > 200 or len({f.id for f in fields}) != len(fields):
         raise ValueError('항목은 중복 없는 ID로 200개까지 지정하세요.')
     # 앞서 선언한 선택 항목만 참조하면 순환이 없다. 출력 순서와는 독립적이다.
+    roles = [field.role for field in fields if field.role]
+    if len(set(roles)) != len(roles):
+        raise ValueError('같은 역할은 한 항목에만 지정하세요.')
     previous = {}
-    for field in fields:
+    for field in (item for section in sections for item in (section, *section.fields)):
         if rule := field.show_when:
             source = previous.get(rule.field_id)
             if not source or not (
@@ -227,7 +267,8 @@ def _check_sections(sections):
                 or (source.type in ('single', 'multiple') and rule.equals in source.options)
             ):
                 raise ValueError('표시 조건의 기준 항목과 선택값을 확인하세요.')
-        previous[field.id] = field
+        if isinstance(field, FormField):
+            previous[field.id] = field
     return sections
 
 
@@ -248,17 +289,20 @@ class ReportForm(InputModel):
 
     def visible_ids(self, values):
         visible = set()
-        for field in self.fields():
-            if rule := field.show_when:
+
+        def matches(rule):
+            if rule:
                 source = values.get(rule.field_id)
                 if rule.field_id not in visible or source is None:
-                    continue
-                if isinstance(source, (tuple, list)):
-                    if rule.equals not in source:
-                        continue
-                elif source != rule.equals:
-                    continue
-            visible.add(field.id)
+                    return False
+                return rule.equals in source if isinstance(source, (tuple, list)) else rule.equals == source
+            return True
+
+        for section in self.sections:
+            if matches(section.show_when):
+                for field in section.fields:
+                    if matches(field.show_when):
+                        visible.add(field.id)
         return visible
 
     def ordered(self):
@@ -289,6 +333,7 @@ class FormData(InputModel):
             raise ValueError('지정할 수 없는 연동 항목입니다.')
         defaults = {f.id: clean_html(f.default) if f.type == 'rich_text' else f.default
                     for f in form.fields() if f.default is not None}
+        defaults.update({f.id: f.initial_choice for f in form.fields() if f.initial_choice is not None})
         return cls(definition=form, values={**defaults, **linked})
 
     @model_validator(mode='after')

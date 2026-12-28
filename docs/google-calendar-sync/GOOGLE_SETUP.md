@@ -26,7 +26,7 @@
 
 **Google Auth Platform → Clients → Create client → Desktop app**에서 환경을 구분할 이름을 짓고 만든다. [Desktop app 생성 절차](https://developers.google.com/workspace/guides/create-credentials#desktop-app)를 따른다. 생성된 **Client ID**를 확인한다. 웹 앱의 고정 URL을 등록하거나 방화벽에 외부 인바운드 포트를 열지 않는다.
 
-[데스크톱 인증 지침](https://developers.google.com/identity/protocols/oauth2/native-app)에 따라 앱은 시스템 기본 브라우저와 매번 달라지는 `http://127.0.0.1:<port>/`를 쓴다. 승인 코드는 같은 주소와 PKCE S256으로 교환한다. 데스크톱 배포본의 정보는 추출될 수 있다. 기본 실행에서는 `client_secret`을 생략한다. 개발 시험에서 Google이 요구하면 아래 방법으로 같은 Desktop app의 값을 전달한다. 코드 교환과 갱신에만 사용한다. 2026-12-27 Windows 시험에서 Desktop app 공개 ID와 PKCE만으로는 Google이 최초 코드 교환 시 Client Secret을 요구했다. 갱신은 미검증이다. 이 등록으로 공개 배포하지 않는다. 비밀값을 코드나 설정 파일에 추가하지 않는다.
+[데스크톱 인증 지침](https://developers.google.com/identity/protocols/oauth2/native-app)에 따라 앱은 시스템 기본 브라우저와 매번 달라지는 `http://127.0.0.1:<port>/`를 쓴다. 승인 코드는 같은 주소와 PKCE S256으로 교환한다. 같은 Desktop app의 Client Secret을 지정하면 코드 교환과 토큰 갱신에만 사용한다. 배포본에 포함된 값은 누구나 읽을 수 있다.
 
 개발 시 아래 예시의 대체 문자열 전체를 개발용 Client ID로 바꾼다. 실행 프로세스의 환경 변수로 전달한다. 별도 파일을 읽지 않는다.
 
@@ -58,14 +58,14 @@ zsh -f scripts/google-trial.zsh
 
 ### 배포 시 주의 사항
 
-- 데스크톱 빌드 시 `MAEUMNARAE_BUILD_GOOGLE_CLIENT_ID`에 해당 플랫폼의 공개 ID만 지정한다. [빌드 절차](../../BUILDING.md)를 따른다. 지정하지 않으면 구글 계정 연결만 사용할 수 없다.
-- 설치본은 빌드에 포함된 공개 ID만 사용한다. 개발용 ID·Secret 환경 변수는 무시한다. ID를 변경하면 기존 계정을 다시 연결해야 할 수 있다.
-- 다운로드한 JSON, 비밀값, 사용자 토큰을 저장소·리소스·설치본·로그·지원 자료에 넣지 않는다. 접근 토큰은 열린 DB 세션의 메모리에서만 사용하고 갱신 토큰은 키 슬롯이 있는 운영 SQLCipher DB에만 저장한다. 앱 백업에서 제외한다. 운영 DB와 키 파일 자체를 복사하면 암호화된 인증 정보도 함께 복사되므로 시험에 쓰지 않는다.
+- 빌드 시 플랫폼별 Desktop app의 ID와 필요한 경우 Secret을 [빌드 절차](../../BUILDING.md)에 따라 지정한다. 값이 없으면 구글 계정 연결을 사용할 수 없다.
+- 설치본은 번들에 포함된 설정만 사용한다. 개발용 환경 변수는 무시한다. ID를 변경하면 기존 계정을 다시 연결해야 할 수 있다.
+- 다운로드한 JSON, 서버용 비밀값, 사용자 토큰을 저장소·리소스·설치본·로그·지원 자료에 넣지 않는다. 접근 토큰은 열린 DB 세션의 메모리에서만 사용하고 갱신 토큰은 키 슬롯이 있는 운영 SQLCipher DB에만 저장한다. 앱 백업에서 제외한다. 운영 DB와 키 파일 자체를 복사하면 암호화된 인증 정보도 함께 복사되므로 시험에 쓰지 않는다.
 
 ### 배포용 ID 관리
 
-- [Google OAuth 정책](https://developers.google.com/identity/protocols/oauth2/policies)에 맞춰 개발·시험과 운영 프로젝트를 분리한다. Windows와 macOS에 사용할 Desktop app 등록을 각각 관리하고 환경별로 승인한 ID와 배포 대상을 기록한다. 공개 저장소, Actions 로그나 설치 파일에 내려받은 OAuth 설정을 넣지 않는다.
-- Windows 태그 빌드는 GitHub Actions 저장소 변수 `GOOGLE_CLIENT_ID_WINDOWS`를 사용한다. macOS는 로컬 빌드 시 macOS용 ID를 지정한다. 내려받은 JSON과 Secret은 빌드에 사용하지 않는다.
+- [Google OAuth 정책](https://developers.google.com/identity/protocols/oauth2/policies)에 맞춰 개발·시험과 운영 프로젝트를 분리한다. Windows와 macOS에 사용할 Desktop app 등록을 각각 관리하고 환경별로 승인한 ID와 배포 대상을 기록한다. 공개 저장소, Actions 로그나 설치 파일에 내려받은 OAuth JSON을 넣지 않는다.
+- Windows 태그 빌드는 GitHub Actions 저장소 변수 `GOOGLE_CLIENT_ID_WINDOWS`와 Secret `GOOGLE_CLIENT_SECRET_WINDOWS`를 사용한다. 설치 폴더에서 두 값을 읽을 수 있다. 웹 앱용 Secret이나 JSON 전체를 등록하지 않는다.
 - Windows 시작 메뉴와 macOS Finder에서 시험한다. 개발용 ID나 사용자 인증값을 배포용으로 돌려쓰지 않는다.
 - [Desktop 앱 지침](https://developers.google.com/identity/protocols/oauth2/native-app)의 PKCE와 시스템 브라우저 방식으로 승인, 첫 코드 교환, 앱 재시작 후 갱신, 권한 취소와 재승인을 각각 확인한다. 설정이 잘못됐거나 비밀값 없는 교환·갱신을 등록 프로젝트에서 거부하면 배포를 중단한다. 모의 성공은 실제 승인을 대신할 수 없다.
 - 시험할 때도 앞의 예시처럼 별도 경로를 사용한다. 처음 만든 DB에는 합성 자료만 넣고 실제 업무용 DB와 섞지 않는다.

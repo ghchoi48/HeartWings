@@ -98,7 +98,8 @@ INTAKE = ReportForm(template_id=TEMPLATE, template_version=1, kind='intake', nam
 
 
 def detail_ids(data):
-    if (isinstance(data, FormData) and data.definition.kind == 'intake'
-            and data.definition.template_id == TEMPLATE and data.definition.template_version == 1):
+    if isinstance(data, FormData) and data.definition == INTAKE:
         return {f.id for s in data.definition.sections if s.id not in BASIC for f in s.fields}
+    if isinstance(data, FormData) and data.definition.kind == 'intake':
+        return {f.id for s in data.definition.sections if s.detailed for f in s.fields}
     return set()

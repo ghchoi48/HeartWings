@@ -44,6 +44,159 @@ class TemplateExchangeTests(TestCase):
             self.assertFalse(FormData.new(blank.form()).values)
             self.assertEqual(TemplateDraft(form.kind, blank).validate(), blank)
 
+    def test_fixed_sections_remain_first_and_read_only(self):
+        for kind, titles in [('intake', ['기본 정보']), ('closing', ['기본 정보', '상담 진행 현황']), ('formulation', [])]:
+            draft = TemplateDraft(kind)
+            draft.pin_sections()
+            draft.data['name'] = '고정 영역 확인'
+            self.assertEqual([s['title'] for s in draft.sections[:-1]], titles)
+            editable = draft.sections[-1]
+            self.assertFalse(draft.is_fixed(editable))
+            original = draft.validate()
+            for index, section in enumerate(draft.sections[:-1]):
+                self.assertTrue(draft.is_fixed(section))
+                fields = section['fields']
+                self.assertTrue(all(draft.is_fixed(f) for f in fields))
+                with self.assertRaises(TemplateError):
+                    draft.insert_section(section['id'])
+                with self.assertRaises(TemplateError):
+                    draft.remove(draft.sections, section)
+                with self.assertRaises(TemplateError):
+                    draft.remove(fields, fields[0])
+                with self.assertRaises(TemplateError):
+                    draft.duplicate(fields[0])
+                with self.assertRaises(TemplateError):
+                    draft.move(draft.sections, len(titles), draft.sections, index)
+                with self.assertRaises(TemplateError):
+                    draft.move(editable['fields'], 0, fields, 0)
+                with self.assertRaises(TemplateError):
+                    draft.move(fields, 0, editable['fields'], 0)
+                self.assertEqual(draft.validate(), original)
+            if titles:
+                draft.sections[0]['fields'][0]['label'] = '바꾼 이름'
+                with self.assertRaises(TemplateError):
+                    draft.validate()
+
+    def test_fixed_sections_preserve_custom_fields_after_reopening(self):
+        for kind in ('intake', 'closing'):
+            draft = TemplateDraft(kind, BlankTemplate.from_form(BUILTINS[kind]))
+            draft.sections[0]['fields'].append(dict(id='extra', type='text', label='추가 항목'))
+            draft.sections.reverse()
+            draft.pin_sections()
+            self.assertEqual(draft.sections[0]['title'], '기본 정보')
+            extra, = [f for f in draft.fields() if f['id'] == 'extra']
+            self.assertFalse(draft.is_fixed(extra))
+            saved = draft.validate()
+            reopened = TemplateDraft(kind, import_json(export_json(saved)))
+            reopened.pin_sections()
+            self.assertEqual(reopened.validate(), saved)
+
+    def test_rebuild_all_sections_with_new_ids(self):
+        from maeumnarae.services.case_management.formulation import goal_candidate
+        from maeumnarae.services.case_management.formulation_diagram import diagram_for
+        from maeumnarae.services.case_management.intake import detail_ids
+        from maeumnarae.services.case_management.report_roles import roles_for
+
+        for kind, original in BUILTINS.items():
+            draft = TemplateDraft(kind)
+            draft.data['name'] = '직접 만든 서식'
+            draft.sections.clear()
+            for section in original.sections:
+                draft.insert_section(section.id)
+            form = import_json(export_json(draft.validate())).form()
+            self.assertEqual([f.label for f in original.fields()], [f.label for f in form.fields()])
+            self.assertTrue({f.id for f in original.fields()}.isdisjoint(f.id for f in form.fields()))
+            roles = roles_for(form)
+            self.assertEqual(roles.keys(), roles_for(original).keys())
+            data = FormData.new(form)
+            if kind == 'intake':
+                self.assertEqual(len(detail_ids(data)), len(detail_ids(FormData.new(original))))
+            elif kind == 'formulation':
+                self.assertEqual(data.values[roles['approach']], 'integrated')
+                for key in ('integrated', 'five_p', 'cbt', 'free'):
+                    updated = data.updated({roles['approach']: key})
+                    base = FormData.new(original).updated({'approach': key})
+                    self.assertEqual([s.title for s, _ in updated.visible_sections()],
+                                     [s.title for s, _ in base.visible_sections()])
+                data = data.updated({roles['goals']: '목표 문구'})
+                self.assertEqual(goal_candidate(data), (roles['goals'], '목표 문구'))
+                self.assertIn('목표 문구', diagram_for(data).rows[0][0].text)
+            else:
+                data = data.updated({roles['concern_before']: '이전', roles['concern_after']: '이후',
+                                     roles['outcomes']: [{'points': '첫 회기 = 3'}]})
+                html = render_html(data)
+                for text in ('closing-compare', '이전', '이후', 'closing-graph'):
+                    self.assertIn(text, html)
+
+    def test_section_condition_and_duplicate_links(self):
+        draft = TemplateDraft('formulation')
+        draft.sections.clear()
+        draft.data['name'] = '섹션 연결'
+        source = draft.insert_section('method')['fields'][0]
+        section = draft.insert_section('integrated')
+        self.assertTrue(draft.referenced(source, source['choices'][0]))
+        with self.assertRaises(TemplateError):
+            draft.move(draft.sections, 0, draft.sections, 1)
+        draft.set_slot(source, source['choices'][0], 'new_choice')
+        self.assertEqual(section['show_when']['equals'], 'new_choice')
+        self.assertEqual(source['initial_choice'], 'new_choice')
+        self.assertEqual(len(list(FormData.new(draft.validate().form()).visible_sections())), 2)
+        draft = TemplateDraft('intake', sample())
+        with self.assertRaises(TemplateError):
+            draft.duplicate(draft.sections[0])
+        draft.sections[0]['fields'].pop(0)
+        copy = draft.duplicate(draft.sections[0])
+        draft.sections.append(copy)
+        self.assertEqual(copy['fields'][1]['show_when']['field_id'], copy['fields'][0]['id'])
+        draft.validate()
+
+    def test_dropdown_preserves_choices_and_conditions(self):
+        from nicegui import ui
+        from maeumnarae.views.journals.case_management.report_fields import ReportFields
+
+        draft = TemplateDraft('intake', sample())
+        self.assertNotIn(b'"dropdown"', export_json(draft.validate()))
+        draft.sections[0]['fields'].pop()  # 이 테스트에서는 서식 있는 글 편집기가 필요하지 않다.
+        choice = draft.fields()[1]
+        choice['dropdown'] = True
+        restored = import_json(export_json(draft.validate()))
+        data = FormData.new(restored.form())
+        with ui.column() as container:
+            try:
+                view = ReportFields(data)
+                control = view.controls['choice']
+                self.assertIsInstance(control, ui.select)
+                self.assertFalse(view.groups['note'].visible)
+                control.set_value('yes')
+                self.assertTrue(view.groups['note'].visible)
+                self.assertEqual(view.changes(), {'choice': 'yes'})
+                control.set_value(None)
+                self.assertFalse(view.groups['note'].visible)
+            finally:
+                container.delete()
+        choice['type'] = 'multiple'
+        with self.assertRaises(TemplateError):
+            draft.validate()
+
+    def test_scale_step_round_trip_and_validation(self):
+        draft = TemplateDraft('intake')
+        draft.data['name'] = '선형 배율'
+        field = draft.fields()[0]
+        field.update(type='scale', minimum=1, maximum=9)
+        self.assertNotIn(b'"step"', export_json(draft.validate()))
+        field['step'] = 2
+        restored = import_json(export_json(draft.validate()))
+        data = FormData.new(restored.form())
+        self.assertEqual(restored.sections[0].fields[0].step, 2)
+        for score in (1, 3, 9):
+            self.assertEqual(data.updated({field['id']: score}).values[field['id']], score)
+        with self.assertRaises(ValueError):
+            data.updated({field['id']: 4})
+        for step in (0, -1, 1.5, 3):
+            field['step'] = step
+            with self.assertRaises(TemplateError):
+                draft.validate()
+
     def test_private_values_and_metadata_do_not_cross_boundary(self):
         original = sample().form('internal', 7)
         data = FormData.new(original, linked={'student': '가상학생표식'}).updated(

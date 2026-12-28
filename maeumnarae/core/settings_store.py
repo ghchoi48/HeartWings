@@ -29,7 +29,7 @@ class SettingsStore:
             return {}
         data = json.loads(self.path.read_text(encoding='utf-8'))
         if not isinstance(data, dict):
-            raise ValueError('설정 파일은 JSON 객체여야 합니다.')
+            raise ValueError('설정 파일의 형식이 올바르지 않습니다.')
         return data
 
     def update(self, change):

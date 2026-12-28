@@ -11,6 +11,7 @@ from maeumnarae.repositories.journals.case_data_repo import insert, stamp
 from maeumnarae.repositories.journals.case_reference_repo import CaseReferenceRepository, report_items
 from maeumnarae.repositories.shared._support import check_page
 from maeumnarae.services.case_management.closing import summary_values
+from maeumnarae.services.case_management.report_roles import roles_for
 
 
 @dataclass(frozen=True)
@@ -42,7 +43,9 @@ class ClosingRepository(CaseReferenceRepository):
             items = []
             target = 'initial_concern' if kind == 'intake' else 'understanding'
             if report and isinstance(report.data, FormData):
+                by_id = {fid: role for role, fid in roles_for(report.data.definition).items()}
                 for key, label, text in report_items(report.data):
+                    key = by_id.get(key, key)
                     if kind == 'intake':
                         if key not in ('referral_route', 'referral_types', 'referral_other',
                                        'presenting_problem', 'statements', 'body'):

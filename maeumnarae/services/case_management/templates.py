@@ -2,6 +2,7 @@
 
 import json
 import re
+from copy import deepcopy
 from uuid import uuid4
 
 from pydantic import Field, ValidationError, model_validator
@@ -9,15 +10,15 @@ from pydantic import Field, ValidationError, model_validator
 from maeumnarae.core.case_models import CaseTemplateInput, decode_json
 from maeumnarae.core.models import InputModel
 from maeumnarae.core.report_forms import MAX_TEXT, Label, ReportForm, ReportKind, Sections
-from maeumnarae.services.case_management.closing import CLOSING
-from maeumnarae.services.case_management.formulation import FORMULATION
-from maeumnarae.services.case_management.intake import INTAKE
+from maeumnarae.services.case_management.intake import BASIC, INTAKE
+from maeumnarae.services.case_management.report_roles import BUILTINS, CATALOG, roles_for
 
-BUILTINS = {form.kind: form for form in (INTAKE, FORMULATION, CLOSING)}
 KINDS = {kind: form.name for kind, form in BUILTINS.items()}
-TYPES = dict(text='한 줄', multiline='여러 줄', rich_text='서식 있는 글', single='하나 선택', multiple='여러 개 선택',
-             checkbox='예 / 아니요', date='날짜', number='숫자', scale='척도', list='목록', table='표',
+TYPES = dict(text='단답형', multiline='장문형', rich_text='서식 있는 글', single='객관식 질문', multiple='체크박스',
+             checkbox='예 / 아니요', date='날짜', number='숫자', scale='선형 배율', list='목록', table='표',
              linked='학생 정보 자동 표시', hypotheses='상담 가설')
+FIXED_SECTIONS = {'intake': ('basic',), 'closing': ('basic', 'summary'), 'formulation': ()}
+FIXED_MESSAGE = '고정 섹션과 소속 항목은 변경하거나 이동할 수 없습니다.'
 MAX_BYTES = 256 * 1024
 FORMAT = 'maeumnarae.case-template'
 _UNSAFE = re.compile(r'[<>\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff]')
@@ -37,6 +38,18 @@ class BlankTemplate(InputModel):
     @model_validator(mode='after')
     def check_blank(self):
         fields = [f for section in self.sections for f in section.fields]
+        if self.kind != 'intake' and any(s.detailed for s in self.sections):
+            raise ValueError('상세 접수 설정은 접수 면접에서만 사용할 수 있습니다.')
+        for f in fields:
+            if not f.role:
+                continue
+            spec = CATALOG[self.kind].get(f.role)
+            if not spec or spec.type != f.type:
+                raise ValueError(f'‘{f.label}’의 항목 역할과 입력 형식을 확인하세요.')
+            if f.role == 'custom' and len(f.columns) != len(spec.columns):
+                raise ValueError('전후 비교표는 항목, 상담 전, 상담 후 열만 사용합니다.')
+            if not {c.id for c in spec.columns} <= {c.id for c in f.columns}:
+                raise ValueError(f'‘{f.label}’의 연동에 필요한 표 열을 모두 연결하세요.')
         if any(f.default is not None for f in fields):
             raise ValueError('입력값이 포함된 서식은 사용할 수 없습니다.')
         if sum(f.type == 'linked' for f in fields) > 1:
@@ -53,12 +66,23 @@ class BlankTemplate(InputModel):
         return self
 
     @classmethod
-    def from_form(cls, form: ReportForm, description=''):
+    def from_form(cls, form: ReportForm, description='', *, include_initial=False):
         # 사용자 입력과 연결되는 기본값도 복제·공유하지 않는다.
-        return cls(kind=form.kind, name=form.name, description=description, sections=[
-            dict(id=s.id, title=s.title, fields=[
-                f.model_dump(exclude={'default', 'order'}) for f in fields])
-            for s, fields in form.ordered()])
+        roles = {fid: role for role, fid in roles_for(form).items()}
+        sections = []
+        for section, fields in form.ordered():
+            items = []
+            for field in fields:
+                item = field.model_dump(exclude={'default', 'order'})
+                if field.id in roles:
+                    item['role'] = roles[field.id]
+                if include_initial and field.type == 'single' and field.default is not None:
+                    item['initial_choice'] = field.default
+                items.append(item)
+            sections.append(dict(id=section.id, title=section.title, description=section.description,
+                                 fields=items, show_when=section.show_when,
+                                 detailed=section.detailed or (form == INTAKE and section.id not in BASIC)))
+        return cls(kind=form.kind, name=form.name, description=description, sections=sections)
 
     def form(self, template_id='preview', version=1):
         return ReportForm(template_id=template_id, template_version=version, kind=self.kind,
@@ -135,9 +159,9 @@ def import_json(content: bytes) -> BlankTemplate:
     try:
         document = decode_json(content.decode('utf-8-sig'))
     except (ValueError, RecursionError):
-        raise TemplateError('중복된 키가 없는 UTF-8 JSON 파일을 선택하세요.') from None
+        raise TemplateError('서식 파일을 읽을 수 없습니다. 마음나래에서 서식을 다시 내보낸 후 가져오세요.') from None
     if not isinstance(document, dict) or document.get('format') != FORMAT:
-        raise TemplateError('마음나래 사례 서식 JSON 파일을 선택하세요.')
+        raise TemplateError('마음나래에서 내보낸 사례 보고서 서식 파일을 선택하세요.')
     if type(document.get('version')) is not int or document['version'] != 1:
         raise TemplateError('지원하지 않는 서식 버전입니다. 버전 1 파일을 선택하세요.')
     if set(document) != {'format', 'version', 'template'}:
@@ -177,22 +201,86 @@ class TemplateDraft:
         self.data = (template.model_dump(mode='json', exclude_defaults=True) if template else
                      dict(kind=kind, name='', sections=[new_section()]))
         self.sections = self.data['sections']
+        self._fixed = []
+
+    def pin_sections(self):
+        """편집과 가져오기에만 적용한다. 작성 당시의 보고서 정의는 변경하지 않는다."""
+        kind = self.data['kind']
+        keys = FIXED_SECTIONS[kind]
+        if not keys or self._fixed:
+            return
+        original = BlankTemplate.from_form(BUILTINS[kind])
+        pinned = [s.model_dump(mode='json', exclude_defaults=True) for s in original.sections if s.id in keys]
+        fixed_fields = {f['id']: f for section in pinned for f in section['fields']}
+        taken = set()
+        remaining = []
+        for section in self.sections:
+            extra = []
+            for field in section['fields']:
+                key = field.get('role')
+                if kind == 'intake' and field['type'] == 'linked':
+                    key = 'student_snapshot'
+                if not key and section['id'] in keys and field['id'] in fixed_fields:
+                    key = field['id']
+                if not key and kind == 'intake' and section['title'] == '기본 정보':
+                    key = next((k for k, spec in fixed_fields.items() if spec['label'] == field['label']), None)
+                spec = fixed_fields.get(key)
+                if spec and field['type'] == spec['type'] and key not in taken:
+                    taken.add(key)
+                    spec['id'] = field['id']
+                    continue
+                extra.append(field)
+            if extra or not section['fields']:
+                remaining.append(dict(section, fields=extra))
+
+        # 보존할 사용자 항목의 ID와 조건 참조를 변경하지 않는다.
+        for section in remaining:
+            if section['id'] in keys:
+                section['id'] = uuid4().hex
+            if any(section['title'] == fixed['title'] for fixed in pinned):
+                section['title'] += ' (추가 항목)'
+        field_ids = {f['id'] for s in remaining for f in s['fields']}
+        for section in pinned:
+            for field in section['fields']:
+                if field['id'] in field_ids:
+                    field['id'] = uuid4().hex
+                field_ids.add(field['id'])
+        self.sections[:] = pinned + remaining
+        self._fixed = deepcopy(pinned)
+
+    @property
+    def fixed_count(self):
+        return len(self._fixed)
+
+    def is_fixed(self, item):
+        return any(item is s or any(item is f for f in s['fields']) for s in self.sections[:self.fixed_count])
+
+    def check_fixed(self):
+        if self.sections[:self.fixed_count] != self._fixed:
+            raise TemplateError(FIXED_MESSAGE)
 
     def fields(self):
         return [f for s in self.sections for f in s['fields']]
 
     def validate(self):
+        self.check_fixed()
         return validate_template(self.data)
 
+    def items(self):
+        for section in self.sections:
+            yield section
+            yield from section['fields']
+
     def sources(self, target):
-        for field in self.fields():
+        for field in self.items():
             if field is target:
                 break
-            if field['type'] in ('single', 'multiple', 'checkbox'):
+            if field.get('type') in ('single', 'multiple', 'checkbox'):
                 yield field
 
     def check_order(self):
-        for field in self.fields():
+        self.check_fixed()
+        for field in self.items():
             rule = field.get('show_when')
             if rule and not any(f['id'] == rule['field_id'] for f in self.sources(field)):
                 raise TemplateError('표시 조건의 기준 항목을 먼저 배치하거나 연결된 조건을 해제하세요.')
@@ -218,4 +306,73 @@ class TemplateDraft:
 
     def referenced(self, field, option=None):
         return any(rule['field_id'] == field['id'] and (option is None or rule['equals'] == option['id'])
-                   for f in self.fields() if (rule := f.get('show_when')))
+                   for f in self.items() if (rule := f.get('show_when')))
+
+    def duplicate(self, item):
+        if self.is_fixed(item):
+            raise TemplateError(FIXED_MESSAGE)
+        count = len(item['fields']) if 'fields' in item else 1
+        if len(self.fields()) + count > 200 or ('fields' in item and len(self.sections) >= 200):
+            raise TemplateError('섹션과 항목은 각각 200개까지 추가할 수 있습니다.')
+        copy = deepcopy(item)
+        key = 'title' if 'fields' in item else 'label'
+        copy[key] = copy[key][:195] + ' (복사)'
+        copy['id'] = uuid4().hex
+        ids = {}
+        for field in copy.get('fields', [copy]):
+            if field['type'] == 'linked':
+                raise TemplateError('학생 정보 자동 표시 항목은 한 번만 사용할 수 있습니다.')
+            if field is not copy:
+                new_id = uuid4().hex
+                ids[field['id']] = new_id
+                field['id'] = new_id
+            field.pop('role', None)
+            if rule := field.get('show_when'):
+                rule['field_id'] = ids.get(rule['field_id'], rule['field_id'])
+        return copy
+
+    def set_slot(self, field, option, slot):
+        """선택지 역할을 바꿔도 기존 기본값과 표시 조건은 같은 선택지를 가리킨다."""
+        old = option['id']
+        new = slot or uuid4().hex
+        if field.get('initial_choice') == old:
+            field['initial_choice'] = new
+        for item in self.items():
+            rule = item.get('show_when')
+            if rule and rule['field_id'] == field['id'] and rule['equals'] == old:
+                rule['equals'] = new
+        option['id'] = new
+
+    def insert_section(self, section_id):
+        """기본 섹션을 새 ID로 가져오되 기존 선택 항목과 연결된 조건은 유지한다."""
+        if self.fixed_count and section_id in FIXED_SECTIONS[self.data['kind']]:
+            raise TemplateError(FIXED_MESSAGE)
+        form = BUILTINS[self.data['kind']]
+        blank = BlankTemplate.from_form(form, include_initial=True)
+        source = next(s for s in blank.sections if s.id == section_id)
+        section = source.model_dump(mode='json', exclude_defaults=True)
+        if len(self.sections) >= 200 or len(self.fields()) + len(section['fields']) > 200:
+            raise TemplateError('서식에 추가할 수 있는 항목 수를 초과합니다.')
+        existing = {f['role']: f['id'] for f in self.fields() if f.get('role')}
+        if any(f.get('role') in existing for f in section['fields']):
+            raise TemplateError('이미 연결한 역할이 있습니다. 기존 항목의 역할을 해제한 뒤 추가하세요.')
+        if any(f['type'] == 'linked' for f in section['fields']) and any(f['type'] == 'linked' for f in self.fields()):
+            raise TemplateError('학생 정보 자동 표시는 한 번만 사용할 수 있습니다.')
+        section['id'] = uuid4().hex
+        for field in section['fields']:
+            new_id = uuid4().hex
+            existing[field['id']] = new_id
+            field['id'] = new_id
+            if rule := field.get('show_when'):
+                if rule['field_id'] not in existing:
+                    raise TemplateError('먼저 상담 접근 섹션을 추가하세요.')
+                rule['field_id'] = existing[rule['field_id']]
+                source_field = next(f for f in self.fields() + section['fields'] if f['id'] == rule['field_id'])
+                if rule['equals'] not in {o['id'] for o in source_field['choices']}:
+                    raise TemplateError('상담 접근 항목에서 해당 접근 방식을 선택지에 연결하세요.')
+        if form.kind == 'formulation' and section['fields'][0].get('show_when'):
+            section['show_when'] = section['fields'][0]['show_when']
+            for field in section['fields']:
+                field.pop('show_when', None)
+        self.sections.append(section)
+        return section

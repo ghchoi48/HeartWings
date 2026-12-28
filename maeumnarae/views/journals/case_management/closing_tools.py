@@ -8,6 +8,7 @@ from maeumnarae.core.database import DatabaseError
 from maeumnarae.core.dates import KST
 from maeumnarae.repositories.journals.closing_repo import ClosingRepository
 from maeumnarae.services.case_management.closing import goal_rows
+from maeumnarae.services.case_management.report_roles import summary_targets
 from maeumnarae.views.journals.case_management.references import PAGE_SIZE, append_text
 
 
@@ -15,22 +16,29 @@ class ClosingTools:
     def __init__(self, dialog, view):
         self.dialog = dialog
         self.view = view
-        self.controls = view.controls
+        self.roles = view.roles
+        self.controls = {role: view.controls[fid] for role, fid in self.roles.items()}
         self.repo = ClosingRepository(dialog.cases.database, dialog.case) if dialog.case else None
         self.panels = {}
-        with view.actions['basic']:
-            ui.label('시작일은 첫 완료일, 종결일은 사례 종결일 또는 마지막 완료일입니다. 보고서에서 수정할 수 있습니다.').classes('text-sm')
-        with view.actions['summary']:
-            ui.label('현재 사례의 완료 일지만 합산합니다. 예약·취소는 제외하며 연결한 교사 자문과 검사는 별도로 표시합니다.').classes('text-sm')
-        if not self.repo:
+        if 'basic' in view.actions and ('started_on' in self.roles or 'closed_on' in self.roles):
+            with view.actions['basic']:
+                ui.label('시작일은 첫 완료일, 종결일은 사례 종결일 또는 마지막 완료일입니다. 보고서에서 수정할 수 있습니다.').classes('text-sm')
+        if 'summary' in view.actions:
             with view.actions['summary']:
-                ui.label('사례를 저장한 뒤 자료를 불러올 수 있습니다.')
+                ui.label('현재 사례의 완료 일지만 합산합니다. 예약·취소는 제외하며 연결한 교사 자문과 검사는 별도로 표시합니다.').classes('text-sm')
+        if not self.repo:
+            if view.actions:
+                with next(iter(view.actions.values())):
+                    ui.label('사례를 저장한 뒤 자료를 불러올 수 있습니다.')
             return
-        with view.actions['support_plan']:
-            ui.button('추수 상담 일정 등록·수정', icon='event_repeat', on_click=dialog.open_followups).props('outline dense')
+        if 'support_plan' in view.actions:
+            with view.actions['support_plan']:
+                ui.button('추수 상담 일정 등록·수정', icon='event_repeat', on_click=dialog.open_followups).props('outline dense')
         for key, title in [('summary', '진행 현황 다시 집계'), ('intake', '접수 면접에서 불러오기'),
                            ('formulation', '사례개념화에서 불러오기'), ('goals', '상담 목표와 평가 불러오기'),
                            ('assessment', '목표별 평가 불러오기')]:
+            if key not in view.actions:
+                continue
             with view.actions[key]:
                 with ui.row().classes('gap-2'):
                     ui.button(title, icon='sync' if key == 'summary' else 'library_add',
@@ -39,7 +47,8 @@ class ClosingTools:
                         ui.button('교사 자문 연결 관리', icon='link',
                                   on_click=lambda: self.load('consultations')).props('flat dense')
                 self.panels[key] = ui.column().classes('w-full gap-2')
-        self.panels['consultations'] = self.panels['summary']
+        if 'summary' in self.panels:
+            self.panels['consultations'] = self.panels['summary']
 
     def live(self):
         return (self.dialog.live() and self.dialog.body.content is self.view
@@ -106,8 +115,10 @@ class ClosingTools:
             excerpt = ui.textarea(value=text).props('outlined rows=4').classes('w-full')
             destination = None
             if kind == 'intake':
-                destination = ui.select({'referral': '상담 신청 경위', 'initial_concern': '초기 주호소'},
-                                        value=target, label='삽입 위치').props('outlined dense')
+                labels = {f.id: f.label for f in self.view.form.fields()}
+                options = {k: labels[self.roles[k]] for k in ('referral', 'initial_concern') if k in self.roles}
+                destination = ui.select(options, value=target if target in options else next(iter(options)),
+                                        label='삽입 위치').props('outlined dense')
             ui.button('문구 추가', on_click=lambda: self.append(
                 kind, item, destination.value if destination else target, excerpt)).props('flat')
 
@@ -129,12 +140,13 @@ class ClosingTools:
     def summary(self, values, message):
         message.text = '저장하거나 직접 입력한 값은 유지됩니다. 교체할 항목은 먼저 비워 주세요.'
         choices = {}
+        values = summary_targets(self.roles, values)
         for field in self.view.form.fields():
             key = field.id
             if key not in values:
                 continue
             value = values[key]
-            control = self.controls[key]
+            control = self.view.controls[key]
             if control.value == value or (value == '' and control.value is None):
                 continue
             allowed = self.can_fill(key)
@@ -155,20 +167,26 @@ class ClosingTools:
                 current = {}
             if not self.live() or message.is_deleted:
                 return
-            if any(current.get(k) != v for k, v in values.items() if k != 'as_of'):
+            current = summary_targets(self.roles, current)
+            if any(current.get(k) != v for k, v in values.items() if k != self.roles.get('as_of')):
                 message.text = '집계 대상이 변경되었거나 확인할 수 없습니다. 다시 집계해 주세요.'
                 return
-            for key, option in choices.items():
-                if option.value and self.can_fill(key):
-                    self.controls[key].value = values[key]
-                    self.dialog.automatic[key] = values[key]
+            changes = {k: values[k] for k, option in choices.items() if option.value and self.can_fill(k)}
+            try:
+                self.dialog.editor.data.updated({**self.view.changes(), **changes})
+            except ValueError:
+                message.text = '입력값이나 집계 자료가 서식의 허용 범위를 벗어납니다.'
+                return
+            for key, value in changes.items():
+                self.view.controls[key].value = value
+                self.dialog.automatic[key] = value
             self.panels['summary'].clear()
             self.dialog.refresh()
 
         ui.button('선택 항목 반영', on_click=apply).set_enabled(any(c.enabled for c in choices.values()))
 
     def can_fill(self, key):
-        current = self.controls[key].value
+        current = self.view.controls[key].value
         return current in ('', None) or current == self.dialog.automatic.get(key)
 
     async def link(self, item, message):
@@ -190,7 +208,7 @@ class ClosingTools:
             if not self.live() or message.is_deleted:
                 return
             plan, outcomes = goal_rows(history)
-            additions = {'outcomes': outcomes}
+            additions = {'outcomes': outcomes} if 'outcomes' in self.controls else {}
             if key == 'goals':
                 additions['plans'] = [plan]
             changes = self.view.changes()
@@ -198,7 +216,7 @@ class ClosingTools:
                 control = self.controls[name]
                 existing = control.value
                 additions[name] = [row for row in rows if row not in existing]
-                changes[name] = existing + additions[name]
+                changes[self.roles[name]] = existing + additions[name]
             self.dialog.editor.data.updated(changes)
             for name, rows in additions.items():
                 for row in rows:

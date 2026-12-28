@@ -89,7 +89,7 @@ class CounselingView:
             self.followup_button.set_enabled(enabled)
             self.case_pdf.set_enabled(enabled)
             self.relationships.set_enabled(enabled)
-        for button in (self.edit_case, self.intake_interview, self.closing_report):
+        for button in self.report_buttons:
             button.set_enabled(enabled)
 
     def __init__(self, students: StudentRepository, counseling: CounselingRepository,
@@ -183,21 +183,27 @@ class CounselingView:
                     self.logs.build()
                 with ui.card().classes('counseling-editor-card w-full min-w-0 rounded-2xl p-0 gap-0'):
                     with ui.row().classes('w-full items-center p-5'):
-                        ui.button('서식 관리', icon='tune', on_click=self.manage_templates).props('flat')
-                        self.intake_interview = ui.button('접수 면접', icon='assignment_ind',
-                                                        on_click=lambda: self.open_case_editor(self.selected_case, 'intake_html')).props('outline')
-                        self.intake_interview.disable()
-                        self.edit_case = ui.button('사례 개념화 보고서', icon='description',
-                                                   on_click=lambda: self.open_case_editor(self.selected_case)).props('outline')
-                        self.edit_case.disable()
+                        self.report_menu = ui.dropdown_button('사례 보고서', icon='description', auto_close=True).props('outline')
+                        self.report_buttons = []
+                        with self.report_menu, ui.column().classes('gap-0 items-stretch w-max'):
+                            for label, icon, field in (
+                                ('접수 면접', 'assignment_ind', 'intake_html'),
+                                ('사례 개념화 보고서', 'description', 'report_html'),
+                                ('종결 보고서', 'task_alt', 'closing_html'),
+                            ):
+                                button = ui.button(
+                                    label, icon=icon,
+                                    on_click=lambda field=field: self.open_case_editor(self.selected_case, field),
+                                ).props('flat align=left no-wrap')
+                                button.disable()
+                                self.report_buttons.append(button)
+                            ui.separator()
+                            ui.button('서식 관리', icon='tune', on_click=self.manage_templates).props('flat align=left no-wrap')
                         self.relationships = ui.button('생태도', icon='hub',
                                                        on_click=lambda: self.open_case_tool(RelationshipDialog)).props('outline')
                         self.relationships.disable()
                         self.goal_button = ui.button('상담 목표', icon='flag', on_click=self.open_goals).props('outline')
                         self.goal_button.disable()
-                        self.closing_report = ui.button('종결 보고서', icon='task_alt',
-                                                      on_click=lambda: self.open_case_editor(self.selected_case, 'closing_html')).props('outline')
-                        self.closing_report.disable()
                         self.followup_button = ui.button('추수 상담', icon='event_repeat',
                                                          on_click=self.open_followups).props('outline')
                         self.followup_button.disable()
