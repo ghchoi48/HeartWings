@@ -5,10 +5,9 @@ from datetime import datetime
 from io import BytesIO
 
 from reportlab.lib import colors
-from reportlab.lib.enums import TA_CENTER
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm
-from reportlab.platypus import BaseDocTemplate, Flowable, Frame, PageBreak, PageTemplate, Paragraph, Spacer
+from reportlab.platypus import BaseDocTemplate, Flowable, Frame, PageBreak, PageTemplate, Paragraph
 
 from maeumnarae.core.dates import KST
 from maeumnarae.core.relationship_maps import TITLES
@@ -95,14 +94,6 @@ def _graph(text, bounds):
     return result
 
 
-def _approval():
-    labels = [paragraph(x, alignment=TA_CENTER, **LABEL) for x in ('담당', '검토', '결재')]
-    grid = table([labels, [Spacer(1, 30) for _ in labels]], [32*mm]*3)
-    grid.hAlign = 'RIGHT'
-    grid.keepWithNext = True
-    return grid
-
-
 def build_case_pdf(snapshot: CaseSnapshot, *, cancelled=None) -> bytes:
     options = snapshot.request
     if not snapshot.documents:
@@ -173,8 +164,6 @@ def build_case_pdf(snapshot: CaseSnapshot, *, cancelled=None) -> bytes:
     story = [_heading(title, 20)]
     if snapshot.description:
         story.append(paragraph(mask(snapshot.description), textColor=GRAY, keepWithNext=True))
-    if options.approval:
-        story.append(_approval())
     for index, document in enumerate(snapshot.documents):
         if index and options.page_breaks:
             story.append(PageBreak())

@@ -1,7 +1,7 @@
 """캘린더의 간단한 입력을 기존 예약 일지로 저장한다."""
 from html import escape
 
-from maeumnarae.core.models import CounselingInput, ConsultationInput, GroupLogInput
+from maeumnarae.core.models import CounselingInput, ConsultationInput, GroupLogInput, format_enrollment
 from maeumnarae.repositories.journals.case_repo import CaseRepository
 from maeumnarae.repositories.journals.counseling_repo import CounselingRepository
 from maeumnarae.repositories.journals.consultation_repo import ConsultationRepository
@@ -55,8 +55,10 @@ def save_reservation(database, *, kind, owner_id, case_id=None, title, starts_at
 def reservation_options(database):
     """본문 없이 선택에 필요한 라벨만 읽으며 목록 개수를 제한하지 않는다."""
     with database.session() as connection:
-        students = {row['id']: f"{row['name']} · {str(row['grade']) + '학년 ' + row['classroom'] + '반' if row['status'] == '재학' else row['status']} · 번호 {row['student_number'] or '미입력'} (#{row['id']})"
-                    for row in connection.execute('SELECT id, name, grade, classroom, student_number, status FROM students ORDER BY grade, classroom, name, id')}
+        students = {}
+        for row in connection.execute('SELECT id, name, grade, classroom, student_number, status FROM students ORDER BY grade, classroom, name, id'):
+            enrollment = format_enrollment(row['grade'], row['classroom'], row['student_number'], row['status'])
+            students[row['id']] = f"{row['name']} · {enrollment} (#{row['id']})"
         teachers = {row['id']: f"{row['name']} · {row['responsibilities'] or '담당 업무 미입력'} (#{row['id']})"
                     for row in connection.execute('SELECT id, name, responsibilities FROM teachers ORDER BY name, id')}
         groups = {row['id']: f"{row['name']} (#{row['id']})"

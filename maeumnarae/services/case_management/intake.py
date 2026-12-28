@@ -2,6 +2,7 @@
 
 from collections import Counter
 
+from maeumnarae.core.models import format_enrollment
 from maeumnarae.core.report_forms import FormData, ReportForm
 
 TEMPLATE = 'school.intake'
@@ -10,11 +11,8 @@ ANSWERS = dict(absent='없음', present='있음', unknown='미확인', declined=
 
 
 def student_summary(student):
-    parts = [student.name, f'{student.school_year}학년도']
-    for label, value in [('학년', student.grade), ('반', student.classroom), ('번호', student.student_number)]:
-        if value:
-            parts.append(f'{label} {value}')
-    return ' · '.join(parts)
+    enrollment = format_enrollment(student.grade, student.classroom, student.student_number, student.status)
+    return ' · '.join(filter(None, (student.name, f'{student.school_year}학년도', enrollment)))
 
 
 def family_rows(student, existing=()):

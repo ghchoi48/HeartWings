@@ -4,7 +4,7 @@ import json
 
 from maeumnarae.core.database import Database, NotFoundError
 from maeumnarae.core.models import (
-    GroupCounseling, GroupCounselingInput, GroupCounselingSummary, GroupLog, GroupLogInput,
+    GroupCounseling, GroupCounselingInput, GroupCounselingSummary, GroupLog, GroupLogInput, format_enrollment,
 )
 from maeumnarae.repositories.journals.attachment_repo import insert_attachments
 from maeumnarae.repositories.shared._support import check_page, input_values, now_text
@@ -36,20 +36,21 @@ class GroupCounselingRepository:
             if row['school_year'] is None:
                 label = f'{school_year}학년도 학적 미등록'
             else:
-                enrollment = (f"{row['grade']}학년 {row['classroom']}반"
-                              if row['status'] == '재학' else row['status'])
-                label = f"{school_year}학년도 {enrollment} · 번호 {row['student_number'] or '미입력'}"
+                enrollment = format_enrollment(row['grade'], row['classroom'], row['student_number'], row['status'])
+                label = f'{school_year}학년도 · {enrollment}'
             options[row['id']] = f"{row['name']} · {label}"
         return options
 
     @staticmethod
     def _group(connection, row) -> GroupCounseling:
-        members = connection.execute('''SELECT s.id, s.name, s.grade, s.classroom, s.student_number
+        members = connection.execute('''SELECT s.id, s.name, s.grade, s.classroom, s.student_number, s.status
             FROM group_counseling_members m JOIN students s ON s.id=m.student_id
             WHERE m.group_id=? ORDER BY s.grade, s.classroom, s.name, s.id''', (row['id'],)).fetchall()
         return GroupCounseling.model_validate(dict(row) | dict(
             student_ids=[m['id'] for m in members],
-            participant_labels=[f"{m['name']} · {m['grade']}학년 {m['classroom']}반 · 번호 {m['student_number'] or '미입력'}" for m in members]))
+            participant_labels=[
+                f"{m['name']} · {format_enrollment(m['grade'], m['classroom'], m['student_number'], m['status'])}"
+                for m in members]))
 
     def list_summaries(self, *, limit: int = 100, offset: int = 0) -> list[GroupCounselingSummary]:
         check_page(limit, offset)

@@ -168,7 +168,9 @@ class CounselingView:
                             self.add_case.disable()
                     with ui.row().classes('w-full items-center justify-between gap-1'):
                         self.case_filter = ui.toggle(FILTERS, value='all', on_change=self.filter_cases).props('dense no-caps')
-                        self.state_button = ui.button('상태 변경', icon='sync_alt', on_click=self.change_state).props('flat dense')
+                        self.state_button = ui.button('상태 변경', icon='sync_alt', on_click=self.open_state_menu).props('flat dense')
+                        with self.state_button:
+                            self.state_menu = ui.menu().props('no-parent-event anchor="bottom right" self="top right"')
                         self.state_button.disable()
                     self.case_select = ui.select({}, label='상담 사례', on_change=self.change_case).props('outlined').classes('w-full')
                     self.case_select.add_slot('option', OPTION)
@@ -371,15 +373,17 @@ class CounselingView:
         self.case_select.set_options({key: case_label(c) for key, c in self.case_options.items()}, value=current.id)
         self.case_message.text = f'{len(self.case_options)}개 사례 · 사례를 선택해 상담 일지를 확인하세요.'
 
-    async def change_state(self):
+    def open_state_menu(self):
         case = self.selected_case
         if not case or self.report_open or self.editor_saving:
             return
+        choose_state(self.state_menu, case, self.change_state)
+
+    async def change_state(self, case: CaseSummary, status: str):
+        if self.selected_case != case or self.report_open or self.editor_saving or status == case.status:
+            return
         self.report_open = True
         try:
-            status = await choose_state(case)
-            if not status or self.selected_case != case:
-                return
             repo = CaseDataRepository(self.cases.database, case)
             await run.io_bound(repo.save_state, transition(case, status), revision=case.revision)
         except DatabaseError as error:

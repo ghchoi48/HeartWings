@@ -54,7 +54,7 @@ class CasePrintDialog:
                     self.options = {key: ui.checkbox(label, value=getattr(defaults, key)).props('dense')
                                     for key, label in dict(skip_empty='미작성 항목 제외', mask_personal='개인정보 가림',
                                         mask_name='학생 이름 가림', school='학교명 표시', counselor='상담자 표시',
-                                        approval='결재란 표시', page_numbers='페이지 번호', print_date='출력일 표시',
+                                        page_numbers='페이지 번호', print_date='출력일 표시',
                                         page_breaks='문서별 새 페이지', include_diagram='사례개념화 도식 포함',
                                         include_genogram='가계도 포함', include_ecomap='생태도 포함').items()}
                 self.diagram_note = ui.label(

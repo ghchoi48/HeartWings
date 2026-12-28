@@ -25,7 +25,12 @@ body.body--dark .case-writer [role=alert] { color:#fca5a5; }
     z-index:2; background:var(--app-surface,white); }
 .case-writer .writer-paper .report-single-body textarea { min-height: max(12rem,calc(100dvh - 24rem)); }
 .case-writer .writer-paper .report-multiline textarea { font-size:1rem; line-height:1.75; }
-.case-writer .report-section { padding-block:1rem; border-bottom:1px solid var(--line); }
+.case-writer .report-section { padding:1rem; border-bottom:1px solid var(--line); }
+.case-writer .writer-paper .nicegui-html > section { display:flow-root; padding:0 1rem 1rem; }
+.case-writer :nth-child(even of .report-section:not(.hidden)),
+.case-writer .writer-paper .nicegui-html > section:nth-of-type(even) {
+    background-color:color-mix(in srgb,var(--app-primary-accent,var(--q-primary)) 6%,transparent);
+}
 .case-writer .outline-pane .q-btn, .case-writer .reference-pane .q-btn { text-align:left; }
 .case-writer .nicegui-html :is(h1,h2,h3) { line-height:1.4; font-weight:600; margin:1em 0 .4em; }
 .case-writer .nicegui-html h1 { font-size:1.5rem; }

@@ -36,7 +36,7 @@ class CasePrintRepository(CaseReportRepository):
 
         with self._session() as con:
             check()
-            info = con.execute("""SELECT c.title,s.name,s.school_year,s.grade,s.classroom,s.student_number,
+            info = con.execute("""SELECT c.title,s.name,s.school_year,s.grade,s.classroom,s.student_number,s.status,
                                    p.school_name,p.counselor_name
                 FROM counseling_cases c JOIN students s ON s.id=c.student_id JOIN school_settings p ON p.id=1
                 WHERE c.id=? AND c.student_id=?""", (self.case_id, self.student_id)).fetchone()

@@ -93,6 +93,14 @@ def is_grade_applicable(status: object) -> bool:
     return status not in STATUSES_WITHOUT_GRADE
 
 
+def format_enrollment(grade, classroom, student_number, status=None) -> str:
+    if status and status != '재학':
+        return status
+    fields = ((grade, '학년'), (classroom, '반'), (student_number, '번'))
+    return ' · '.join(f'{str(value).removesuffix(unit)}{unit}' for value, unit in fields
+                      if value is not None and value != '')
+
+
 class EnrollmentState(InputModel):
     status: Literal['재학', '전학', '자퇴', '조기졸업', '졸업'] = '재학'
 
@@ -105,9 +113,7 @@ class EnrollmentState(InputModel):
 
     @property
     def enrollment_label(self):
-        if self.status != '재학':
-            return self.status
-        return f'{self.grade}학년 {self.classroom}반'
+        return format_enrollment(self.grade, self.classroom, self.student_number, self.status)
 
     @model_validator(mode='after')
     def validate_enrollment_state(self):

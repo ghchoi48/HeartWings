@@ -147,12 +147,7 @@ class ReportDialog:
             name = NAMES[self.kind]
             self.heading = ui.label(name if self.case else f'새 상담 사례 · {name}').classes(
                 'pywebview-drag-region select-none text-xl font-bold')
-            student_parts = [self.student.name]
-            if self.student.grade:
-                student_parts.append(f'{self.student.grade}학년')
-            if self.student.classroom:
-                student_parts.append(self.student.classroom.removesuffix('반') + '반')
-            ui.label('·'.join(student_parts)).classes(
+            ui.label(f'{self.student.name} · {self.student.enrollment_label}').classes(
                 'pywebview-drag-region select-none shrink-0 max-w-full break-all text-slate-600')
             self.title = ui.input('사례명', value=self.initial_title).props('outlined dense maxlength=200').classes(
                 'flex-1 min-w-40')

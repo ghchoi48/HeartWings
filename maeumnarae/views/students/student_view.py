@@ -136,14 +136,14 @@ class StudentView:
                                 delete_button(self.students.database, 'student', lambda: student, self.load_students,
                                               blocked=lambda: self.editor_open, icon_only=True)
                                 ui.button('학생 정보 수정', icon='edit', on_click=lambda: self.open_editor(student)).props('outline')
-                        ui.label(f'{student.school_year}학년도 · {student.enrollment_label} · 번호 {student.student_number or "미입력"}').classes('text-slate-500')
+                        ui.label(f'{student.school_year}학년도 · {student.enrollment_label}').classes('text-slate-500')
                         with ui.expansion('학년도별 학적·연계 이력', icon='history').classes('w-full rounded-lg bg-slate-50'):
                             for enrollment in enrollments:
                                 with ui.column().classes('w-full gap-1 border-b border-slate-100 py-2'):
                                     with ui.row().classes('w-full items-center flex-nowrap gap-2'):
                                         with ui.row().classes('flex-1 min-w-0 items-center flex-nowrap gap-2 whitespace-nowrap overflow-x-auto'):
                                             ui.label(f'{enrollment.school_year}학년도').classes('font-semibold')
-                                            ui.label(f'{enrollment.enrollment_label} · 번호 {enrollment.student_number or "미입력"}').classes('text-sm text-slate-500')
+                                            ui.label(enrollment.enrollment_label).classes('text-sm text-slate-500')
                                         delete = ui.button(icon='delete_outline',
                                             on_click=lambda year=enrollment.school_year: self.delete_enrollment(student.id, year)).props(
                                                 f'flat round color=negative aria-label="{enrollment.school_year}학년도 학적 이력 삭제"')

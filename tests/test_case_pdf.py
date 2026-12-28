@@ -81,7 +81,7 @@ class CasePDFTests(DatabaseTest):
         data = FormData.new(FORMULATION).updated(dict(
             approach='five_p', protective='한' * 5200 + '끝표식', perpetuating='짧은표식'))
         self.reports.save(CaseReportInput.from_form(data))
-        pages = self.pages(target='formulation', include_diagram=True, approval=True)
+        pages = self.pages(target='formulation', include_diagram=True)
         self.assertGreater(len(pages), 4)
         self.assertIn('짧은표식', pages[0])
         text = ''.join(pages)
@@ -179,9 +179,10 @@ class CasePDFTests(DatabaseTest):
         data = FormData.new(INTAKE, linked={'student_snapshot': '이전이름 · 학적표식'}).updated(
             {'counselor': '저장상담자', 'presenting_problem': '가상학생가의 고민'})
         self.reports.save(CaseReportInput.from_form(data))
-        opts = dict(school=True, counselor=True, approval=True, sections=('student', 'intake'))
+        opts = dict(school=True, counselor=True, sections=('student', 'intake'))
         full = ''.join(self.pages(**opts))
-        for word in ('가상중학교', '다음작성자', '저장상담자', '학적표식', '가상학생가', '출력일', '1 쪽', '결재'):
+        self.assertNotIn('결재', full)
+        for word in ('가상중학교', '다음작성자', '저장상담자', '학적표식', '가상학생가', '출력일', '1 쪽'):
             self.assertIn(word, full)
         masked = ''.join(self.pages(**opts, mask_personal=True, page_numbers=False, print_date=False))
         for word in ('가상중학교', '다음작성자', '저장상담자', '학적표식', '가상학생가', '동명', '출력일', '1 쪽', '학년도'):

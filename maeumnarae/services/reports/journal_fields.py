@@ -2,6 +2,7 @@
 from datetime import datetime, timedelta
 
 from maeumnarae.core.dates import KST
+from maeumnarae.core.models import format_enrollment
 from maeumnarae.services.reports.journal_print_models import KINDS, PrintRecord, PrintSnapshot
 
 COMMON = ('일지종류', '제목', '일시', '날짜', '시작시간', '종료시간', '소요시간', '작성자', '본문')
@@ -37,12 +38,7 @@ def individual_time(record):
 
 
 def enrollment_text(record):
-    if record.enrollment_status and record.enrollment_status != '재학':
-        return record.enrollment_status
-    return ' '.join(v for v in (
-        f'{record.grade}학년' if record.grade is not None else '',
-        f'{record.classroom}반' if record.classroom else '',
-        f'{record.student_number}번' if record.student_number else '') if v)
+    return format_enrollment(record.grade, record.classroom, record.student_number, record.enrollment_status)
 
 
 def field_values(record):

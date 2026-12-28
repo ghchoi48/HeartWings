@@ -10,17 +10,28 @@ FILTERS = {'all': '전체', 'active': '진행 중', 'closed': '종결'}
 
 # 사용자 입력은 Vue의 텍스트 보간으로만 표시한다.
 SELECTED = r"""
-  <div class="column full-width">
-    <div class="row items-center q-gutter-x-sm">
-      <q-badge outline>{{ props.opt.label.split('\n')[1] }}</q-badge>
-      <strong class="col ellipsis">{{ props.opt.label.split('\n')[0] }}
+  <div class="row full-width content-start overflow-hidden"
+       style="gap: .5rem; height: 1.5rem; min-width: 0; font-size: 1rem; line-height: 1.5rem">
+    <div class="row no-wrap items-center" style="flex: 1 1 auto; min-width: 0; gap: .5rem">
+      <q-chip dense size=".875rem"
+              :class="({
+                '접수': 'bg-blue-1 text-blue-10',
+                '진행 중': 'bg-green-1 text-green-10',
+                '일시 중단': 'bg-yellow-2 text-brown-9'
+              })[props.opt.label.split('\n')[1]] || 'bg-grey-3 text-grey-9'"
+              class="col-auto q-ma-none" style="height: 1.5rem">
+        {{ props.opt.label.split('\n')[1] }}
+      </q-chip>
+      <strong class="ellipsis" style="font-weight: 600">{{ props.opt.label.split('\n')[0] }}
         <q-tooltip>{{ props.opt.label.split('\n')[0] }}</q-tooltip>
       </strong>
     </div>
-    <div class="text-caption">{{ props.opt.label.split('\n')[2] }}</div>
+    <div class="text-slate-500 col-auto" style="white-space: nowrap; font-size: .875rem">
+      {{ props.opt.label.split('\n')[2] }}
+    </div>
   </div>
 """
-OPTION = '<q-item v-bind="props.itemProps"><q-item-section>' + SELECTED + '</q-item-section></q-item>'
+OPTION = '<q-item v-bind="props.itemProps" style="padding: 1rem"><q-item-section>' + SELECTED + '</q-item-section></q-item>'
 
 
 def case_label(case: CaseSummary) -> str:
@@ -38,20 +49,19 @@ def transition(case: CaseSummary, status: str) -> CaseStateInput:
                           closed_on=today if status == 'closed' else case.closed_on if status == 'follow_up' else None)
 
 
-async def choose_state(case: CaseSummary):
-    with ui.dialog() as dialog, ui.card().classes('p-6 w-96 max-w-full'):
-        ui.label('사례 상태 변경').classes('text-lg font-bold')
-        ui.label(case.title).classes('break-all')
-        ui.label(f'현재 {STATES.get(case.status, "미지정")} · 남은 예약 {case.scheduled_count}건')
+def choose_state(menu: ui.menu, case: CaseSummary, on_change):
+    async def apply():
+        menu.close()
+        await on_change(case, choice.value)
+
+    menu.clear()
+    with menu, ui.column().classes('p-4 w-80 max-w-full gap-3'):
+        choice = ui.select(STATES, value=case.status, label='변경할 상태').props('outlined dense').classes('w-full')
         ui.label('상태를 바꿔도 예약과 일지, 보고서는 그대로 유지됩니다.').classes('text-sm')
         if case.status == 'closed':
             ui.label('상담을 재개하려면 진행 중을 선택하세요.')
-        choice = ui.select(STATES, value=case.status, label='변경할 상태').props('outlined').classes('w-full')
-        with ui.row().classes('w-full justify-end'):
-            ui.button('취소', on_click=lambda: dialog.submit(None)).props('flat')
-            ui.button('변경', on_click=lambda: dialog.submit(choice.value)).bind_enabled_from(
+        with ui.row().classes('w-full justify-end gap-2'):
+            ui.button('취소', on_click=menu.close).props('flat')
+            ui.button('변경', on_click=apply).bind_enabled_from(
                 choice, 'value', lambda value: value in STATES and value != case.status)
-    try:
-        return await dialog
-    finally:
-        dialog.delete()
+    menu.open()

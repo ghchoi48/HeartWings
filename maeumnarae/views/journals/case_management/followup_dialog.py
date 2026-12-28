@@ -106,7 +106,7 @@ class FollowupDialog:
         finally:
             self.busy = False
         if self.live():
-            ui.notify('추수 상담을 삭제했습니다.', type='positive', position='top', timeout=1600)
+            ui.notify('추수 상담을 삭제했습니다.', type='positive', timeout=1600)
             await self.load()
 
     async def edit(self, original=None):
@@ -236,5 +236,5 @@ class FollowupDialog:
                 self.body.props(remove='inert')
                 self.save_button.enable()
         if self.live():
-            ui.notify('추수 상담을 저장했습니다.', type='positive', position='top', timeout=1600)
+            ui.notify('추수 상담을 저장했습니다.', type='positive', timeout=1600)
             await self.load()

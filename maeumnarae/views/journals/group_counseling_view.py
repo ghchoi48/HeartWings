@@ -202,7 +202,7 @@ class GroupCounselingView:
                 while True:
                     students = await run.io_bound(self.students.list, limit=1000, offset=offset)
                     student_options.update({
-                        student.id: f'{student.name} · {student.enrollment_label} · 번호 {student.student_number or "미입력"}'
+                        student.id: f'{student.name} · {student.enrollment_label}'
                         for student in students
                         if student.status == '재학' or (group and student.id in group.student_ids)
                     })

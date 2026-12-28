@@ -29,7 +29,6 @@ class CasePrintRequest:
     mask_name: bool = False
     school: bool = False
     counselor: bool = False
-    approval: bool = False
     page_numbers: bool = True
     print_date: bool = True
     page_breaks: bool = False

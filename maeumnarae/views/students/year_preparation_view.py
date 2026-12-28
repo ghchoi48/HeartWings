@@ -7,7 +7,7 @@ from maeumnarae.core.dates import current_school_year
 from maeumnarae.views.shared.search_fields import search_input, search_select
 
 from maeumnarae.core.database import DatabaseError
-from maeumnarae.core.models import ENROLLMENT_STATUSES
+from maeumnarae.core.models import ENROLLMENT_STATUSES, format_enrollment
 from maeumnarae.core.secure_upload import SecureUpload
 from maeumnarae.repositories.students.year_preparation_repo import YearPreparationRepository
 from maeumnarae.services.students.roster_import import COLUMNS, MAX_FILE_BYTES, TITLES, XLSX_MIME, import_template
@@ -170,9 +170,8 @@ class YearPreparationView:
         name = f"{value.get('name', '')} / " if include_name else ''
         if self.kind == 'teachers':
             return f"{name}{value.get('contact', '')} / {value.get('extension', '')} / {value.get('responsibilities', '')}"
-        grade = f"{value['grade']}학년" if value.get('grade') is not None else '학년 없음'
-        classroom = f" {value['classroom']}반" if value.get('classroom') else ''
-        return f"{name}{value.get('school_year', '')}년 {grade}{classroom} / {value.get('student_number') or '번호 없음'} / {value.get('status', '')} / 생년월일 {value.get('birth_date') or '미입력'}"
+        enrollment = format_enrollment(value.get('grade'), value.get('classroom'), value.get('student_number'))
+        return f"{name}{value.get('school_year', '')}년 {enrollment or '학년 없음'} / {value.get('status', '')} / 생년월일 {value.get('birth_date') or '미입력'}"
 
     def _set_review(self, draft, entries):
         self.draft = draft
