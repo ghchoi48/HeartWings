@@ -3,7 +3,7 @@
 from nicegui import ui
 
 from maeumnarae.core.program_info import (
-    AUTHOR, GITHUB_URL, PROGRAM_NAME, PROGRAM_VERSION, privacy_policy_html, program_license,
+    AUTHOR, GITHUB_URL, PROGRAM_NAME, PROGRAM_VERSION, WEBSITE_URL, privacy_policy_html, program_license,
     third_party_notice_list, third_party_notice_text, third_party_source,
 )
 from maeumnarae.views.settings.update_history import show_update_history
@@ -64,7 +64,7 @@ def build_about() -> None:
             _build_program_info()
         with settings_card('개인정보 처리방침', 'privacy_tip',
                            '상담 자료 보관, 외부 서비스 연동과 개인정보 문의 방법을 확인하세요.', collapsible=True):
-            ui.link('홈페이지에서 최신 방침 보기', 'https://xn--910bu6k7xbp1x.kr/privacy/', new_tab=True)
+            ui.link('홈페이지에서 최신 방침 보기', f'{WEBSITE_URL}/privacy/', new_tab=True)
             ui.html(privacy_policy_html()).classes(
                 'w-full max-w-3xl text-base leading-relaxed text-slate-700 break-words '
                 '[&_h2]:text-lg [&_h2]:font-bold [&_h2]:mt-6 [&_p]:mt-3 [&_a]:underline'

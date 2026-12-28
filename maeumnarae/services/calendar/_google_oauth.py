@@ -1,7 +1,8 @@
 """데스크톱 승인과 Google 인증 전용 통신. DB와 캘린더 자료에는 접근하지 않는다."""
 
 import asyncio
-from base64 import urlsafe_b64encode
+from base64 import b64encode, urlsafe_b64encode
+from functools import lru_cache
 from hashlib import sha256
 from http.client import parse_headers
 from io import BytesIO
@@ -12,8 +13,10 @@ from urllib.parse import parse_qs, urlencode
 import webbrowser
 
 import httpx
+from PIL import Image
 from pydantic import SecretBytes, SecretStr
 
+from maeumnarae.core.paths import RESOURCE_ROOT
 from maeumnarae.services.system.tls import ssl_context
 
 # 인증 서비스만 단독으로 불러와도 services.system.http와 같은 로그 정책을 적용한다.
@@ -75,8 +78,45 @@ def _callback(raw, host, state):
     return SecretStr(code) if _value(code) else None
 
 
+@lru_cache(maxsize=1)
+def _logo_html():
+    try:
+        with Image.open(RESOURCE_ROOT / 'icons' / 'logo.png') as logo:
+            logo.thumbnail((192, 192), Image.Resampling.LANCZOS)
+            buffer = BytesIO()
+            logo.save(buffer, format='PNG')
+    except OSError:
+        return ''
+    data = b64encode(buffer.getvalue()).decode('ascii')
+    return f'<img src="data:image/png;base64,{data}" width="96" height="96" alt="마음나래">'
+
+
+def _callback_page(value, logo):
+    if isinstance(value, SecretStr):
+        title = 'Google 계정 인증이 완료되었습니다'
+        guide = '이 탭을 닫고 마음나래 앱에서 연결 결과를 확인해 주세요.'
+    else:
+        title = str(value) if isinstance(value, GoogleAuthError) else '연결 요청을 확인할 수 없습니다.'
+        guide = '이 탭을 닫고 마음나래 앱에서 다시 시도해 주세요.'
+    return f"""<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title} | 마음나래</title>
+<style>
+body {{ margin:0; min-height:100vh; display:grid; place-items:center; background:#f6fafc;
+        font-family:Pretendard,"Apple SD Gothic Neo","Malgun Gothic",sans-serif; }}
+main {{ padding:24px; text-align:center; word-break:keep-all; text-wrap:balance; }}
+h1 {{ margin:24px 0 12px; font-size:clamp(22px,4vw,30px); letter-spacing:-.04em; color:#193951; }}
+p {{ margin:0; line-height:1.7; color:#455f70; }}
+</style>
+<main>{logo}<h1>{title}</h1><p>{guide}</p></main>
+</html>"""
+
+
 async def authorize(client_id, check):
     """한 번만 응답하는 IPv4 루프백. 브라우저가 보낸 URL이나 오류를 기록하지 않는다."""
+    logo = await asyncio.to_thread(_logo_html)
     state = secrets.token_urlsafe(32)
     verifier = secrets.token_urlsafe(64)
     challenge = urlsafe_b64encode(sha256(verifier.encode()).digest()).rstrip(b'=').decode()
@@ -95,10 +135,11 @@ async def authorize(client_id, check):
                 if valid:
                     result.set_result(value)
                 status = '200 OK' if valid else '400 Bad Request'
-                body = '마음나래에서 연결 결과를 확인해 주세요.' if valid else '연결 요청을 확인할 수 없습니다.'
+                body = _callback_page(value if valid else None, logo)
                 writer.write((f'HTTP/1.1 {status}\r\nConnection: close\r\nCache-Control: no-store\r\n'
-                              "Content-Security-Policy: default-src 'none'\r\nReferrer-Policy: no-referrer\r\n"
-                              f'Content-Type: text/plain; charset=utf-8\r\n\r\n{body}').encode())
+                              "Content-Security-Policy: default-src 'none'; img-src data:; style-src 'unsafe-inline'\r\n"
+                              "Referrer-Policy: no-referrer\r\n"
+                              f'Content-Type: text/html; charset=utf-8\r\n\r\n{body}').encode())
                 await writer.drain()
         except Exception:
             # 불완전한 요청이나 브라우저의 사전 연결도 시도 자체를 끝내지 않는다.

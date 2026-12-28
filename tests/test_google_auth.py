@@ -111,6 +111,11 @@ class AuthTests(DatabaseTest, IsolatedAsyncioTestCase):
         self.assertNotIn('code_verifier', query)
         self.responses.extend([response(), httpx.Response(200, json={'sub': 'private-sub', 'email': 'ignored'})])
         reply = await callback(query)
+        self.assertIn('Content-Type: text/html; charset=utf-8', reply)
+        self.assertIn('<html lang="ko">', reply)
+        self.assertIn('src="data:image/png;base64,', reply)
+        self.assertIn('Google 계정 인증이 완료되었습니다', reply)
+        self.assertIn('마음나래 앱에서 연결 결과를 확인', reply)
         self.assertNotIn('private-', reply)
         self.assertNotIn(query['state'], reply)
         account = await task
@@ -162,9 +167,14 @@ class AuthTests(DatabaseTest, IsolatedAsyncioTestCase):
                         dict(params={'code': 'x', 'state': b['state']}),
                         dict(params=[('code', 'x'), ('state', a['state']), ('state', a['state'])]),
                         dict(params={'code': 'x', 'state': a['state'], 'error': 'access_denied'})):
-            self.assertIn('400 Bad Request', await callback(a, **invalid))
+            reply = await callback(a, **invalid)
+            self.assertIn('400 Bad Request', reply)
+            self.assertIn('연결 요청을 확인할 수 없습니다', reply)
+            self.assertNotIn('인증이 완료', reply)
         self.assertFalse(self.requests)
-        await callback(b, params=dict(error='access_denied', state=b['state']))
+        reply = await callback(b, params=dict(error='access_denied', state=b['state']))
+        self.assertIn('연결을 취소했습니다', reply)
+        self.assertNotIn('인증이 완료', reply)
         with self.assertRaisesRegex(GoogleAuthError, '취소'):
             await second
         self.responses.extend([response(), httpx.Response(200, json={'sub': 'a'})])

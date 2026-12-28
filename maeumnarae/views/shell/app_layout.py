@@ -5,6 +5,7 @@ from collections.abc import Awaitable, Callable
 
 from maeumnarae.core.dates import KST, today_kst
 from maeumnarae.core.database import DatabaseError
+from maeumnarae.core.program_info import WEBSITE_URL
 from maeumnarae.repositories.journals.counseling_repo import CounselingRepository
 from maeumnarae.repositories.students.student_repo import StudentRepository
 from maeumnarae.views.home.home_view import HomeView
@@ -95,7 +96,7 @@ class AppLayout:
                 if page == 'settings':
                     ui.space().classes('min-h-4')
                     with ui.button(icon='help_outline').props(
-                        'flat align=left href=https://xn--910bu6k7xbp1x.kr/wiki/ '
+                        f'flat align=left href={WEBSITE_URL}/wiki/ '
                         'target=_blank rel=noopener aria-label="도움말"'
                     ).classes('w-full rounded-lg'):
                         ui.label('도움말').classes('sidebar-label')
