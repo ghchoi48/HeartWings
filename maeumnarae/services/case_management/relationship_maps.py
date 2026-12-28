@@ -44,7 +44,7 @@ def connection(link):
 
 
 def display_copy(data, *, mask_personal, hide_name=False):
-    """가린 화면과 PDF에 공통으로 쓰는 사본. 메모와 출처 번호는 출력하지 않는다."""
+    """PDF 출력용 사본. 메모와 출처 번호는 출력하지 않는다."""
     nodes = []
     for node in data.nodes:
         changes = dict(memo='', source=None)

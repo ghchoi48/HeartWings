@@ -753,7 +753,7 @@ class CounselingView:
                     fields['private_note_html'] = rich_text_editor(
                         value=clean_html(initial.get('private_note_html', '')),
                         placeholder='비밀 메모를 입력하세요.',
-                    ).classes('w-full').props("""min-height=320px :toolbar='[["bold", "italic", "underline", "strike"], ["unordered", "ordered"], ["indent", "outdent"], ["link"], ["left", "center", "right"], ["undo", "redo"]]'""")
+                    ).classes('w-full app-primary-soft').props("""min-height=320px :toolbar='[["bold", "italic", "underline", "strike"], ["unordered", "ordered"], ["indent", "outdent"], ["link"], ["left", "center", "right"], ["undo", "redo"]]'""")
             fields['follow_up'] = ui.textarea('후속 조치', value=initial['follow_up']).props('outlined rows=2 maxlength=20000').classes('w-full')
             self.journal_goals = JournalGoals(self.counseling.database, self.selected_case, entry)
             message = ui.label().classes('text-sm text-red-700')

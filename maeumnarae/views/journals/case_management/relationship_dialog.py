@@ -11,7 +11,7 @@ from maeumnarae.core.relationship_maps import (
 )
 from maeumnarae.repositories.journals.diagram_repo import DiagramRepository, StudentGenogramRepository
 from maeumnarae.services.case_management.relationship_maps import (
-    LEGENDS, PORTS, MapEditor, connection, details, display_copy, joined, names, overlaps, positions, snap,
+    LEGENDS, PORTS, MapEditor, connection, details, joined, names, overlaps, positions, snap,
 )
 from maeumnarae.views.journals.case_management.formulation_diagram import mount_viewport, zoom_controls
 from maeumnarae.views.journals.case_management.relationship_canvas import canvas, svg
@@ -43,7 +43,7 @@ class RelationshipDialog:
             self.kind = 'ecomap'
             self.repo = DiagramRepository(database, owner)
         self.active = active
-        self.busy = self.masked = False
+        self.busy = False
         self.editor = self.popup = None
         self.dialog = ui.dialog().props('persistent')
         with self.dialog, ui.card().classes('formulation-map relationship-map') as self.card:
@@ -57,10 +57,9 @@ class RelationshipDialog:
             self.card.on('vnodeBeforeUnmount', js_handler='({el}) => window.removeEventListener("beforeunload",el.leave)')
             with ui.row().classes('map-bar'):
                 ui.label(TITLES[self.kind]).classes('text-lg font-bold')
-                self.title = ui.label(owner.name if self.student else owner.title).classes('grow min-w-0 max-w-52 truncate')
+                ui.label(owner.name if self.student else owner.title).classes('grow min-w-0 max-w-52 truncate')
                 ui.space()
                 self.state = ui.label().classes('text-sm').props('role=status')
-                self.privacy = ui.button('개인정보 가림', icon='visibility_off', on_click=self.toggle_mask).props('flat dense')
                 self.save_button = ui.button('도식 저장', icon='save', on_click=self.save)
                 ui.button('닫기', on_click=self.close, color=None).props('flat')
             with ui.row().classes('map-bar') as self.tools:
@@ -80,7 +79,7 @@ class RelationshipDialog:
             self.listing.set_visibility(False)
             with ui.row().classes('map-bar'):
                 self.toggle = ui.button('글 목록', icon='list', on_click=self.toggle_list).props('flat dense')
-                self.hint = ui.label().classes('grow text-sm')
+                self.hint = ui.label('빈 곳 더블클릭으로 추가 · 점을 끌어 연결 · 클릭하여 편집 · 드래그로 이동').classes('grow text-sm')
                 with ui.row().classes('items-center gap-1') as self.zoom:
                     zoom_controls()
             self.legend = ui.label().classes('map-legend px-4 py-2 w-full')
@@ -100,9 +99,8 @@ class RelationshipDialog:
     def dirty(self):
         return self.editor and self.editor.data != self.editor.saved
 
-    def ready(self, *, viewing=False):
-        return (self.live() and not self.busy and self.popup is None and self.editor is not None
-                and (viewing or not self.masked))
+    def ready(self):
+        return self.live() and not self.busy and self.popup is None and self.editor is not None
 
     async def discard(self):
         if not self.dirty:
@@ -157,23 +155,8 @@ class RelationshipDialog:
             if self.live():
                 self.card.props(remove='inert')
 
-    def toggle_mask(self):
-        if self.ready(viewing=True):
-            self.masked = not self.masked
-            self.refresh()
-
     def refresh(self):
-        data = display_copy(self.editor.data, mask_personal=True) if self.masked else self.editor.data
-        self.title.set_visibility(not self.masked)
-        self.tools.set_visibility(not self.masked)
-        self.save_button.set_visibility(not self.masked)
-        self.privacy.text = '가림 해제' if self.masked else '개인정보 가림'
-        self.privacy.set_icon('visibility' if self.masked else 'visibility_off')
-        self.view.props.set_bool('data-masked', self.masked)
-        self.card.props.set_bool('data-masked', self.masked)
-        self.tree.props.set_bool('inert', self.masked)
-        self.hint.text = ('가림 보기에서는 편집할 수 없습니다.' if self.masked else
-                          '빈 곳 더블클릭으로 추가 · 점을 끌어 연결 · 클릭하여 편집 · 드래그로 이동')
+        data = self.editor.data
         family = isinstance(data, Genogram)
         self.add.text = '구성원 추가' if family else '자원 추가'
         self.center_button.set_visibility(not family)
@@ -191,7 +174,7 @@ class RelationshipDialog:
             self.render_list(data)
 
     def toggle_list(self):
-        if not self.ready(viewing=True):
+        if not self.ready():
             return
         show = not self.listing.visible
         self.listing.set_visibility(show)
@@ -214,16 +197,14 @@ class RelationshipDialog:
                         ui.label(details(node))
                         if node.memo:
                             ui.label(node.memo)
-                    if not self.masked:
-                        ui.button('편집', on_click=lambda n=node: self.node(n)).props('flat dense')
+                    ui.button('편집', on_click=lambda n=node: self.node(n)).props('flat dense')
             ui.separator()
             ui.label(f'관계 {len(data.links)}').classes('font-bold')
             for edge in data.links:
                 with ui.row().classes('w-full items-center flex-nowrap'):
                     ui.label(joined('시작 ' + labels[edge.start], '끝 ' + labels[edge.end],
                                     connection(edge))).classes('grow min-w-0')
-                    if not self.masked:
-                        ui.button('편집', on_click=lambda e=edge: self.link(e)).props('flat dense')
+                    ui.button('편집', on_click=lambda e=edge: self.link(e)).props('flat dense')
 
     def history(self, forward):
         if self.ready():

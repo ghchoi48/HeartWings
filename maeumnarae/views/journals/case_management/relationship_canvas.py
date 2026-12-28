@@ -24,8 +24,6 @@ body.body--dark .formulation-map.relationship-map { --conflict:#ff9985; --plain:
 .relationship-map .map-tree svg {display:block; overflow:visible}
 .relationship-map svg text {fill:var(--ink); font-size:14px; text-anchor:middle}
 .relationship-map svg .caption {font-weight:700; font-size:16px}
-.q-dialog:has(.relationship-map[data-masked]) .q-dialog__backdrop {background:#101b2c;opacity:1}
-.relationship-map .map-window[data-masked] svg {pointer-events:none}
 .relationship-map svg .pin {cursor:move}
 .relationship-map svg [role=button] {cursor:pointer}
 .relationship-map svg [role=button]:is(:focus-visible,:hover) .map-outline {stroke:var(--accent);stroke-width:3}
@@ -39,7 +37,6 @@ body.body--dark .formulation-map.relationship-map { --conflict:#ff9985; --plain:
 .relationship-map svg .port-hit:hover + .port {stroke:var(--accent);fill:var(--paper)}
 .relationship-map svg .drop-target .map-outline {stroke:var(--accent);stroke-width:3;fill:var(--canvas)}
 .relationship-map svg .pending-link {pointer-events:none;stroke:var(--accent);stroke-width:2.5;stroke-dasharray:7 4}
-.relationship-map .map-window[data-masked] .port {display:none}
 .relationship-map svg .relation text {fill:currentColor; font-size:13px; font-weight:700}
 .relationship-map .map-legend {font-size:13px;line-height:1.7;white-space:pre-wrap;border-top:1px solid var(--rule)}
 .relationship-map .map-list {flex:1;min-height:170px;overflow:auto;overflow-wrap:anywhere}
@@ -253,7 +250,7 @@ UP = '''e => {
 }'''
 DOUBLE = '''e => {
     const view=e.currentTarget;
-    if (view.ignoreDouble || view.hasAttribute('data-masked') || e.button!==0 ||
+    if (view.ignoreDouble || e.button!==0 ||
         document.elementFromPoint(e.clientX,e.clientY)?.closest('[data-key]')) return;
     const svg=view.querySelector('.map-tree svg');
     if (!svg) return;

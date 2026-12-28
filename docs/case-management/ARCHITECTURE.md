@@ -186,7 +186,7 @@
 
 [편집기](../../maeumnarae/views/journals/case_management/relationship_dialog.py)는 학생 관리에서 학생별 가계도를 열고, 접수 면접과 사례개념화의 작성 화면 및 상담 사례 화면에서 사례별 생태도를 연다. [편집과 배치](../../maeumnarae/services/case_management/relationship_maps.py)는 가계도 구성원을 등록 순서대로 한 줄에 최대 네 명씩 배치하고 생태도 자원은 중심 주위에 배치한다. 수동 위치는 저장하고 자동 배치로 해제한다. 최대 50회분의 실행 취소와 배율은 현재 창에서 해당 도식을 보는 동안만 유지한다. 보고서의 임시저장과 별도로 도식 저장을 누른다. 창을 닫거나 다른 도식으로 전환할 때 미저장 변경의 폐기를 확인한다. 전역 검색·AI 자료·외부 파일에 도식을 추가하지 않는다.
 
-[화면](../../maeumnarae/views/journals/case_management/relationship_canvas.py)은 13-A의 확대·축소·전체보기와 테마를 재사용한다. SVG의 기호와 연결선은 고정 도형이며 사용자 문구를 이스케이프한다. 긴 이름과 관계 문구는 글 목록에서 확인한다. 화면 가림을 켜면 사례명과 자유 입력을 숨기고 읽기 전용으로 전환한다. 개별 기호, 세대와 관계 구조는 남는다.
+[화면](../../maeumnarae/views/journals/case_management/relationship_canvas.py)은 13-A의 확대·축소·전체보기와 테마를 재사용한다. SVG의 기호와 연결선은 고정 도형이며 사용자 문구를 이스케이프한다. 긴 이름과 관계 문구는 글 목록에서 확인한다.
 
 ### 상담 목표와 평가
 
