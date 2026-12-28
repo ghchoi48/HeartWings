@@ -38,6 +38,5 @@ class Appointment(InputModel):
 
 class PlanDetails(InputModel):
     plan: str = Field(default='', max_length=20000)
-    reminder: bool = False
     notes: str = Field(default='', max_length=20000)
     result: str = Field(default='', max_length=20000)

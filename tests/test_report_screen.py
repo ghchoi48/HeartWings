@@ -1048,12 +1048,11 @@ class ScreenTests(DatabaseTest):
                        return_value=date(2028, 1, 31)):
                 view.quick('1m')
                 self.assertEqual(view.day.value, '2028-02-29')
-            view.reminder.value = True
             view.notes.value = '비고'
             await view.save()
             await view.save()
             item, = view.repo.plans()
-            self.assertTrue(item.record.reminder)
+            self.assertEqual(item.record.planned_on, date(2028, 2, 29))
             await view.edit(item)
             self.assertEqual(view.notes.value, '비고')
             view.status.value = 'postponed'
@@ -1330,7 +1329,7 @@ class ScreenTests(DatabaseTest):
         async def check():
             screen = FollowupDialog(self.db, self.case, lambda: True)
             target = Appointment(starts_at=datetime(2029, 1, 1, tzinfo=timezone.utc), duration_minutes=45)
-            item = screen.repo.save(PlanDetails(plan='확인', reminder=True), target, request_key=uuid4())
+            item = screen.repo.save(PlanDetails(plan='확인'), target, request_key=uuid4())
             await screen.load()
             confirm = 'maeumnarae.views.journals.case_management.followup_dialog.confirm_discard'
             with patch(confirm, new=AsyncMock(return_value=False)):

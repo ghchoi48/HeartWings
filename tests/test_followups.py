@@ -1,6 +1,5 @@
-"""STEP 9. 기존 개인상담과 사용자 일정, 추수 예약, 알림, 복원 회귀 검사."""
+"""STEP 9. 기존 개인상담과 사용자 일정, 추수 예약, 복원 회귀 검사."""
 
-import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from unittest.mock import patch
@@ -24,9 +23,7 @@ from maeumnarae.services.calendar.calendar_reservations import save_reservation
 from maeumnarae.services.calendar.fullcalendar_events import calendar_event
 from maeumnarae.services.case_management.followups import Appointment, PlanDetails, quick_date
 from maeumnarae.services.data_management import backup_files, independent_backup
-from maeumnarae.views.shell.followup_reminders import FollowupReminders
 from tests.test_case_management import DatabaseTest, PASSWORD, seed, snapshot
-from tests.test_report_screen import immediate
 
 
 START = datetime(2028, 2, 29, 23, 30, tzinfo=KST)
@@ -44,7 +41,7 @@ class FollowupTests(DatabaseTest):
         self.journals = CounselingRepository(self.db)
         self.calendar = CalendarRepository(self.db)
         self.local = next(c.id for c in self.calendar.list() if c.source == 'counseling')
-        self.details = PlanDetails(plan='민감확인', reminder=True, notes='비고표식', result='결과표식')
+        self.details = PlanDetails(plan='민감확인', notes='비고표식', result='결과표식')
 
     def save(self, original=None, *, start=START, status='scheduled', key=None, details=None):
         target = Appointment(starts_at=start, duration_minutes=45, method='전화상담', status=status)
@@ -100,7 +97,6 @@ class FollowupTests(DatabaseTest):
             self.journals.update(event.id, stale, expected=stale)
         current, = self.repo.plans()
         self.assertEqual((current.record.planned_on, current.journal.duration_minutes), (start.date(), 30))
-        self.assertEqual(self.home.followup_reminders(start.date()), {plan.record.id})
         journal = self.journals.get(event.id)
         self.journals.update(event.id, journal.model_copy(update=dict(status='completed', content_markdown='기존 본문')))
         done, = self.repo.plans()
@@ -167,33 +163,6 @@ class FollowupTests(DatabaseTest):
         for field in ('민감확인', '결과표식', '비고표식'):
             self.assertNotIn(field, str(self.home.pending_followups()))
             self.assertNotIn(field, str(self.calendar.events(DAY, DAY, [self.local])))
-
-    def test_due_dates_reminders_once_and_lock(self):
-        async def check():
-            monitor = FollowupReminders(self.home, lambda: True)
-            with patch('nicegui.ui.notify') as notify, patch('nicegui.run.io_bound', immediate), \
-                    patch('maeumnarae.views.shell.followup_reminders.today_kst', return_value=DAY):
-                self.save(start=START - timedelta(days=1), status='postponed')
-                self.save(start=START + timedelta(minutes=30))
-                self.save(details=PlanDetails(reminder=False))
-                cancelled = self.save()
-                self.save(cancelled, status='cancelled')
-                self.save(status='completed')
-                await monitor.check()
-                notify.assert_not_called()
-                due = self.save(start=START.replace(hour=0, minute=0))
-                self.assertEqual(self.home.followup_reminders(DAY), {due.record.id})
-                await monitor.check()
-                await monitor.check()
-                self.save(due)
-                await monitor.check()
-                self.assertEqual(notify.call_count, 1)
-                self.assertEqual(notify.call_args.args, ('오늘 확인할 일정이 있습니다. 캘린더를 확인하세요.',))
-                self.save()
-                self.db.lock()
-                await monitor.check()
-                self.assertEqual(notify.call_count, 1)
-        asyncio.run(check())
 
     def test_existing_custom_calendar_and_regular_reservations(self):
         personal = self.calendar.create(CalendarInput(name='개인 일정'))

@@ -90,7 +90,7 @@ class FollowupDialog:
         self.busy = True
         self.message.text = ''
         try:
-            message = f'{moment} 추수 상담의 계획, 비고, 결과와 알림을 삭제할까요?'
+            message = f'{moment} 추수 상담의 계획, 비고, 결과를 삭제할까요?'
             if item.journal:
                 message += ' 연결된 상담 일지와 일정은 유지됩니다.'
             if not await confirm_discard(message, title='추수 상담 삭제', confirm_text='삭제', cancel_text='취소'):
@@ -170,9 +170,6 @@ class FollowupDialog:
                 self.status = field(ui.select(STATUSES, label='추수 상담 상태',
                                               value=self.original.status if journal else 'scheduled'))
         self.plan = field(ui.textarea('확인할 내용', value=record.plan if record else '')).props('rows=2 maxlength=20000')
-        self.reminder = ui.checkbox('예정일에 앱에서 알림 받기', value=bool(record and record.reminder))
-        ui.label('앱 잠금이 풀려 있을 때만 안내합니다. 외부 캘린더와 잠금화면에는 전송하지 않습니다.').classes(
-            'text-xs text-slate-500')
         self.notes = field(ui.textarea('비고', value=record.notes if record else '')).props('rows=2 maxlength=20000')
         self.result = field(ui.textarea('추수 상담 결과', value=record.result if record else '')).props('rows=3 maxlength=20000')
         self.link.on_value_change(self.update_link)
@@ -187,7 +184,7 @@ class FollowupDialog:
 
     def snapshot(self):
         return tuple(c.value for c in (self.link, self.day, self.clock, self.duration, self.method,
-                                       self.status, self.plan, self.reminder, self.notes, self.result))
+                                       self.status, self.plan, self.notes, self.result))
 
     async def back(self):
         if self.busy or not self.live():
@@ -208,7 +205,7 @@ class FollowupDialog:
         self.body.props('inert')
         self.save_button.disable()
         try:
-            details = PlanDetails(plan=self.plan.value or '', reminder=self.reminder.value,
+            details = PlanDetails(plan=self.plan.value or '',
                                   notes=self.notes.value or '', result=self.result.value or '')
             if self.link.value:
                 target = self.options[self.link.value]

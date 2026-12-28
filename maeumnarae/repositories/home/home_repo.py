@@ -3,7 +3,7 @@
 import json
 from copy import deepcopy
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, timezone
 
 from maeumnarae.core.database import Database, DatabaseError, NotFoundError
 from maeumnarae.core.dates import KST
@@ -229,14 +229,6 @@ class HomeRepository:
                 f.postponed""" + _PENDING + ' ORDER BY j.starts_at,j.id')
             return [PendingFollowup(key, datetime.fromisoformat(start).astimezone(KST), name, bool(postponed))
                     for key, start, name, postponed in rows]
-
-    def followup_reminders(self, day: date):
-        """알림에는 중복 확인용 계획 번호만 전달한다."""
-        start = datetime.combine(day, time.min, KST)
-        with self.database.session() as con:
-            return {row[0] for row in con.execute('SELECT f.id' + _PENDING +
-                    ' AND f.reminder=1 AND j.starts_at>=? AND j.starts_at<?',
-                    (utc_text(start), utc_text(start + timedelta(days=1))))}
 
     def scheduled_journals(self, *, now: datetime | None = None) -> list[ScheduledJournal]:
         """현재 시각까지 시작한 예약 일지를 오래된 순으로 조회한다."""

@@ -318,7 +318,7 @@ class Followup(FollowupInput, CaseStamp):
     id: Positive
     request_key: str | None = Field(default=None, pattern=r'^[a-f0-9]{32}$')
     method: str = Field(default='', max_length=100)
-    reminder: bool = False
+    reminder: bool = False  # 기존 DB와 백업을 읽기 위한 필드
     postponed: bool = False
     notes: str = Field(default='', max_length=20000)
     result: str = Field(default='', max_length=20000)
