@@ -67,10 +67,12 @@ zsh -f scripts/google-trial.zsh
 - [Google OAuth 정책](https://developers.google.com/identity/protocols/oauth2/policies)에 맞춰 개발·시험과 운영 프로젝트를 분리한다. Windows와 macOS에 사용할 Desktop app 등록을 각각 관리하고 환경별로 승인한 ID와 배포 대상을 기록한다. 공개 저장소, Actions 로그나 설치 파일에 내려받은 OAuth JSON을 넣지 않는다.
 - Windows 태그 빌드는 GitHub Actions 저장소 변수 `GOOGLE_CLIENT_ID_WINDOWS`와 Secret `GOOGLE_CLIENT_SECRET_WINDOWS`를 사용한다. 설치 폴더에서 두 값을 읽을 수 있다. 웹 앱용 Secret이나 JSON 전체를 등록하지 않는다.
 - Windows 시작 메뉴와 macOS Finder에서 시험한다. 개발용 ID나 사용자 인증값을 배포용으로 돌려쓰지 않는다.
-- [Desktop 앱 지침](https://developers.google.com/identity/protocols/oauth2/native-app)의 PKCE와 시스템 브라우저 방식으로 승인, 첫 코드 교환, 앱 재시작 후 갱신, 권한 취소와 재승인을 각각 확인한다. 설정이 잘못됐거나 비밀값 없는 교환·갱신을 등록 프로젝트에서 거부하면 배포를 중단한다. 모의 성공은 실제 승인을 대신할 수 없다.
+- [Desktop 앱 지침](https://developers.google.com/identity/protocols/oauth2/native-app)의 PKCE와 시스템 브라우저 방식으로 승인, 첫 코드 교환, 앱 재시작 후 갱신, 권한 취소와 재승인을 각각 확인한다. 실제 설치본의 설정으로 교환이나 갱신이 실패하면 배포를 중단한다. 모의 성공은 실제 승인을 대신할 수 없다.
 - 시험할 때도 앞의 예시처럼 별도 경로를 사용한다. 처음 만든 DB에는 합성 자료만 넣고 실제 업무용 DB와 섞지 않는다.
 
 ## 4. 공개 배포 전 확인
+
+[영문 심사 안내](OAUTH_REVIEW_GUIDE.md)의 실행 명령을 운영 프로젝트에 연결된 심사용 설치본으로 확인한다. 일반 실행에서는 새 연결 버튼이 숨겨진다. 심사자에게 인증 설정 파일이나 계정 비밀번호를 전달하지 않는다. [제출 전 확인과 회신 초안](RELEASE_CHECKLIST.md#oauth-심사-제출)을 참고한다.
 
 [OAuth 정책](https://developers.google.com/identity/protocols/oauth2/policies)과 [브랜드 검증](https://developers.google.com/identity/protocols/oauth2/production-readiness/brand-verification)을 확인한다. 공개 홈페이지와 개인정보처리방침을 준비하고 승인 도메인 소유권을 확인한다. Google에서 읽고 쓰는 자료, 저장 위치와 보관 기간, 연결 해제·삭제 방법, 지원 연락처를 실제 동작과 일치시킨다. 안내 페이지에서 인증 응답을 받지 않는다.
 
@@ -83,4 +85,4 @@ zsh -f scripts/google-trial.zsh
 - **사용자 인증 만료** 시에는 같은 계정으로 다시 연결한다. 다른 계정을 선택하면 기존 연결은 유지된다. 이 DB에서 해제하면 그 계정의 인증값·선택·캐시가 지워지며 Google 일정은 삭제되지 않는다.
 - **사용자 토큰 유출 또는 전체 권한 철회** 시에는 [Google 계정의 연결 관리](https://myaccount.google.com/connections)에서 앱 접근을 취소한다. [Google의 권한 철회 범위](https://developers.google.com/identity/protocols/oauth2/native-app#tokenrevoke)는 같은 계정과 프로젝트의 다른 클라이언트에도 미친다. 영향을 안내하고 별도 동의를 받은 경우에만 서비스에서 철회를 요청한다. 로컬 해제 뒤 네트워크 오류가 나면 Google 계정에서 직접 확인한다.
 - **Client ID 교체** 시에는 새 Desktop app을 만들고 시험·검증 후 실행 환경의 ID를 교체한다. 계획된 전환이면 기존 ID에서 먼저 연결을 해제한다. 다른 ID의 저장값은 조회·갱신에 사용되지 않는다. 새 ID로 계정별 재승인 후 캘린더를 다시 선택한다. 사용자 토큰을 복사하지 않는다. 전환을 확인한 뒤 기존 클라이언트를 폐기한다.
-- **콘솔에서 발급된 비밀값 노출** 시에는 [Google 클라이언트 관리](https://support.google.com/cloud/answer/15549257?hl=en)의 교체 절차를 따른다. 해당 클라이언트에서 새 비밀값을 만들고 사용처 전환 여부를 확인한 후 이전 값을 비활성화·삭제한다. 교체한 비밀값도 배포본에 넣지 않는다. 사용자 권한 철회는 별도로 처리한다.
+- **콘솔에서 발급된 비밀값 노출** 시에는 [Google 클라이언트 관리](https://support.google.com/cloud/answer/15549257?hl=en)의 교체 절차를 따른다. 해당 클라이언트에서 새 비밀값을 만들고 사용처 전환 여부를 확인한 후 이전 값을 비활성화·삭제한다. Desktop app에서 교체한 값이 필요하면 해당 플랫폼의 빌드 설정을 갱신하고 새 설치본으로 재검증한다. 사용자 권한 철회는 별도로 처리한다.

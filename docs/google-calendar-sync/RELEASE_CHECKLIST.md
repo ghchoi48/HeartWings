@@ -1,6 +1,34 @@
 # 구글 캘린더 공개 배포 전 확인 목록
 
-**2026-12-26 · 공개 배포 보류**. 체크한 항목은 이번 macOS arm64 개발 환경의 결과다. 미확인 항목은 출시할 버전과 각 대상 운영체제에서 다시 검사한다. [시험 결과와 재현 방법](TEST_PLAN.md#9단계-통합-검증) · [계정 설정](GOOGLE_SETUP.md) · [사용 안내](USER_GUIDE.md)
+**2026-12-29 · 공개 배포 보류**. 체크한 항목은 이번 macOS arm64 개발 환경의 결과다. 미확인 항목은 출시할 버전과 각 대상 운영체제에서 다시 검사한다. [시험 결과와 재현 방법](TEST_PLAN.md#9단계-통합-검증) · [계정 설정](GOOGLE_SETUP.md) · [사용 안내](USER_GUIDE.md)
+
+## OAuth 심사 제출
+
+- [x] 2026-12-29 [홈페이지](https://xn--910bu6k7xbp1x.kr/)와 [기존 방침](https://xn--910bu6k7xbp1x.kr/privacy/)이 로그인 없이 HTTPS 200으로 열리고 홈페이지에 방침 링크가 있음을 확인했다.
+- [ ] 개정 방침 게시일과 시행일을 맞추고 공개 페이지에서 변경 이력, Google 데이터 처리 항목과 이전 조항을 확인한다.
+- [ ] Search Console에서 도메인 소유권을 확인한다. Cloud Console에서 프로젝트, 승인 도메인, 홈페이지·방침 주소, 앱 이름·로고, 지원·개발자 이메일, Desktop app ID와 아래 세 권한을 대조한다.
+- [ ] [Windows 수동 검사](../../.github/workflows/google-calendar-tests.yml)를 Actions에서 실행한다. 인증 파일 없이 로컬 콜백과 모의 API를 사용한다. 평문 검사 실패 시 파일명과 잠금 원인을 확인하고 검사에서 제외하지 않는다.
+- [ ] [영문 안내](OAUTH_REVIEW_GUIDE.md) 순서로 설치본을 시험한다. 실제 브라우저 승인과 앱 복귀, 웹과의 양방향 대조, 재시작, 철회와 재연결 결과를 [검증 기록](TEST_PLAN.md)에 남긴다.
+- [ ] 영상에 앱 이름, 클라이언트 ID, 영어 동의 화면, 목록 선택, 조회·생성·수정·삭제, 타인 소유 공유 캘린더 편집, 연결 해제 후 원본 유지를 담는다. 영어 자막을 넣고 비밀번호·복구 키·토큰·인증 코드·실제 학생 정보가 보이지 않는지 확인한다.
+- [ ] 필요한 콘솔 수정 후 로그인하지 않은 창에서 영상과 설치본, 영문 안내 링크를 확인한다. 아래 대괄호를 실제 결과로 바꾸고 심사 요청 원본 메일에 회신한다. 이미 승인되었다면 최신 안내를 따른다.
+
+### 회신 초안
+
+> Hello Google OAuth Verification Team,
+>
+> We have completed the self-check for 마음나래 (project heartwings-518912). [Describe the changes made to the app, public policy and submission, or confirm why no changes were needed.]
+>
+> Review build and version — [link and version]
+>
+> Launch instructions and scope justification — [review guide link]
+>
+> Demonstration — [video link]
+>
+> Privacy policy — https://xn--910bu6k7xbp1x.kr/privacy/#google
+>
+> Please launch the desktop app with `--show-google-connect` to display the connection button. The integration syncs only calendars selected by the user. It does not send Google Calendar data to our servers or to AI providers, or use it for model training.
+>
+> Please continue the verification review. Thank you.
 
 ## Google Cloud와 실제 계정
 
@@ -8,8 +36,8 @@
 
 - [ ] 개발·시험·운영 프로젝트를 분리하고 각 대상 환경의 Desktop app 클라이언트, Calendar API, 시험 사용자와 학교 관리자 허용 여부를 확인한다.
 - [ ] 동의 화면의 브랜드·지원 주소·도메인·개인정보처리방침·삭제 방법을 확인한다. 요청 범위는 `openid`, `calendar.calendarlist.readonly`, `calendar.events` 세 가지다. 범위별 사용 이유와 합성 자료 시연을 준비하고 필요한 검증 승인과 프로덕션 게시 상태를 각각 확인한다.
-- [ ] 데스크톱 번들에 운영용 공개 ID만 포함하고 개발용 환경 변수가 무시되는지 확인한다. Windows 시작 메뉴과 macOS Finder 실행을 따로 검증한다. 설정 누락 시 오프라인·주소 구독만 정상 제공되는지 확인한다.
-- [ ] **전용 계정만** 사용한다. 기본 브라우저 승인·거절·취소·포트 회수, 비밀값 없는 교환과 갱신, 재시작·만료·철회·재연결과 다른 계정 선택 거부를 양쪽 설치본에서 확인한다.
+- [ ] 데스크톱 번들에 해당 플랫폼의 운영용 Desktop app ID와 필요한 경우 같은 ID의 Desktop app Secret을 포함하고 개발용 환경 변수가 무시되는지 확인한다. Windows 시작 메뉴와 macOS Finder 실행을 따로 검증한다. 설정 누락 시 오프라인·주소 구독만 정상 제공되는지 확인한다.
+- [ ] **전용 계정만** 사용한다. 기본 브라우저 승인·거절·취소·포트 회수, 설치본 설정을 사용한 코드 교환과 갱신, 재시작·만료·철회·재연결과 다른 계정 선택 거부를 양쪽 설치본에서 확인한다.
 - [ ] 두 시험 계정에서 동일한 공유 캘린더와 이름이 같은 다른 캘린더를 선택한다. 미선택·숨김·읽기 전용·권한 강등, 연결 해제 후 원본 유지와 캐시 격리를 확인한다.
 - [ ] 일반·종일 일정의 양쪽 생성·수정·삭제를 대조한다. 반복 원본·개별 이동과 취소·이후 분할·전체, 지역 시간 변경과 여름 시간 경계, 초대·알림·동시 수정·결과 유실을 웹과 대조한다. 테스트 도중 원본을 바꾸는 작업은 합성 캘린더 안에서만 한다.
 

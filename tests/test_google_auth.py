@@ -141,9 +141,11 @@ class AuthTests(DatabaseTest, IsolatedAsyncioTestCase):
         self.assertNotIn('private-', repr((account, await self.service.access_token(account))))
         # Windows에서 열린 DB 파일의 읽기 잠금을 해제한 뒤 검사한다.
         self.db.lock()
+        self.assertTrue(self.db.path.is_file())
         for path in self.root.rglob('*'):
             if path.is_file():
-                self.assertNotIn(b'private-', path.read_bytes())
+                with self.subTest(file=path.relative_to(self.root)):
+                    self.assertFalse(b'private-' in path.read_bytes(), '인증 정보가 평문으로 남았습니다.')
         self.assertEqual(len(self.requests), 2)
 
     async def test_callback_server_without_close_clients(self):
@@ -307,8 +309,15 @@ class AuthTests(DatabaseTest, IsolatedAsyncioTestCase):
         self.responses.extend([response(), httpx.Response(200, json={'sub': 'private-sub'}), response()])
         await callback(query)
         account = await task
-        await service.access_token(account, rejected=await service.access_token(account))
+        service.close()
+        self.db.lock()
+        reopened = GoogleAuthService(self.open(create=False), transport=self.transport)
+        self.addCleanup(reopened.close)
+        await reopened.access_token(account)
         self.assertEqual(len(self.requests), 3)
+        refresh = fields(self.requests[-1].content.decode())
+        self.assertEqual(refresh['grant_type'], 'refresh_token')
+        self.assertEqual(refresh['refresh_token'], 'private-refresh')
         for request in self.requests:
             self.assertEqual(secret.encode() in request.content, str(request.url) == oauth.TOKEN)
 

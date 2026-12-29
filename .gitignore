@@ -37,6 +37,7 @@
 /.github/workflows/*
 !/.github/workflows/pages.yml
 !/.github/workflows/windows-build.yml
+!/.github/workflows/google-calendar-tests.yml
 
 # Track the key-slot regression suite without including local data.
 !/tests/
