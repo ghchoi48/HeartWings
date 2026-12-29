@@ -18,6 +18,7 @@
 # Version the key-management design and session handoff documents.
 !/docs/
 /docs/*
+!/docs/design.md
 !/docs/case-management/
 /docs/case-management/*
 !/docs/case-management/*.md
