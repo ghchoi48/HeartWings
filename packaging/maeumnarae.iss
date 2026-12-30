@@ -16,19 +16,20 @@
 #endif
 
 [Setup]
-AppId={{C23BF272-20E9-4CB3-99D8-F15549D17098}
-AppName={#AppName}
+AppId={{B07A15E7-A888-4BA8-B46B-507925BAB2D6}
+AppName={#AppName} (OAuth Review)
 AppVersion={#AppVersion}
 AppPublisher=최규호
 AppPublisherURL=https://github.com/ghchoi48/HeartWings
-DefaultDirName={localappdata}\Programs\maeumnarae
+DefaultDirName={localappdata}\Programs\HeartWings-Review
+DisableDirPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64os
 ArchitecturesInstallIn64BitMode=x64os
 OutputDir={#SourceRoot}\dist\installer
 OutputBaseFilename=maeumnarae-{#AppVersion}-windows-x64-setup
 SetupIconFile={#SourceRoot}\resources\icons\icon.ico
-UninstallDisplayName={#AppName}
+UninstallDisplayName={#AppName} (OAuth Review)
 UninstallDisplayIcon={app}\maeumnarae.exe
 Compression=lzma2
 SolidCompression=yes
@@ -59,11 +60,11 @@ Type: files; Name: "{app}\maeumnarae.exe"
 Source: "{#BundleDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{userprograms}\{#AppName}"; Filename: "{app}\maeumnarae.exe"; WorkingDir: "{app}"
-Name: "{userdesktop}\{#AppName}"; Filename: "{app}\maeumnarae.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{userprograms}\{#AppName} (OAuth Review)"; Filename: "{app}\maeumnarae.exe"; WorkingDir: "{app}"
+Name: "{userdesktop}\{#AppName} (OAuth Review)"; Filename: "{app}\maeumnarae.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\maeumnarae.exe"; Description: "{#AppName} 실행"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\maeumnarae.exe"; Description: "{#AppName} (OAuth Review) 실행"; Flags: nowait postinstall skipifsilent
 
 [Code]
 const
@@ -81,18 +82,18 @@ begin
   case CurPageID of
     wpReady: begin
       WizardForm.PageNameLabel.Caption := '업데이트 준비 완료';
-      WizardForm.PageDescriptionLabel.Caption := '기존 {#AppName}를 {#AppVersion} 버전으로 업데이트합니다.';
+      WizardForm.PageDescriptionLabel.Caption := '기존 {#AppName} (OAuth Review)를 {#AppVersion} 버전으로 업데이트합니다.';
       WizardForm.ReadyLabel.Caption := '상담 데이터와 설정은 유지됩니다. 계속하려면 업데이트를 누르세요.';
       WizardForm.NextButton.Caption := '업데이트(&U)';
     end;
     wpInstalling: begin
-      WizardForm.PageNameLabel.Caption := '{#AppName} 업데이트 중';
+      WizardForm.PageNameLabel.Caption := '{#AppName} (OAuth Review) 업데이트 중';
       WizardForm.PageDescriptionLabel.Caption := '{#AppVersion} 버전으로 업데이트하고 있습니다. 잠시 기다려 주세요.';
     end;
     wpFinished: begin
-      WizardForm.FinishedHeadingLabel.Caption := '{#AppName} 업데이트 완료';
+      WizardForm.FinishedHeadingLabel.Caption := '{#AppName} (OAuth Review) 업데이트 완료';
       if not WizardForm.YesRadio.Visible then
-        WizardForm.FinishedLabel.Caption := '{#AppName} {#AppVersion} 버전으로 업데이트했습니다.';
+        WizardForm.FinishedLabel.Caption := '{#AppName} (OAuth Review) {#AppVersion} 버전으로 업데이트했습니다.';
     end;
   end;
 end;
@@ -138,7 +139,7 @@ end;
 
 function UserDataDir: String;
 begin
-  Result := ExpandConstant('{localappdata}\maeumnarae');
+  Result := ExpandConstant('{localappdata}\HeartWings-Review');
 end;
 
 function InitializeUninstall: Boolean;
@@ -157,7 +158,7 @@ begin
   Form := CreateCustomForm;
 #endif
   try
-    Form.Caption := '{#AppName} 제거';
+    Form.Caption := '{#AppName} (OAuth Review) 제거';
 #if Ver < EncodeVer(6, 6, 0)
     Form.ClientWidth := ScaleX(620);
     Form.ClientHeight := ScaleY(290);
@@ -167,14 +168,14 @@ begin
     Info.SetBounds(ScaleX(16), ScaleY(16), ScaleX(588), ScaleY(180));
     Info.AutoSize := False;
     Info.WordWrap := True;
-    Info.Caption := '{#AppName}를 종료한 후 계속하세요. 기본적으로 프로그램과 바로가기만 제거하고 사용자 데이터는 보관합니다.' + #13#10#13#10 +
+    Info.Caption := '{#AppName} (OAuth Review)를 종료한 후 계속하세요. 기본적으로 프로그램과 바로가기만 제거하고 사용자 데이터는 보관합니다.' + #13#10#13#10 +
       '전체 삭제를 선택하면 아래 폴더의 모든 파일(상담 DB, 보안 키, 내부 백업, 설정, 음성 모델, 개발용 DB 포함)과 앱 로그 및 임시 업데이트 파일을 영구 삭제합니다.' + #13#10 +
       UserDataDir + #13#10#13#10 +
       '다른 위치에 따로 저장한 DB와 백업은 유지됩니다.';
     Check := TNewCheckBox.Create(Form);
     Check.Parent := Form;
     Check.SetBounds(ScaleX(16), ScaleY(202), ScaleX(588), ScaleY(24));
-    Check.Caption := '상담 DB와 내부 백업을 포함한 모든 {#AppName} 데이터 삭제';
+    Check.Caption := '상담 DB와 내부 백업을 포함한 모든 {#AppName} (OAuth Review) 데이터 삭제';
     Check.Checked := False;
     ContinueButton := TNewButton.Create(Form);
     ContinueButton.Parent := Form;
@@ -250,7 +251,7 @@ begin
   if TempRoot = '' then TempRoot := GetEnv('TEMP');
   if TempRoot = '' then TempRoot := GetEnv('TMP');
   if TempRoot <> '' then begin
-    TempRoot := AddBackslash(TempRoot) + 'maeumnarae';
+    TempRoot := AddBackslash(TempRoot) + 'HeartWings-Review';
     if IsReparsePoint(TempRoot) then
       Failures := Failures + TempRoot + #13#10
     else begin

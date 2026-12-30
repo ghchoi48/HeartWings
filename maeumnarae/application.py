@@ -438,7 +438,7 @@ def main() -> None:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--native', dest='native', action='store_true', help='데스크톱 창으로 실행 (기본)')
     mode.add_argument('--browser', dest='native', action='store_false', help='브라우저에서 실행')
-    parser.set_defaults(native=True)
+    parser.set_defaults(native=True, show_google_connect=True)
     parser.add_argument('--no-open', action='store_true', help='브라우저 자동 열기 생략')
     parser.add_argument('--show-google-connect', action='store_true', help='캘린더 목록에 구글 계정 연결 버튼 표시')
     args = parser.parse_args()

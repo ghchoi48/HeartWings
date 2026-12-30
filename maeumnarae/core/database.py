@@ -110,7 +110,7 @@ def default_database_path() -> Path:
     else:
         base = Path(os.environ.get('XDG_DATA_HOME', Path.home() / '.local' / 'share'))
     filename = 'maeumnarae.db' if getattr(sys, 'frozen', False) else 'dev.db'
-    return base / 'maeumnarae' / 'data' / filename
+    return base / 'HeartWings-Review' / 'data' / filename
 
 
 # 신규 DB는 현재 스키마 버전의 구조를 직접 생성한다.

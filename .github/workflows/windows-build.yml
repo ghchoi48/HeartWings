@@ -1,9 +1,9 @@
-name: Build Windows installer
+name: Build Windows OAuth review installer
 
 on:
     push:
-        tags:
-            - 'v[0-9]+.[0-9]+.[0-9]+'
+        branches: ['build/oauth-review-db67e83']
+        paths: ['.github/workflows/windows-build.yml']
 
 permissions:
     contents: write
@@ -27,14 +27,6 @@ jobs:
                   python-version: '3.14'
                   architecture: x64
 
-            - name: Check tag against application version
-              run: |
-                  $version = python -c "from scripts.build_desktop import windows_metadata; print(windows_metadata()[1])"
-                  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-                  if ($env:GITHUB_REF_NAME -cne "v$version") {
-                      throw "Tag $env:GITHUB_REF_NAME does not match PROGRAM_VERSION ($version)."
-                  }
-
             - name: Install build dependencies
               run: python -m pip install -r requirements/build.txt setuptools
 
@@ -45,7 +37,17 @@ jobs:
               env:
                   MAEUMNARAE_BUILD_GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID_WINDOWS }}
                   MAEUMNARAE_BUILD_GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET_WINDOWS }}
-              run: python scripts/build_desktop.py
+              run: |
+                  if (!$env:MAEUMNARAE_BUILD_GOOGLE_CLIENT_ID -or !$env:MAEUMNARAE_BUILD_GOOGLE_CLIENT_SECRET) {
+                      throw "Desktop client configuration missing."
+                  }
+                  python scripts/build_desktop.py
+                  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+                  $config = Get-Content -LiteralPath dist/maeumnarae/_internal/google-desktop-client.txt
+                  if ($config.Count -ne 2 -or $config[0] -cne $env:MAEUMNARAE_BUILD_GOOGLE_CLIENT_ID -or $config[1] -cne $env:MAEUMNARAE_BUILD_GOOGLE_CLIENT_SECRET) {
+                      throw "Bundled Desktop configuration mismatch."
+                  }
+                  Write-Host 'Verified Desktop client settings in bundle.'
 
             - name: Verify bundled database and calendar before upload
               run: |
@@ -56,25 +58,11 @@ jobs:
                       throw "Missing frozen calendar verification."
                   }
 
-            - name: Upload Windows build
-              uses: actions/upload-artifact@v7
-              with:
-                  name: maeumnarae-${{ github.ref_name }}-windows-x64
-                  path: dist/release/
-                  if-no-files-found: error
-                  compression-level: 0
-
-            - name: Create or update draft release
+            - name: Save installer and paired sources in an unpublished draft
               env:
                   GH_TOKEN: ${{ github.token }}
               run: |
-                  $tag = $env:GITHUB_REF_NAME
                   $assets = @(Get-ChildItem -LiteralPath dist/release -File | ForEach-Object FullName)
-                  $draft = gh release view $tag --json isDraft --jq '.isDraft'
-                  if ($LASTEXITCODE -ne 0) {
-                      gh release create $tag @assets --draft --verify-tag --title $tag --generate-notes
-                  } elseif ($draft -eq 'true') {
-                      gh release upload $tag @assets --clobber
-                  } else {
-                      throw "Release $tag is already published."
-                  }
+                  if ($assets.Count -ne 3) { throw "Missing release files." }
+                  Get-FileHash -Algorithm SHA256 $assets | ForEach-Object { Write-Host $_.Hash (Split-Path $_.Path -Leaf) }
+                  gh release create "oauth-review-$env:GITHUB_RUN_ID" @assets --draft --prerelease --target $env:GITHUB_SHA --title 'Windows x64 OAuth Review 1.5.4.1' --notes 'Internal review only. Separate installation and database. Google account connection enabled. Use synthetic data. Do not publish.'
