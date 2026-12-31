@@ -32,25 +32,31 @@ class Document(HTMLParser):
             self.screenshots.append(attrs['data-screenshot'])
 
 
+def resolve_target(source, url_path):
+    if not url_path:
+        return source
+    base = SITE if url_path.startswith('/') else source.parent
+    target = (base / unquote(url_path.lstrip('/'))).resolve()
+    assert target.is_relative_to(SITE), f'Link outside website in {source.name}: {url_path}'
+    return target / 'index.html' if target.is_dir() else target
+
+
 def check():
     documents = {p.resolve(): Document(p) for p in SITE.rglob('*.html')}
     count = 0
     shots = set()
     for path, doc in documents.items():
         assert len(doc.ids) == len(set(doc.ids)), f'Duplicate IDs in {path}'
-        optional = {(path.parent / name).resolve() for name in doc.screenshots}
+        optional = {resolve_target(path, urlsplit(name).path) for name in doc.screenshots}
         shots.update(optional)
         for value in doc.links:
             url = urlsplit(value)
             if url.scheme or url.netloc:
                 continue
-            assert not url.path.startswith('/'), f'Root-relative link: {value}'
-            target = (path.parent / unquote(url.path)).resolve() if url.path else path
+            target = resolve_target(path, url.path)
             if target in optional:
                 assert target.parent == (SITE / 'assets/wiki').resolve()
                 continue
-            if target.is_dir():
-                target /= 'index.html'
             assert target.is_file(), f'Missing link in {path.name}: {value}'
             if url.fragment and target in documents:
                 assert unquote(url.fragment) in documents[target].ids, f'Missing anchor: {value}'
@@ -59,8 +65,9 @@ def check():
     index = json.loads((SITE / 'wiki/search-index.json').read_text(encoding='utf-8'))
     assert index == build_index(), 'Search index stale: run generate_wiki_search.py'
     for entry in index:
-        filename, anchor = entry['url'].split('#')
-        assert anchor in documents[(SITE / 'wiki' / filename).resolve()].ids
+        url = urlsplit(entry['url'])
+        target = resolve_target(SITE / 'wiki/index.html', url.path)
+        assert target in documents and unquote(url.fragment) in documents[target].ids, f'Missing search target: {entry["url"]}'
         assert entry['text'], f'Empty search entry: {entry["url"]}'
     for query in ('백업', '집단 상담', '학년도', '백업 비밀번호'):
         assert any(all(term in f'{e["title"]} {e["heading"]} {e["text"]}' for term in query.split()) for e in index), query
