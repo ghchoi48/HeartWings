@@ -22,9 +22,7 @@ SELECTED = r"""
               class="col-auto q-ma-none" style="height: 1.5rem">
         {{ props.opt.label.split('\n')[1] }}
       </q-chip>
-      <strong class="ellipsis" style="font-weight: 600">{{ props.opt.label.split('\n')[0] }}
-        <q-tooltip>{{ props.opt.label.split('\n')[0] }}</q-tooltip>
-      </strong>
+      <strong class="ellipsis" style="font-weight: 600">{{ props.opt.label.split('\n')[0] }}</strong>
     </div>
     <div class="text-slate-500 col-auto" style="white-space: nowrap; font-size: .875rem">
       {{ props.opt.label.split('\n')[2] }}

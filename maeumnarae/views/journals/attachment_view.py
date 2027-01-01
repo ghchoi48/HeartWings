@@ -105,7 +105,7 @@ class AttachmentView:
         async with self.operation():
             with ui.dialog().props('persistent') as confirm, ui.card():
                 ui.label(f'“{entry.filename}” 첨부파일을 삭제할까요?').classes('break-all')
-                with ui.row():
+                with ui.row().classes('w-full justify-end'):
                     ui.button('취소', on_click=lambda: confirm.submit(False)).props('flat')
                     ui.button('삭제 확인', on_click=lambda: confirm.submit(True)).props('color=negative')
             try:

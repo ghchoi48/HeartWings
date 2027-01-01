@@ -60,9 +60,10 @@ def build_ai_settings() -> None:
         models.refresh()
         show_progress('설치 파일 확인 중…', 0)
         loop = asyncio.get_running_loop()
+        downloaded = False
         try:
             if model not in LEGACY_MODELS:
-                await asyncio.to_thread(
+                downloaded = await asyncio.to_thread(
                     install_models, model_directory(),
                     lambda stage, fraction: loop.call_soon_threadsafe(show_progress, stage, fraction), model, cancelled)
                 if cancelled.is_set():
@@ -74,6 +75,8 @@ def build_ai_settings() -> None:
             if not status.is_deleted:
                 status.text = ('설치 파일 확인·복구가 완료되었습니다.' if repair else
                                f'{MODEL_CHOICES[model]} 사용 준비 완료. 다음 녹음 변환부터 적용됩니다.')
+                if downloaded:
+                    ui.notify(f'{MODEL_CHOICES[model]} 음성 모델 다운로드가 완료되었습니다.', type='positive')
         except InterruptedError:
             if not status.is_deleted:
                 status.text = '설치를 중지했습니다.'

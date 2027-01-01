@@ -1,11 +1,10 @@
 """Lifetime of one built-in widget inside a persistent NiceGUI card."""
 
 import asyncio
-from dataclasses import dataclass
 from functools import partial
 from time import monotonic
 
-from nicegui import background_tasks, ui, run
+from nicegui import background_tasks, binding, ui, run
 
 
 class SharedRequests:
@@ -26,13 +25,12 @@ class SharedRequests:
             task.add_done_callback(finished)
         return await asyncio.shield(self.pending[key])
 
-
     def cancel(self):
         for task in self.pending.values():
             task.cancel()
 
 
-@dataclass
+@binding.bindable_dataclass(bindable_fields=['hide_names'])
 class WidgetContext:
     instance_id: str
     home: object
@@ -43,6 +41,7 @@ class WidgetContext:
     is_active: object
     fetch: object
     calendar_window: object = None
+    hide_names: bool = True
 
 
 class WidgetCard:
@@ -64,10 +63,9 @@ class WidgetCard:
                     with ui.element('span').classes('home-edit-control home-drag-handle').props(
                             f'tabindex=0 role=button data-grid-action=move aria-label="{definition.title} 위치 이동"'):
                         ui.icon('drag_indicator')
-                    ui.icon(definition.icon).classes('text-primary')
-                    ui.label(definition.title).classes('min-w-0 truncate font-bold').tooltip(definition.title)
+                    ui.label(definition.title).classes('widget-title min-w-0 truncate font-bold')
                     ui.space()
-                    self.actions = ui.row().classes('items-center flex-nowrap gap-1')
+                    self.actions = ui.row().classes('widget-actions items-center flex-nowrap gap-1')
                     if hasattr(self.view, 'open_settings'):
                         ui.button(icon='edit', on_click=self.view.open_settings).classes('home-edit-control').props(
                             f'flat round dense aria-label="{definition.title} 설정"')
@@ -87,6 +85,14 @@ class WidgetCard:
             self.view.build()
         self.mounted = True
 
+    def data_versions(self):
+        database = self.context.home.database
+        versions = database.topic_versions(self.topic_names)
+        # 학생 이름과 학급은 일지 수정 없이도 바뀔 수 있다.
+        if 'journal' in self.topic_names:
+            versions += (database.student_revision,)
+        return versions
+
     def update(self):
         active = self.context.is_active() and self.visible
         if timer := getattr(self.view, 'timer', None):
@@ -97,7 +103,7 @@ class WidgetCard:
         initial = self.view.initial_load
         if not initial or self.task or getattr(self.view, 'editor_open', False) or getattr(self.view, 'busy', False):
             return
-        versions = (self.context.home.database.topic_versions(self.topic_names), getattr(self.view, 'large', None))
+        versions = (self.data_versions(), getattr(self.view, 'large', None))
         period = self.view.refresh_seconds
         if self.versions == versions and not (period and monotonic() - self.last_refresh >= period):
             return
@@ -117,7 +123,7 @@ class WidgetCard:
                 # Only acknowledge changes already included in this card's result.
                 if self.view.kind == 'calendar':
                     database = self.context.home.database
-                    topics = database.topic_versions(self.topic_names)
+                    topics = self.data_versions()
                     if self.view.local_revision == database.shared_write_revision:
                         versions = topics, versions[1]
                 self.versions = versions

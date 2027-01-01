@@ -3,9 +3,12 @@ from nicegui import ui
 
 
 def calendar_refresh_button(*, on_click, compact=False):
-    return ui.button('' if compact else '새로고침', icon='refresh', on_click=on_click).props(
+    button = ui.button('' if compact else '새로고침', icon='refresh', on_click=on_click).props(
         'flat round dense aria-label="캘린더 새로고침"' if compact else 'flat aria-label="캘린더 새로고침"'
-    ).tooltip('새로고침')
+    )
+    if compact:
+        button.tooltip('새로고침')
+    return button
 
 
 def set_calendar_refreshing(button, busy):

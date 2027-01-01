@@ -51,21 +51,22 @@ class CalendarWidget(BuiltinWidget):
 
     def build_header_actions(self):
         ui.button('전체 캘린더', icon='open_in_new', on_click=self.on_calendar).props(
-            'flat dense').classes('shrink-0').set_enabled(self.on_calendar is not None)
+            'flat dense aria-label="전체 캘린더"').classes('shrink-0').set_enabled(self.on_calendar is not None)
         self.refresh_button = calendar_refresh_button(on_click=self.force_reload, compact=True).classes('shrink-0')
         set_calendar_refreshing(self.refresh_button, self.loading)
 
     def build(self):
-        with ui.row().classes('w-full items-center gap-1'):
+        with ui.row().classes('month-controls w-full items-center gap-1'):
             ui.button(icon='chevron_left', on_click=lambda: self.shift(-1)).props('flat round dense aria-label="이전 달"')
             self.heading = month_picker(lambda: self.anchor, self.choose)
             ui.button(icon='chevron_right', on_click=lambda: self.shift(1)).props('flat round dense aria-label="다음 달"')
             ui.button('오늘', on_click=self.today).props('flat dense')
             self.update_status = google_status(self.window, lambda: self.google)
             ui.space()
-            self.add = ui.button('일정 추가', icon='add', on_click=lambda: self.edit()).props('flat dense')
+            self.add = ui.button(icon='add', on_click=lambda: self.edit()).props(
+                'flat round dense aria-label="일정 추가"').tooltip('일정 추가')
             self.update_add_state()
-        self.body = ui.column().classes('w-full gap-2')
+        self.body = ui.column().classes('month-body w-full gap-2')
         with self.body:
             self.month = FullCalendar(self.anchor, compact=True)
             self.month.on('previous', lambda: self.shift(-1))
@@ -75,7 +76,7 @@ class CalendarWidget(BuiltinWidget):
         self._agenda_snapshot = None
 
     def has_target(self):
-        return any(c.source == 'custom' for c in self.calendars) or any(writable(c) for c in self.google.calendars)
+        return any(c.source in ('custom', 'counseling') for c in self.calendars) or any(writable(c) for c in self.google.calendars)
 
     def update_add_state(self):
         unavailable = not self.has_target()
@@ -194,7 +195,15 @@ class CalendarWidget(BuiltinWidget):
                 with ui.row().classes('w-full items-center gap-1 flex-nowrap' +
                                       (' app-calendar-past-text' if ended else '')):
                     ui.element('span').classes('w-2 h-2 rounded-full shrink-0').style(f'background:{entry.color}')
-                    ui.label(event_caption(entry)).classes('truncate min-w-0').tooltip(event_name(entry))
+                    if entry.source in ('counseling', 'special_education', 'consultation'):
+                        prefix = f'{entry.starts_at.astimezone(KST):%H:%M} '
+                        name = event_name(entry)
+                        if name.startswith('추수 상담 · '):
+                            prefix += '추수 상담 · '
+                            name = name.removeprefix('추수 상담 · ')
+                        self.name_label(name, prefix=prefix).classes('truncate min-w-0')
+                    else:
+                        ui.label(event_caption(entry)).classes('truncate min-w-0')
                     render_event_icons(entry)
 
     async def open_event(self, entry):

@@ -29,7 +29,7 @@ class RosterWorkspace:
                     for index, label in enumerate(steps, 1):
                         if index > 1:
                             ui.icon('chevron_right', size='18px').classes('text-slate-400')
-                        self.labels.append(ui.label(label).classes('rounded-full px-3 py-2 text-sm font-medium'))
+                        self.labels.append(ui.label(label).classes('roster-step px-3 py-2 text-sm font-medium'))
                 self.files = ui.column().classes('w-full gap-4')
                 self.review = ui.column().classes('w-full min-w-0 gap-3')
                 with ui.column().classes('w-full items-center py-6 gap-4') as self.completion:
@@ -55,8 +55,8 @@ class RosterWorkspace:
         self.stage = stage
         for index, label in enumerate(self.labels, 1):
             active = index == stage
-            label.classes(remove='bg-primary text-white bg-slate-100 text-slate-500',
-                          add='bg-primary text-white' if active else 'bg-slate-100 text-slate-500')
+            label.props(f'aria-current={"step" if active else "false"}')
+            label.classes(remove='step-complete', add='step-complete' if index < stage else '')
         phase = (stage - 1) % 3
         for index, section in enumerate((self.files, self.review, self.completion)):
             section.set_visibility(index == phase)

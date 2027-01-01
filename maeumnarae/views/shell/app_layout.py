@@ -82,13 +82,23 @@ class AppLayout:
     def build(self, content: ui.column, drawer: ui.left_drawer, header: ui.header) -> None:
         """최상위 레이아웃 요소는 진입점에서 생성하고 여기서는 내용만 구성한다."""
         drawer.classes('flex flex-col flex-nowrap')
+
+        def collapsed_tooltip(text=''):
+            return ui.tooltip(text).props('delay=500').bind_visibility_from(
+                drawer.client.layout, 'classes', backward=lambda classes: 'sidebar-collapsed' in classes)
+
         with drawer:
-            for page, title, icon in [('home', '홈', 'home'), ('students', '학생 관리', 'school'),
+            with ui.row().classes('sidebar-profile items-center flex-nowrap'):
+                ui.icon('person').classes('profile-avatar')
+                self.profile_name = ui.label().classes('truncate')
+                self.profile_tooltip = collapsed_tooltip()
+                self._update_profile()
+            for page, title, icon in [('home', '홈', 'home'), ('students', '학생 관리', 'person_outline'),
+                                      ('calendar', '캘린더', 'calendar_month'),
                                       ('groups', '집단 상담', 'groups'),
                                       ('education_events', '교육/행사', 'event'),
                                       ('special_education', '특별교육', 'menu_book'),
                                       ('consultation', '자문', 'forum'),
-                                      ('calendar', '캘린더', 'calendar_month'),
                                       ('transcripts', '녹음 축어록', 'graphic_eq'),
                                       ('statistics', '통계', 'bar_chart'),
                                       ('settings', '설정', 'settings')]:
@@ -99,12 +109,14 @@ class AppLayout:
                         'target=_blank rel=noopener aria-label="도움말"'
                     ).classes('w-full rounded-lg'):
                         ui.label('도움말').classes('sidebar-label')
+                        collapsed_tooltip('도움말')
                 self.buttons[page] = ui.button(
                     icon=icon, on_click=lambda page=page: self.navigate(page),
                 ).props(f'flat align=left aria-label="{title}"').classes('w-full rounded-lg')
                 with self.buttons[page]:
                     ui.label(title).classes('sidebar-label')
-                if page in ('students', 'consultation'):
+                    collapsed_tooltip(title)
+                if page in ('calendar', 'consultation'):
                     ui.separator()
         self.search.install(header)
         self.auto_lock.install_header(header)
@@ -133,7 +145,7 @@ class AppLayout:
             self.transcripts.panel = self.panels['transcripts']
             self.panels['statistics'] = ui.column().classes('w-full')
             for name, panel in self.panels.items():
-                panel.classes('app-page')
+                panel.classes(f'app-page page-{name}')
                 if name not in ('home', 'settings', 'statistics', 'calendar', 'search'):
                     panel.classes('scrollable-card-page')
         self._show_page('home')
@@ -145,8 +157,15 @@ class AppLayout:
             self.automatic_backup = AutomaticBackupMonitor(self.students.database)
             self.automatic_backup.install()
 
+    def _update_profile(self) -> None:
+        name = self.counselor_name.strip()
+        label = f'{name} 선생님' if name else '상담교사'
+        self.profile_name.set_text(label)
+        self.profile_tooltip.set_text(label)
+
     def school_saved(self, header_title: str, counselor_name: str) -> None:
         self.counselor_name = counselor_name
+        self._update_profile()
         self.home_view.set_counselor_name(counselor_name)
         if self.on_header_change is not None:
             self.on_header_change(header_title)
@@ -283,10 +302,10 @@ class AppLayout:
                 self.student_view.build()
         if page == 'counseling' and self.counseling_view is None:
             with self.panels['counseling']:
-                with ui.row().classes('w-full items-center justify-between px-8 pt-6'):
+                with ui.row().classes('journal-heading w-full items-center justify-between'):
                     counseling_heading = ui.label('일지 관리').classes('text-3xl font-bold text-slate-800')
                     ui.button('학생 관리', icon='arrow_back', on_click=lambda: self.navigate('students')).props('outline')
-                with ui.tabs().classes('w-full') as self.counseling_tabs:
+                with ui.tabs().props('inline-label align=left').classes('w-full') as self.counseling_tabs:
                     ui.tab('logs', label='상담 일지', icon='edit_note')
                     ui.tab('tests', label='심리 검사', icon='psychology')
                 self.counseling_tabs.on_value_change(lambda: invalidate_prints())
@@ -359,14 +378,9 @@ class AppLayout:
             else:
                 background_tasks.create(self.refresh_settings(), context=self.panels['settings'])
         for name, button in self.buttons.items():
-            if name == page:
-                button.classes(add='bg-primary font-bold')
-                # Quasar의 flat 버튼 text-primary보다 대비 색상을 우선한다.
-                button.style('color: var(--app-primary-text, #ffffff) !important')
+            if name == ('students' if page == 'counseling' else page):
                 button.props('aria-current=page')
             else:
-                button.classes(remove='bg-primary font-bold')
-                button.style(remove='color:')
                 button.props(remove='aria-current')
 
     async def open_student_counseling(self, student_id: int) -> bool:

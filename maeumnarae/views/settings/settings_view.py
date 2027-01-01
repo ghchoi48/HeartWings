@@ -128,7 +128,7 @@ def build_settings(display: DisplaySettings | None = None,
     with ui.column().classes('w-full max-w-7xl mx-auto gap-6 p-4 md:p-8'):
         with ui.column().classes('gap-2'):
             ui.label('설정').classes('text-3xl font-bold text-slate-800')
-        with ui.tabs().props('align=left outside-arrows mobile-arrows').classes('w-full') as tabs:
+        with ui.tabs().props('inline-label align=left outside-arrows mobile-arrows').classes('w-full') as tabs:
             ui.tab('general', label='일반', icon='tune')
             ui.tab('display', label='화면', icon='palette')
             ui.tab('ai', label='AI', icon='smart_toy')

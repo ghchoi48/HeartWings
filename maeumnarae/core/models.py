@@ -26,6 +26,7 @@ class SchoolSettings(InputModel):
     school_name: str = Field(default='', max_length=100)
     school_level: Literal['초등학교', '중학교', '고등학교', 'Wee센터'] = '중학교'
     counselor_name: str = Field(default='', max_length=100)
+    counselor_role: Literal['전문상담교사', '전문상담사'] = '전문상담교사'
     office_number: str = Field(default='', max_length=50)
     neis_office_code: str = Field(default='', pattern=r'^(?:[B-HIJKMNPQRST]10)?$')
     neis_school_code: str = Field(default='', pattern=r'^(?:[0-9]{7})?$')

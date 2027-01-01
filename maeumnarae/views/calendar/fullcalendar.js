@@ -52,6 +52,7 @@ export default {
       colorScheme: this.scheme(), eventContent,
       dayCellClass: "app-calendar-date", dayLaneClass: "app-calendar-date", listDayHeaderClass: "app-calendar-date",
       dayCellTopClass: this.compact ? "app-calendar-widget-day" : "",
+      dayCellTopInnerClass: this.compact ? "app-calendar-widget-indicator" : "",
       listDayHeaderDidMount: ({ el }) => this.markDate(el),
       dayCellTopContent: info => this.dayLabel(info),
       dateClick: info => this.$emit("pick", info.dateStr.slice(0, 10)),
@@ -199,10 +200,12 @@ export default {
       button.type = "button";
       button.setAttribute("aria-label", day);
       button.setAttribute("aria-pressed", String(day === this.localSelected));
-      button.style.padding = "0 4px";
-      if (info.isToday) button.style.color = "var(--app-primary-text)";
-      else if (marker?.holiday || info.dow === 0) button.style.color = "#dc4545";
-      else if (info.dow === 6) button.style.color = "#4686d8";
+      button.style.padding = this.compact ? "0" : "0 4px";
+      if (info.isToday) {
+        button.style.color = "var(--app-primary-text)";
+        if (this.compact) button.setAttribute("aria-current", "date");
+      } else if (marker?.holiday || info.dow === 0) button.style.color = "var(--app-destructive)";
+      else if (info.dow === 6) button.style.color = "var(--app-info)";
       button.textContent = info.dayNumberText;
       // Pointer clicks are handled by FullCalendar's dateClick; keyboard activation is native.
       button.onclick = e => { if (!e.detail) this.$emit("pick", day); };

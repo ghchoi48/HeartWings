@@ -109,7 +109,7 @@ class DocumentPreview:
                         self.ratio.tooltip('25~300% 입력 후 Enter로 적용 · Ctrl + 마우스 휠로 확대·축소')
                         with self.ratio.add_slot('append'):
                             self.zoom_menu_button = ui.button(icon='arrow_drop_down').props(
-                                'flat round dense aria-label="배율 옵션" aria-haspopup="menu"')
+                                'flat round dense aria-label="배율 옵션" aria-haspopup="menu"').classes('field-action field-dropdown')
                             with self.zoom_menu_button:
                                 with ui.menu().props('anchor="bottom right" self="top right"').classes('min-w-36') as self.zoom_menu:
                                     for zoom in (50, 100, 150, 200):

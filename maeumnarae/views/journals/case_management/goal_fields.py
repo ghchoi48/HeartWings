@@ -2,6 +2,7 @@
 
 from nicegui import ui
 
+from maeumnarae.views.shared.form_inputs import DateInput
 from maeumnarae.core.case_models import CaseGoalInput, GoalReviewInput
 from maeumnarae.core.dates import today_kst
 from maeumnarae.services.case_management.goals import (
@@ -39,7 +40,7 @@ class GoalFields:
                     'rows=2 maxlength=2000')
             for key in ('set_on', 'review_on'):
                 day = getattr(goal, key, today_kst() if key == 'set_on' else None)
-                f[key] = field(ui.date_input(GOAL_FIELDS[key], value=day.isoformat() if day else None)).props('clearable')
+                f[key] = field(DateInput(GOAL_FIELDS[key], value=day.isoformat() if day else None)).props('clearable')
             f['status'] = field(ui.select(STATUSES, label='목표 상태', value=goal.status if goal else 'planned'))
             choices = dict(METHODS)
             if goal and goal.evaluation == 'legacy':
@@ -102,7 +103,7 @@ class ReviewFields:
         with ui.element('div').classes(GRID):
             if original or not journal:
                 day = original.reviewed_on if original else today_kst()
-                f['reviewed_on'] = field(ui.date_input('평가일', value=day.isoformat()))
+                f['reviewed_on'] = field(DateInput('평가일', value=day.isoformat()))
             else:
                 ui.label('평가일은 상담 날짜로 저장됩니다.').classes('text-sm self-center')
             who = original.evaluator if original and original.evaluator != 'unknown' else None

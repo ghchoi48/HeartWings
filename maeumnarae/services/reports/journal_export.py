@@ -128,7 +128,7 @@ def export_rows(snapshot: JournalSnapshot, options: ExportOptions, *, include_st
                 problems.append('특별교육 근거 법률 확인 필요(상담제목·상담내용 빈칸)')
         rows.append(('전문상담', options.wee_class, major, middle, area, headcount, year,
                      day.strftime('%Y%m%d'), '', '', summary, summary, hours, minutes,
-                     '전문상담교사', method))
+                     snapshot.counselor_role, method))
         if include_student_ids:
             student_id = record.get('student_id', '') if kind in ('individual', 'special', 'test') else ''
             if kind == 'group':

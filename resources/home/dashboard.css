@@ -10,8 +10,7 @@
 .home-drag-handle { cursor: grab; touch-action: none; user-select: none; }
 .home-drag-handle:focus-visible { outline: 2px solid var(--q-primary); }
 @container widget (max-width: 319px) or (max-height: 239px) {
-    .home-secondary, .weather-caption, .q-editor__toolbars-container,
-    .journal-detail, .todo-detail { display: none !important; }
+    .home-secondary, .weather-caption, .q-editor__toolbars-container { display: none !important; }
 }
 .timetable-week { display: none; }
 @container widget (max-width: 220px) {
@@ -22,6 +21,148 @@
     .timetable-detail { display: none; }
 }
 @container widget (max-width: 319px) or (max-height: 239px) {
-    .todo-controls, .weather-temperatures, .weather-symbol { display: none !important; }
+    .weather-temperatures, .weather-symbol { display: none !important; }
     .weather-week .weather-forecast:not(:first-child) { display: none; }
+}
+
+.home-workspace { padding-right: 8px; gap: 8px; }
+.home-heading { min-height: var(--button-height); padding: 8px 8px 0; }
+.home-heading .text-3xl { margin-right: 12px; }
+.home-grid .home-widget {
+    padding: 12px 16px;
+    gap: 8px;
+}
+.home-widget-header { scrollbar-width: thin; }
+.widget-title { font-size: var(--type-section); white-space: nowrap; }
+.widget-actions { flex-shrink: 0; }
+.home-widget .home-widget-content { scrollbar-width: thin; }
+.home-widget-content .q-btn--dense { min-height: 32px; }
+.home-grid.home-editing .home-widget { outline: 1px dashed var(--app-primary-accent); outline-offset: -1px; }
+.home-grid.home-editing .widget-actions { display: none; }
+.pending-count {
+    padding: 2px 10px;
+    border-radius: 6px;
+    font-size: var(--type-small);
+    color: var(--app-caution);
+    background: var(--app-caution-bg);
+}
+.pending-count:empty { display: none; }
+.home-widget .home-record.q-btn { padding: 8px 4px; text-align: left; }
+.home-record + .home-record { border-top: 1px solid var(--app-divider); }
+.home-record .q-btn__content { justify-content: space-between; gap: 8px; text-align: left; }
+.home-widget .home-record .q-icon { font-size: 19px; }
+.home-widget[data-kind="todo"] :is(.todo-controls, .home-widget-content > .nicegui-column) { gap: 6px; }
+.home-widget[data-kind="todo"] .q-chip { margin: 0; }
+.home-widget[data-kind="todo"] .q-checkbox { font-size: 32px; }
+.home-widget[data-kind="todo"] .todo-detail .q-btn { min-width: 24px; padding: 0 4px; }
+.home-widget[data-kind="today"] .home-widget-content { gap: 0; }
+.home-widget[data-kind="today"] .home-widget-content > .nicegui-column {
+    flex: 1 1 auto;
+    overflow: auto;
+    flex-wrap: nowrap;
+}
+.schedule-empty { margin: auto; text-align: center; padding-block: 10px; }
+.schedule-empty .q-icon { font-size: 32px; }
+.home-widget .schedule-row.q-btn {
+    flex: none;
+    text-align: left;
+    font-weight: 500;
+    padding: 4px 12px;
+    border-radius: var(--row-radius);
+    min-height: 48px;
+}
+.schedule-row .q-btn__content {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 4.3em 8px minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr) 4em 22px;
+    gap: 12px;
+    justify-items: start;
+}
+.schedule-row + .schedule-row { border-top: 1px solid var(--app-divider); }
+.schedule-row .truncate { max-width: 100%; font-weight: 600; }
+.schedule-row[aria-pressed="true"] { background: var(--app-selected); }
+.schedule-row[aria-pressed="true"], .schedule-row[aria-pressed="true"] + .schedule-row { border-color: transparent; }
+.schedule-dot { background: currentColor; height: 8px; width: 8px; border-radius: 50%; }
+.tone-done { color: var(--app-primary-accent); }
+.tone-info { color: var(--app-info); }
+.tone-caution { color: var(--app-caution); }
+.tone-muted { color: var(--app-muted); }
+.schedule-detail { border-top: 1px solid var(--app-divider); padding-top: 8px; }
+@container widget (max-width: 510px) {
+    .schedule-class, .schedule-kind { display: none; }
+    .schedule-row .q-btn__content { grid-template-columns: 3em 8px minmax(0, 1fr) auto 20px; }
+}
+@container widget (max-width: 270px) {
+    .widget-actions .q-btn:has(.q-icon) .block { display: none; }
+    .widget-actions .q-icon { margin: 0; }
+    .schedule-row .q-btn__content { gap: 4px; }
+    .home-widget .schedule-row.q-btn { padding-inline: 4px; }
+}
+
+.home-widget .month-controls { column-gap: 0; }
+.home-widget .month-controls [role="status"] { order: 1; flex-basis: 100%; }
+.home-widget .month-controls .q-btn { padding-inline: 4px; }
+.home-widget .month-controls .q-btn .on-right { margin: 0; }
+.home-widget .month-body .app-calendar {
+    --fc-breezy-border: transparent;
+    --fc-breezy-muted-border: transparent;
+    --fc-breezy-muted: transparent;
+    --fc-breezy-faint: transparent;
+    --fc-breezy-foreground: var(--app-ink);
+}
+.home-widget .app-calendar-widget-day { justify-content: center; }
+@container widget (max-height: 320px) {
+    .home-widget .month-controls, .home-widget .month-body .app-calendar { max-width: 290px; align-self: center; }
+}
+.home-widget .app-calendar-widget-indicator {
+    width: auto;
+    aspect-ratio: 1;
+    margin-inline: 0;
+    padding-inline: 0;
+    border-radius: 50%;
+}
+.home-widget .app-calendar-widget-indicator button {
+    font-size: var(--type-small);
+    width: 100%;
+    min-width: 0;
+    background: transparent;
+    border: 0;
+    border-radius: inherit;
+}
+.home-widget [data-app-selected-day] { outline: none; }
+.home-widget .app-calendar-widget-indicator button[aria-pressed="true"] {
+    outline: 1px solid var(--app-primary-accent);
+    outline-offset: -1px;
+}
+.home-widget .app-calendar-widget-indicator button[aria-pressed="true"][aria-current="date"] {
+    outline-offset: 1px;
+}
+.home-widget .app-calendar-widget-dots { top: calc(100% + 4px); }
+.home-widget .app-calendar-widget-dots i { scale: .75; }
+.home-widget .calendar-agenda { border-top: 1px solid var(--app-divider); padding-top: 8px; gap: 4px; }
+.home-widget .calendar-agenda .q-btn:not(.q-btn--round) { padding-inline: 6px; }
+.home-widget .home-record.q-btn, .home-widget .schedule-row:not([aria-pressed="true"]) {
+    border-radius: 0;
+}
+.home-widget .home-record .q-btn__content > .nicegui-column { align-items: flex-start; }
+.home-widget .home-record .q-btn__content .nicegui-column > :first-child { color: var(--app-ink); }
+.home-widget .home-record .q-btn__content > .q-icon { color: var(--app-primary-accent); }
+.home-widget-header > .q-space { display: none; }
+.home-widget-header .widget-actions { margin-left: auto; }
+.home-widget-header .home-edit-control[data-grid-action="move"] + .widget-title { margin-right: auto; }
+.home-widget:is([data-kind="today"], [data-kind="scheduled_journals"]) .widget-actions {
+    flex: 1;
+    margin-left: 12px;
+    justify-content: space-between;
+}
+.todo-list-select { width: 96px; font-size: var(--type-small); }
+.todo-list-select .q-field__native > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.todo-list-select .q-field__append { padding-left: 2px; }
+@container widget (max-width: 270px) {
+    .todo-list-select { width: 72px; }
+    .home-widget-header .widget-actions { min-width: 0; }
+}
+@container widget (max-height: 250px) {
+    .todo-summary { display: none; }
+    .todo-detail > .nicegui-column { padding-bottom: 2px; }
 }

@@ -143,13 +143,13 @@ class SearchPage(SearchResults):
             ui.label('통합 검색').classes('text-3xl font-bold text-slate-800')
             with ui.card().tight().props('flat bordered').classes('w-full overflow-hidden bg-white'):
                 with ui.row().classes('w-full justify-center bg-slate-100 px-4 py-8'):
-                    self.query = search_input(value=query, placeholder='이름, 제목 또는 본문 검색',
+                    self.query = search_input(value=query, with_icon=False, placeholder='이름, 제목 또는 본문 검색',
                                               on_change=self.lookup).props(
                         f'outlined clearable autocomplete=off aria-label="통합 검색어" maxlength={MAX_QUERY}'
                     ).classes('w-full max-w-2xl bg-white rounded')
                     with self.query.add_slot('append'):
                         ui.button(icon='search', color=None, on_click=self.lookup).props(
-                            'flat round dense aria-label="검색"')
+                            'flat round dense aria-label="검색"').classes('field-action field-search-button')
                 with ui.element('div').classes('search-layout w-full grid items-start p-5 md:p-8 gap-8'):
                     with ui.column().classes('w-full min-w-0 gap-4').props('role=region aria-label="상세 조건"'):
                         self.build_filters()
@@ -184,7 +184,7 @@ class SearchPage(SearchResults):
         self.mode = ui.select({'words': '모든 단어 포함', 'phrase': '입력한 문구 그대로'},
                               label='일치 방식', value='words', on_change=self.lookup).props(
             'outlined dense').classes('w-full')
-        self.exclude = search_input('제외할 단어', placeholder='공백으로 구분', on_change=self.lookup).props(
+        self.exclude = search_input('제외할 단어', with_icon=False, placeholder='공백으로 구분', on_change=self.lookup).props(
             f'outlined dense clearable autocomplete=off maxlength={MAX_QUERY}').classes('w-full')
 
     def selected_scopes(self):
@@ -217,11 +217,11 @@ class GlobalSearch(SearchResults):
         with header:
             self.button = ui.button(icon='search', color=None, on_click=self.open).props(
                 'flat no-caps aria-label="통합 검색" aria-keyshortcuts="Control+f"'
-            ).classes('shrink-0 rounded-lg')
+            ).classes('quick-search')
             with self.button:
                 ui.label('통합 검색').classes('gt-xs ml-1')
-                ui.label('Ctrl+F').classes('gt-sm text-xs ml-2')
-                ui.tooltip('통합 검색 (Ctrl+F)')
+                ui.label('Ctrl + F').classes('gt-sm ml-auto')
+                ui.tooltip('통합 검색 (Ctrl+F)').classes('lt-md')
         self.button.on('vnodeMounted', js_handler='''({el: button}) => {
             button.searchKeys = new AbortController();
             document.addEventListener('keydown', event => {
@@ -265,8 +265,6 @@ class GlobalSearch(SearchResults):
             self.query = search_input(placeholder='이름, 제목 또는 본문 검색', on_change=self.lookup).props(
                 f'autofocus borderless clearable autocomplete=off aria-label="검색어" maxlength={MAX_QUERY}'
             ).classes('w-full px-4 shrink-0')
-            with self.query.add_slot('prepend'):
-                ui.icon('search')
             with self.query.add_slot('append'):
                 ui.button('상세 검색', icon='tune', on_click=lambda: self.show_page(self.query.value or '')).props(
                     'flat dense aria-keyshortcuts=Enter').classes('text-sm').tooltip('통합 검색 페이지 열기 (Enter)')

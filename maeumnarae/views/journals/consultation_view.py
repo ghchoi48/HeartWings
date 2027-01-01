@@ -2,6 +2,7 @@
 
 from datetime import date, datetime
 
+from maeumnarae.views.shared.form_inputs import DateInput
 from maeumnarae.views.shared.scroll_card import scroll_card
 from maeumnarae.core.dates import KST
 from maeumnarae.views.shared.confirm_dialog import confirm_discard
@@ -68,8 +69,7 @@ class ConsultationView:
                             'outlined dense clearable').classes('w-full').bind_value(self.table, 'filter')
                         with search.add_slot('append'):
                             ui.checkbox('전출자 제외', value=self.exclude_transferred,
-                                        on_change=self._change_transfer_filter).props(
-                                            'dense').classes('text-xs').on('click.stop', lambda: None)
+                                        on_change=self._change_transfer_filter).props('dense').classes('field-filter')
                     self.table.on('rowClick', self.row_clicked, js_handler='(event, row) => emit(row.id)')
                     bind_current_row(self.table, self)
                 self.log_panel = ui.column().classes('w-full min-w-0')
@@ -265,7 +265,7 @@ class ConsultationView:
             fields['consultation_area'] = ui.select(CONSULTATION_AREAS, label='자문 분야',
                 value=initial['consultation_area'] or None).props('outlined').classes('w-full')
             with ui.grid(columns=4).classes('w-full gap-4 items-start'):
-                fields['starts_on'] = ui.date_input('자문 날짜', value=local_start.date().isoformat()).props('outlined').classes('w-full min-w-0')
+                fields['starts_on'] = DateInput('자문 날짜', value=local_start.date().isoformat()).props('outlined').classes('w-full min-w-0')
                 fields['starts_time'] = time_input('시작 시각 (한국 시각)', value=local_start.time().isoformat()).props('outlined').classes('w-full min-w-0')
                 fields['duration_minutes'] = ui.number('자문 시간 (분)', value=initial['duration_minutes'], min=1, max=1440, step=1).props('outlined').classes('w-full min-w-0')
                 fields['status'] = ui.select(STATUSES, label='자문 상태', value=initial['status']).props('outlined').classes('w-full min-w-0')

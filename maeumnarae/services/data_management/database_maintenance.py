@@ -64,7 +64,7 @@ def soft_reset_database(database: Database, counselor_name: str) -> None:
                 connection.execute('DELETE FROM journal_pdf_templates')
             connection.execute("DELETE FROM calendar_events WHERE calendar_id IN (SELECT id FROM calendars WHERE source='custom')")
             connection.execute("DELETE FROM calendars WHERE source='custom'")
-            connection.execute("UPDATE school_settings SET neis_api_key='', counselor_name=? WHERE id=1", (name,))
+            connection.execute("UPDATE school_settings SET neis_api_key='', counselor_role='전문상담교사', counselor_name=? WHERE id=1", (name,))
         # 열린 다른 화면의 메모 초안이나 설정이 초기화 결과를 덮어쓰지 못하게 한다.
         database._invalidate_sessions()
 

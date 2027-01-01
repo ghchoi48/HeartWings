@@ -13,6 +13,7 @@ class JournalSnapshot:
     records: tuple[dict, ...]
     members: dict[int, tuple[int, ...]]
     students: tuple[dict, ...] = ()
+    counselor_role: str = '전문상담교사'
 
 
 class JournalExportRepository:
@@ -63,6 +64,7 @@ class JournalExportRepository:
 
         # 학생 명부는 상담 대장 요청에만 포함한다. 연락처·본문·비밀 메모는 조회하지 않는다.
         with self.database.session() as connection:
+            role = connection.execute('SELECT counselor_role FROM school_settings WHERE id=1').fetchone()[0]
             records = []
             records.extend(dict(row, kind='individual') for row in connection.execute('''
                 SELECT id, student_id, starts_at, duration_minutes, status,
@@ -92,4 +94,4 @@ class JournalExportRepository:
             students = tuple(dict(row) for row in connection.execute(
                 'SELECT id, grade, classroom, student_number, gender, name, status FROM students ORDER BY id'
             )) if include_students else ()
-        return JournalSnapshot(tuple(records), {key: tuple(value) for key, value in members.items()}, students)
+        return JournalSnapshot(tuple(records), {key: tuple(value) for key, value in members.items()}, students, role)

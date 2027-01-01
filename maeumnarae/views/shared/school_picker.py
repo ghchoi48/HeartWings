@@ -4,7 +4,18 @@ from collections.abc import Callable
 
 from nicegui import run, ui
 
+from maeumnarae.core.models import SchoolSettings
 from maeumnarae.services.school.neis import OFFICES, NeisError, find_schools
+
+
+def build_counselor_fields(fields: dict, settings: SchoolSettings):
+    with ui.grid(columns=2).classes('w-full gap-4 items-start'):
+        fields['counselor_name'] = ui.input('담당자 이름', value=settings.counselor_name).props(
+            'outlined maxlength=100 hide-hint hint="실명으로 입력해 주세요. 일지 인쇄 시 작성자 이름으로 사용됩니다."'
+        ).classes('w-full min-w-0 counselor-name')
+        fields['counselor_role'] = ui.select(
+            ['전문상담교사', '전문상담사'], value=settings.counselor_role, label='담당자 구분',
+        ).props('outlined hide-hint hint="NEIS 내보내기에 적용됩니다."').classes('w-full min-w-0')
 
 
 async def _pick_school(office_code: str, school_level: str, school_name: str, api_key: str) -> dict | None:

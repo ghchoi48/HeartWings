@@ -7,18 +7,17 @@ from pathlib import Path
 
 from nicegui import ui
 
-from maeumnarae.core.colors import (
-    contrasting_text_color, normalize_color, readable_accent,
-)
+from maeumnarae.core.colors import contrasting_text_color, normalize_color
+from maeumnarae.core.paths import RESOURCE_ROOT
 from maeumnarae.core.settings_store import SettingsStore
 from maeumnarae.core.desktop import update_native_icon
 from maeumnarae.core.app_fonts import FONTS, FONT_FAMILIES, font_face_css
 
 MODES = {'auto': '자동 (기본값)', 'dark': '다크', 'light': '라이트'}
 
-DEFAULT_PRIMARY = '#349E49'
+DEFAULT_PRIMARY = '#076A62'
 PRIMARY_PRESETS = {
-    'Wee Green': DEFAULT_PRIMARY,
+    '마음나래': DEFAULT_PRIMARY, 'Wee Green': '#349E49',
     '청록': '#24756b', '파랑': '#3875f6', '보라': '#5f43ce',
     '장미': '#be185d',
 }
@@ -46,45 +45,33 @@ class DisplaySettings:
         self.dark_mode = None
         self.primary_listeners: list[Callable[[str], None]] = []
 
+    def lock_title(self, database: Path) -> str:
+        """같은 경로의 DB가 교체되면 이전 학교명을 표시하지 않는다."""
+        try:
+            entry = self.store.read().get(f'lock_title:{database.name}')
+            if isinstance(entry, dict) and entry.get('file_id') == database.stat().st_ino:
+                title = entry.get('title')
+                if isinstance(title, str) and len(title) <= 120:
+                    return title
+        except (OSError, ValueError):
+            logging.getLogger(__name__).warning('잠금 화면의 기관명을 읽을 수 없습니다.')
+        return ''
+
+    def save_lock_title(self, database: Path, title: str) -> None:
+        try:
+            if self.lock_title(database) != title:
+                entry = {'file_id': database.stat().st_ino, 'title': title}
+                self.store.update(lambda data: data.update({f'lock_title:{database.name}': entry}))
+        except (OSError, ValueError):
+            logging.getLogger(__name__).warning('잠금 화면의 기관명을 저장할 수 없습니다.')
+
     def install(self) -> None:
         ui.add_css(font_face_css())
         self.dark_mode = ui.dark_mode({'auto': None, 'dark': True, 'light': False}[self.values['mode']])
-        ui.add_css('''
-            :root { --app-primary-text: #ffffff; }
-            body { --app-primary-accent: var(--app-primary-light); --app-calendar-timed-text: #000000; }
-            body.body--dark { --app-primary-accent: var(--app-primary-dark); --app-calendar-timed-text: #ffffff; }
-            .neis-school-name { color: #000000; }
-            body.body--dark .neis-school-name { color: #ffffff; }
-            .counselor-name .q-field__messages { color: #b91c1c; font-weight: 600; }
-            body.body--dark .counselor-name .q-field__messages { color: #fca5a5; }
-            .text-primary:not(.bg-primary) { color: var(--app-primary-accent) !important; }
-            .app-primary-soft, .bg-app-primary-soft {
-                background-color: color-mix(in srgb, var(--q-primary) 12%, white) !important;
-            }
-            body.body--dark .app-primary-soft, body.body--dark .bg-app-primary-soft {
-                background-color: color-mix(in srgb, var(--q-primary) 22%, #1e293b) !important;
-            }
-            .app-primary-ring { --tw-ring-color: var(--q-primary) !important; }
-            .app-primary-border { border-color: var(--q-primary) !important; }
-            .bg-primary, .nicegui-header,
-            .nicegui-header .q-btn { color: var(--app-primary-text) !important; }
-            body { font-family: var(--app-font); font-size: 1rem; }
-            .q-field, .q-btn, .q-table, .q-table th, .q-table tbody td { font-size: .875rem; }
-            .q-table tbody tr.selected > td::after { background-color: rgba(128, 128, 128, .14); }
-            body.body--dark .q-table tbody tr.selected > td::after { background-color: rgba(200, 200, 200, .14); }
-            body.body--dark .q-drawer:has(> .app-sidebar) { background-color: var(--app-surface); }
-            @layer overrides {
-            body.body--dark { --app-surface: #1e293b; background: #0f172a; color: #e2e8f0; }
-            body.body--dark .bg-white { background-color: var(--app-surface) !important; }
-            body.body--dark .bg-slate-50 { background-color: #0f172a !important; }
-            body.body--dark .bg-slate-100 { background-color: #334155 !important; }
-            body.body--dark .text-slate-800, body.body--dark .text-slate-700 { color: #e2e8f0 !important; }
-            body.body--dark .text-slate-600, body.body--dark .text-slate-500 { color: #b8c5d6 !important; }
-
-            body.body--dark .border-slate-200 { border-color: #475569 !important; }
-            body.body--dark .q-editor__content { background: #1e293b; color: #e2e8f0; }
-            }
-        ''')
+        palette = (RESOURCE_ROOT / 'workspace-palette.js').read_text(encoding='utf-8')
+        ui.add_head_html(f'<script>{palette}</script>')
+        ui.add_css(RESOURCE_ROOT / 'workspace.css')
+        ui.add_css(RESOURCE_ROOT / 'inputs.css')
         ui.on('app_theme_changed', lambda e: update_native_icon(e.args is True))
         ui.run_javascript('''
             (() => {
@@ -115,15 +102,8 @@ class DisplaySettings:
     def apply_primary(self) -> None:
         color = self.values['primary']
         ui.colors(primary=color)
-        variables = {
-            '--app-primary-text': contrasting_text_color(color),
-            '--app-primary-light': readable_accent(color, '#ffffff'),
-            '--app-primary-dark': readable_accent(color, '#1e293b'),
-        }
-        ui.run_javascript(''.join(
-            f'document.documentElement.style.setProperty({json.dumps(key)}, {json.dumps(value)});'
-            for key, value in variables.items()
-        ))
+        text_color = contrasting_text_color(color)
+        ui.run_javascript(f'applyWorkspaceTheme({json.dumps(color)}, {json.dumps(text_color)})')
         for listener in self.primary_listeners:
             listener(color)
 
@@ -157,47 +137,63 @@ class DisplaySettings:
                 ui.notify('화면에는 적용했지만 설정을 저장하지 못했습니다. 저장 폴더의 권한을 확인해 주세요.', type='negative')
 
     def build_controls(self) -> None:
-        with ui.column().classes('w-full gap-2'):
-            ui.label('화면 모드').classes('font-semibold text-slate-700')
-            ui.select(MODES, value=self.values['mode'],
-                      on_change=lambda e: self.change('mode', e.value)).props(
-                'outlined aria-label="화면 모드"').classes('w-full')
-            ui.label('자동 모드는 기기의 화면 모드를 따릅니다.').classes('text-sm text-slate-500')
-        with ui.column().classes('w-full gap-2'):
-            ui.label('폰트 설정').classes('font-semibold text-slate-700')
-            ui.select(FONTS, value=self.values['font'],
-                      on_change=lambda e: self.change('font', e.value)).props(
-                'outlined aria-label="폰트 설정"').classes('w-full')
-            ui.label('앱에 포함된 글꼴을 사용합니다.').classes('text-sm text-slate-500')
+        ui.select(MODES, label='화면 모드', value=self.values['mode'],
+                  on_change=lambda e: self.change('mode', e.value)).props(
+            'outlined hint="자동 모드는 기기의 화면 모드를 따릅니다."').classes('w-full')
+        ui.select(FONTS, label='폰트 설정', value=self.values['font'],
+                  on_change=lambda e: self.change('font', e.value)).props(
+            'outlined hint="앱에 포함된 글꼴을 사용합니다."').classes('w-full')
         with ui.column().classes('w-full gap-1'):
-            size_label = ui.label(f'글자 크기 · {self.values["size"]}px').classes('font-semibold text-slate-700')
+            with ui.row().classes('w-full items-center justify-between'):
+                ui.label('글자 크기').classes('field-caption')
+                size_label = ui.label(f'{self.values["size"]} px').classes('slider-value')
 
             def resize(e):
                 self.change('size', e.value)
-                size_label.text = f'글자 크기 · {self.values["size"]}px'
+                size_label.text = f'{self.values["size"]} px'
 
             ui.slider(min=12, max=22, step=1, value=self.values['size'], on_change=resize).props(
-                'label label-always aria-label="글자 크기"'
-            ).classes('w-full mt-4')
+                'aria-label="글자 크기" track-size=6px thumb-size=20px').classes('field-slider')
             ui.label('작게 12px · 기본 16px · 크게 22px').classes('text-sm text-slate-500')
-        with ui.column().classes('w-full gap-2'):
-            ui.label('기본 색상 (Primary)').classes('font-semibold text-slate-700')
-            ui.label('버튼과 상단 바의 색상을 바꿉니다. 글씨 색상은 읽기 쉽게 자동 조절됩니다.').classes('text-sm text-slate-500')
-
-            def pick_color(color):
-                self.change('primary', color)
-                color_label.set_text(self.values['primary'].upper())
-                picker.set_color(self.values['primary'])
-
-            with ui.row().classes('items-center'):
-                with ui.button('색상 선택', icon='palette'):
-                    picker = ui.color_picker(on_pick=lambda e: pick_color(e.color))
-                    picker.set_color(self.values['primary'])
-                    picker.q_color.props('format-model=hex')
-                color_label = ui.label(self.values['primary'].upper()).classes('font-mono')
-            with ui.row().classes('gap-2'):
-                for name, color in PRIMARY_PRESETS.items():
-                    ui.button(name, color=None, on_click=lambda color=color: pick_color(color)).style(
-                        f'background-color: {color}; color: {contrasting_text_color(color)};'
-                    ).props(f'aria-label="기본 색상 {name}"')
+        self._color_control()
         ui.label('변경 사항은 즉시 적용되고 자동으로 저장됩니다.').classes('text-sm text-slate-500')
+
+    def _color_control(self):
+        buttons = {}
+
+        def show_color(color: str):
+            code.error = None
+            code.value = color.upper()
+            picker.set_color(color)
+            for preset, button in buttons.items():
+                selected = preset.lower() == color.lower()
+                button.set_icon('check' if selected else None)
+                button.props['aria-pressed'] = str(selected).lower()
+
+        def pick_color(value):
+            color = normalize_color(value)
+            if color is None:
+                code.error = '#076A62처럼 색상 코드를 입력하세요.'
+                return
+            if color != self.values['primary'].lower():
+                self.change('primary', color)
+            show_color(color)
+
+        with ui.column().classes('w-full color-control'):
+            with ui.row().classes('w-full items-end'):
+                code = ui.input('기본 색상', placeholder='#076A62').props(
+                    'outlined maxlength=7 spellcheck=false').classes('grow min-w-40')
+                code.on('keydown.enter', lambda: pick_color(code.value))
+                code.on('blur', lambda: pick_color(code.value))
+                with ui.button('색상 선택', icon='palette').classes('color-preview'):
+                    picker = ui.color_picker(on_pick=lambda e: pick_color(e.color))
+                    picker.q_color.props('format-model=hex')
+            with ui.element('div').classes('swatch-list'):
+                for name, color in PRIMARY_PRESETS.items():
+                    with ui.column().classes('items-center gap-2'):
+                        buttons[color] = ui.button(color=None, on_click=lambda color=color: pick_color(color)).props(
+                            f'round aria-label="기본 색상 {name}"').style(
+                            f'background-color: {color}; color: {contrasting_text_color(color)};')
+                        ui.label(name).classes('text-sm')
+            ui.label('버튼과 선택한 항목, 화면 배경에 적용됩니다. 글자색은 배경에 맞춰 조절됩니다.').classes('text-sm text-slate-500')
+            show_color(self.values['primary'])

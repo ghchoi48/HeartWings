@@ -3,6 +3,7 @@ from collections import Counter
 from copy import deepcopy
 
 from nicegui import run, ui
+from maeumnarae.views.shared.form_inputs import DateInput
 from maeumnarae.core.dates import current_school_year
 from maeumnarae.views.shared.search_fields import search_input, search_select
 
@@ -346,7 +347,7 @@ class YearPreparationView:
                             fields['classroom'] = ui.input('반', value=value.get('classroom') or '').props('outlined').classes('flex-1 min-w-0')
                             fields['student_number'] = ui.input('번호', value=value.get('student_number') or '').props('outlined').classes('flex-1 min-w-0')
                         with ui.row().classes('w-full flex-nowrap items-start'):
-                            fields['birth_date'] = ui.date_input('생년월일', value=str(value.get('birth_date') or '')).props('outlined').classes('flex-1 min-w-0')
+                            fields['birth_date'] = DateInput('생년월일', value=str(value.get('birth_date') or '')).props('outlined').classes('flex-1 min-w-0')
                             fields['student_contact'] = ui.input('학생 연락처', value=value.get('student_contact') or '').props('outlined mask="###-####-####" inputmode="numeric"').classes('flex-1 min-w-0')
                         fields['notes'] = ui.textarea('학생 메모', value=value.get('notes') or '').props('outlined').classes('w-full')
                         if reverse:

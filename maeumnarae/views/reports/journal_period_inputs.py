@@ -3,6 +3,7 @@ from datetime import date
 
 from nicegui import ui
 
+from maeumnarae.views.shared.form_inputs import DateInput
 from maeumnarae.core.dates import current_school_year, school_year, today_kst
 from maeumnarae.views.shared.search_fields import search_select
 
@@ -15,8 +16,8 @@ def journal_period_inputs(*, start_label: str, end_label: str):
                            value='year', label='내보낼 기간').props('outlined').classes(width)
         year = search_select({}, label='학년도', with_input=True).props('outlined').classes(width)
         year.bind_visibility_from(period, 'value', backward=lambda value: value == 'year')
-        start = ui.date_input(start_label, value=date(school_year(today), 3, 1).isoformat()).props('outlined').classes(width)
-        end = ui.date_input(end_label, value=today.isoformat()).props('outlined').classes(width)
+        start = DateInput(start_label, value=date(school_year(today), 3, 1).isoformat()).props('outlined').classes(width)
+        end = DateInput(end_label, value=today.isoformat()).props('outlined').classes(width)
         for field in (start, end):
             field.bind_visibility_from(period, 'value', backward=lambda value: value == 'custom')
         status = ui.select({'completed': '완료만', 'completed_scheduled': '완료 및 예약'},

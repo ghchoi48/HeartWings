@@ -120,6 +120,8 @@ def read_rows(source, kind, operation, *, authenticated_metadata=None):
                 raise DatabaseError('백업의 자료 순서가 올바르지 않습니다. 다른 파일을 선택해 주세요.')
             operation.check()
             row = json.loads(record[0], object_pairs_hook=legacy._unique_object)
+            if table == 'school_settings' and kind == 'personal':
+                legacy.upgrade_personal_settings(row, metadata['schema_version'])
             legacy.upgrade_report_row(table, row, metadata['schema_version'])
             if table == 'students' and metadata['schema_version'] < 10 and isinstance(row, list):
                 row.append(None)

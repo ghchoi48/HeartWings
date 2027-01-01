@@ -38,7 +38,7 @@ class AutoLock:
     def update_label(self) -> None:
         if self.lock_button is not None:
             minutes, seconds = divmod(self.remaining, 60)
-            self.lock_button.set_text(f'{minutes:02d}:{seconds:02d}')
+            self.lock_button.set_text(f'잠금  {minutes:02d}:{seconds:02d}')
 
     async def activity(self) -> None:
         if self.locked:
@@ -87,9 +87,8 @@ class AutoLock:
 
     def install_header(self, header: ui.header) -> None:
         with header:
-            button = ui.button(icon='lock', color=None, on_click=self.lock).props(
-                'flat padding="2px 10px" aria-label="DB 잠금"').classes('ml-auto rounded-lg tabular-nums')
-            button.tooltip('DB 잠금')
+            button = ui.button(icon='lock_outline', color=None, on_click=self.lock).props(
+                'flat padding="2px 10px" aria-label="DB 잠금"').classes('lock-timer rounded-lg tabular-nums')
             self.install(button)
 
     def uninstall(self) -> None:

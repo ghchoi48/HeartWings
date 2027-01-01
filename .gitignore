@@ -54,6 +54,8 @@
 !/tests/test_automatic_protection.py
 !/tests/test_dates.py
 !/tests/test_journal_list.py
+!/tests/test_journal_export.py
+!/tests/test_school_display.py
 !/tests/test_journal_templates.py
 !/tests/test_updates.py
 !/tests/test_model_downloads.py
@@ -77,6 +79,7 @@
 !/tests/test_report_ai.py
 !/tests/test_case_integration.py
 !/tests/test_global_search.py
+!/tests/test_form_inputs.py
 !/tests/test_home_dashboard.py
 !/tests/test_roster_workspace.py
 

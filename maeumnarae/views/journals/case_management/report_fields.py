@@ -4,6 +4,7 @@ from copy import copy
 
 from nicegui import ui
 
+from maeumnarae.views.shared.form_inputs import DateInput
 from maeumnarae.core.report_forms import FormData, FormField
 from maeumnarae.core.rich_text import clean_html
 from maeumnarae.services.case_management.report_roles import COMPARISON, closing_actions, roles_for
@@ -143,7 +144,7 @@ def scale_control(field, value):
     with ui.row().classes('w-full items-center gap-3'):
         ui.label(str(field.minimum))
         control = ui.slider(min=field.minimum, max=field.maximum, step=field.step, value=value).props(
-            'snap label').classes('flex-1 min-w-0')
+            'snap label track-size=6px thumb-size=20px').classes('field-slider flex-1 min-w-0')
         ui.label(str(field.maximum))
     with ui.row().classes('w-full items-center gap-2 text-sm'):
         ui.label().bind_text_from(control, 'value', backward=lambda v: '미응답' if v is None else f'선택값 {v}')
@@ -181,7 +182,7 @@ def _control(field, value, *, closing=False):
     elif field.type == 'multiline':
         control = ui.textarea(value=value or '').props('autogrow rows=6').classes('report-multiline')
     elif field.type == 'date':
-        control = ui.date_input(value=value or '', placeholder='YYYY-MM-DD').props('clearable')
+        control = DateInput(value=value or '', placeholder='YYYY.MM.DD').props('clearable')
     else:
         control = ui.input(value=value or '')
     return control.props('outlined dense').classes('w-full')

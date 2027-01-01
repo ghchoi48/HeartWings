@@ -6,8 +6,8 @@ from contextlib import contextmanager
 from nicegui import ui
 
 
-_CARD_SHELL = 'w-full min-w-0 rounded-2xl border border-slate-200 bg-white p-0 overflow-hidden'
-_CARD_HEADER = 'p-6 text-slate-800 font-semibold'
+_CARD_SHELL = 'settings-card w-full min-w-0 rounded-2xl bg-white p-0 overflow-hidden'
+_CARD_HEADER = 'settings-heading text-slate-800 font-semibold'
 
 
 def action_card(title, icon, description, on_click):

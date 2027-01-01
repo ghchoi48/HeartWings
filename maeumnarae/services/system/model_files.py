@@ -26,10 +26,11 @@ def save_preference(path: Path, value: str):
         temporary.unlink(missing_ok=True)
 
 
-def install_files(client, directory, files, stage_for, progress=None, cancelled=None):
-    """이미 검증한 파일 크기도 전체 진행률에 포함한다."""
+def install_files(client, directory, files, stage_for, progress=None, cancelled=None) -> bool:
+    """기존 파일도 진행률에 포함하고, 새로 다운로드한 파일이 있는지 반환한다."""
     total = sum(size for _, size, _ in files.values())
     completed = 0
+    downloaded = False
     for name, (url, size, digest) in files.items():
         if cancelled and cancelled.is_set():
             raise InterruptedError
@@ -57,4 +58,6 @@ def install_files(client, directory, files, stage_for, progress=None, cancelled=
 
         download_verified(client, url, target, size, digest, on_progress=report if progress else None,
                           cancelled=cancelled)
+        downloaded = True
         completed += size
+    return downloaded

@@ -165,8 +165,8 @@ def scale_preview(field):
     with ui.row().classes('w-full items-center gap-3 text-sm'):
         ui.label(str(low))
         if high > low:
-            ui.slider(min=low, max=high, step=step, value=low).props('readonly snap tabindex=-1').classes(
-                'flex-1 min-w-0 pointer-events-none')
+            ui.slider(min=low, max=high, step=step, value=low).props('readonly snap tabindex=-1 track-size=6px thumb-size=20px').classes(
+                'field-slider flex-1 min-w-0 pointer-events-none')
             ui.label(str(high))
         ui.label(f'간격 {step}').classes('opacity-70')
 

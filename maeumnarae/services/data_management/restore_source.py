@@ -75,6 +75,8 @@ def open_source(uploaded, credential, operation, *, recovery=False):
 
 def full_columns(version):
     columns = dict(partial.COLUMNS)
+    if version < 17:
+        columns['school_settings'] = tuple(c for c in columns['school_settings'] if c != 'counselor_role')
     if 12 <= version < 16:
         for table in partial.REPORT_CONTENT_TABLES:
             fields = columns[table]

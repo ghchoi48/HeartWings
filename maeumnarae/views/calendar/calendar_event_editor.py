@@ -50,8 +50,8 @@ async def open_event_editor(repository, calendars, selected, on_change, entry=No
         reservation_data = await run.io_bound(reservation_options, repository.database) if entry is None else ({}, {}, {})
         duration = await run.io_bound(default_duration_minutes, repository.database, fallback=50) if entry is None else 50
         with ui.context.client.content:
-            with ui.dialog().props('persistent') as dialog, ui.card().classes('w-full max-w-4xl p-6 max-h-[90vh] overflow-y-auto'):
-                ui.label('일정 수정' if entry else '일정 추가').classes('text-xl font-bold')
+            with ui.dialog().props('persistent') as dialog, ui.card().classes('event-dialog w-full max-w-4xl p-6 max-h-[90vh] overflow-y-auto'):
+                heading = ui.label('일정 수정' if entry else '일정 추가').classes('text-xl font-bold')
                 target = ui.select(options, label='캘린더', value=entry.calendar_id if entry else default_calendar).props('outlined').classes('w-full')
                 if entry:
                     target.disable()
@@ -84,6 +84,9 @@ async def open_event_editor(repository, calendars, selected, on_change, entry=No
 
         def update_time_fields():
             counseling = is_reservation()
+            if not entry:
+                heading.text = '상담 예약' if counseling else '일정 추가'
+                save.text = '예약 저장' if counseling else '일정 저장'
             reservation.panel.set_visibility(counseling)
             reservation.start.set_visibility(counseling)
             reservation.duration.set_visibility(counseling)

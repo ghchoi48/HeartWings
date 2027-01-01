@@ -29,12 +29,14 @@ class ScheduledJournals(BuiltinWidget):
         self.is_active = context.is_active or (lambda: True)
 
     def build_header_actions(self):
+        self.count = ui.label().classes('pending-count')
+        with self.count:
+            self.summary = ui.tooltip()
         self.refresh = ui.button(icon='refresh', on_click=self.reload).props(
             'flat round dense aria-label="미작성 일지 새로고침"').classes('shrink-0').tooltip('새로고침')
 
     def build(self):
-        ui.label('현재 시각까지 · 상태가 예약인 일지 · 1시간마다 갱신').classes('text-xs text-slate-500')
-        self.body = ui.column().classes('w-full gap-3')
+        self.body = ui.column().classes('w-full gap-0')
 
     async def reload(self):
         if self.busy or self.body.is_deleted or not self.is_active() or self.home.database.is_locked:
@@ -45,34 +47,34 @@ class ScheduledJournals(BuiltinWidget):
             entries = await run.io_bound(self.home.scheduled_journals)
             if self.body.is_deleted or not self.is_active() or self.home.database.is_locked:
                 return
-            counts = dict.fromkeys(SCHEDULED_JOURNAL_LABELS.values(), 0)
+            counts = dict.fromkeys(SCHEDULED_JOURNAL_LABELS, 0)
             for entry in entries:
-                counts[SCHEDULED_JOURNAL_LABELS[entry.source]] += 1
+                counts[entry.source] += 1
+            self.summary.text = '현재 시각까지 시작한 예약 일지 · 오래된 순\n' + ' · '.join(
+                f'{SCHEDULED_JOURNAL_LABELS[kind]} {count}건' for kind, count in counts.items())
+            self.count.text = f'{len(entries):,}건'
             self.body.clear()
             with self.body:
-                with ui.row().classes('items-baseline gap-2'):
-                    ui.label(f'{sum(counts.values()):,}').classes('text-5xl font-bold text-primary tabular-nums')
-                    ui.label('건').classes('text-slate-500')
-                with ui.grid(columns=2).classes('journal-detail w-full gap-2'):
-                    for label, count in counts.items():
-                        with ui.row().classes('items-center justify-between rounded-lg bg-slate-50 p-3 gap-2'):
-                            ui.label(label).classes('text-sm text-slate-600')
-                            ui.label(f'{count:,}건').classes('font-semibold tabular-nums')
-                if not any(counts.values()):
+                if not entries:
                     ui.label('미작성 일지가 없습니다.').classes('text-sm text-slate-500')
-                else:
-                    ui.separator().classes('journal-detail')
-                    ui.label('미작성 일지 목록 · 오래된 순').classes('journal-detail text-sm font-semibold')
-                    for entry in entries:
-                        with ui.button(on_click=lambda entry=entry: self.open_journal(entry)).props(
-                                'flat no-caps align=left').classes('journal-detail w-full min-w-0'):
-                            with ui.column().classes('w-full min-w-0 gap-1'):
-                                ui.label(f'{entry.starts_at.astimezone(KST):%Y.%m.%d %H:%M} · '
-                                         f'{SCHEDULED_JOURNAL_LABELS[entry.source]}').classes('text-xs text-slate-500')
-                                ui.label(f'{entry.display_name} · {entry.title}').classes(
-                                    'w-full truncate text-left').tooltip(f'{entry.display_name} · {entry.title}')
+                for entry in entries:
+                    with ui.button(on_click=lambda entry=entry: self.open_journal(entry)).props(
+                            'flat no-caps align=left').classes('home-record w-full min-w-0'):
+                        with ui.column().classes('gap-0 min-w-0 flex-1'):
+                            if entry.source == 'group':
+                                ui.label(entry.display_name).classes('truncate w-full')
+                            else:
+                                self.name_label(entry.display_name).classes('truncate w-full')
+                            if entry.title and entry.title not in (entry.display_name, SCHEDULED_JOURNAL_LABELS[entry.source]):
+                                with ui.tooltip().bind_visibility_from(self.context, 'hide_names', value=False):
+                                    ui.label().bind_text_from(self.context, 'hide_names',
+                                                              backward=lambda hidden, e=entry: '' if hidden else e.title)
+                            ui.label(f'{entry.starts_at.astimezone(KST):%m.%d  %H:%M}').classes('text-sm text-slate-500')
+                        ui.label(SCHEDULED_JOURNAL_LABELS[entry.source]).classes('text-sm text-slate-600')
+                        ui.icon('edit')
         except DatabaseError as error:
             if not self.body.is_deleted:
+                self.count.text = ''
                 self.body.clear()
                 with self.body:
                     ui.label(str(error)).classes('text-sm text-red-700')

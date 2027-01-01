@@ -26,7 +26,7 @@ KINDS = {'personal': '사용자 개인 데이터', 'counseling_school': '상담 
 PartialBackupKind = Literal['personal', 'counseling_school']
 PERSONAL = {'home_preferences', 'home_todos', 'home_widget_state', 'google_calendar_subscriptions',
             'journal_pdf_templates', 'case_templates'}
-PERSONAL_SETTINGS = {'counselor_name', 'neis_api_key'}
+PERSONAL_SETTINGS = {'counselor_name', 'neis_api_key', 'counselor_role'}
 ONBOARDING = 'CREATE TABLE onboarding_state (id INTEGER PRIMARY KEY CHECK(id=1), step TEXT NOT NULL)'
 OPTIONAL_SCHEMAS = {'onboarding_state': ONBOARDING,
                     'journal_pdf_templates': TEMPLATE_SCHEMA,
@@ -82,6 +82,11 @@ def _missing_case_tables(kind, version):
     if version < 15:
         missing.add('student_genograms')
     return missing if kind == 'full' else _tables(kind).intersection(missing)
+
+
+def upgrade_personal_settings(row, version):
+    if version < 17 <= SCHEMA_VERSION and isinstance(row, list) and len(row) == 3:
+        row.append('전문상담교사')
 
 
 def upgrade_report_row(table, row, version):
@@ -331,6 +336,9 @@ def read_legacy_partial(source, kind):
         if not isinstance(data, dict) or missing.intersection(data):
             raise DatabaseError('부분 백업 테이블 목록이 올바르지 않습니다.')
         data.update({table: [] for table in missing})
+        if kind == 'personal' and isinstance(data.get('school_settings'), list):
+            for row in data['school_settings']:
+                upgrade_personal_settings(row, rows[0][2])
         if 12 <= rows[0][2] < 16 and kind == 'counseling_school':
             for table in REPORT_CONTENT_TABLES:
                 for row in data.get(table, []):

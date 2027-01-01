@@ -5,11 +5,12 @@ from collections.abc import Callable
 from nicegui import run, ui
 from pydantic import ValidationError
 
+from maeumnarae.views.shared.form_inputs import password_input
 from maeumnarae.core.database import DatabaseError
 from maeumnarae.services.school.neis import OFFICES
 from maeumnarae.core.models import SchoolSettings
 from maeumnarae.repositories.settings.school_settings_repo import SchoolSettingsRepository
-from maeumnarae.views.shared.school_picker import build_school_picker
+from maeumnarae.views.shared.school_picker import build_counselor_fields, build_school_picker
 
 
 def build_school_settings(repository: SchoolSettingsRepository,
@@ -27,12 +28,10 @@ def build_school_settings(repository: SchoolSettingsRepository,
     ui.separator()
     ui.label('상담실 정보').classes('font-semibold text-slate-700')
     fields['office_number'] = ui.input('사무실 전화번호').props('outlined maxlength=50').classes('w-full')
-    fields['counselor_name'] = ui.input('상담교사 이름').props(
-        'outlined maxlength=100 hide-hint hint="실명으로 입력해주세요. 일지 인쇄시 작성자 이름으로 사용됩니다."'
-    ).classes('w-full counselor-name')
+    build_counselor_fields(fields, SchoolSettings())
     ui.separator()
     ui.label('나이스 연동').classes('font-semibold text-slate-700')
-    fields['neis_api_key'] = ui.input('NEIS API 인증키', password=True, password_toggle_button=True).props(
+    fields['neis_api_key'] = password_input('NEIS API 인증키').props(
         'outlined maxlength=200 autocomplete=off').classes('w-full')
     with ui.expansion('인증키 용도 및 발급 방법', icon='help_outline').classes('w-full'):
         ui.label('학교 검색, 급식 식단과 학사일정 조회에 사용하는 나이스 교육정보 개방 포털의 인증키입니다. '

@@ -93,33 +93,5 @@ def install_windows_snap(window) -> None:
 
         form.Invoke(Action(begin))
 
-    def install_drag():
-        window.run_js("""
-            (() => {
-                if (window.__maeumnaraeNativeDrag) return;
-                window.__maeumnaraeNativeDrag = true;
-                let origin = null;
-                document.addEventListener('mousedown', event => {
-                    if (event.button !== 0 ||
-                        !event.target.closest('.pywebview-drag-region')) return;
-                    // Prevent pywebview's coordinate-based move handler from starting.
-                    event.stopImmediatePropagation();
-                    event.preventDefault();
-                    origin = {x: event.screenX, y: event.screenY};
-                }, true);
-                document.addEventListener('mousemove', event => {
-                    if (!origin) return;
-                    if (!(event.buttons & 1)) { origin = null; return; }
-                    if (Math.abs(event.screenX - origin.x) < 4 &&
-                        Math.abs(event.screenY - origin.y) < 4) return;
-                    origin = null;
-                    window.pywebview.api.start_window_move();
-                }, true);
-                document.addEventListener('mouseup', () => { origin = null; }, true);
-                window.addEventListener('blur', () => { origin = null; });
-            })();
-        """)
-
     window.expose(start_window_move)
     window.events.before_show += before_show
-    window.events.loaded += install_drag

@@ -28,6 +28,7 @@ from maeumnarae.services.transcription import (
 from maeumnarae.views.journals import transcript_autosave
 from maeumnarae.views.journals.transcript_link_dialog import choose_journal_link
 from maeumnarae.views.journals.transcript_window import TranscriptWindow
+from maeumnarae.views.shared.confirm_dialog import confirm_discard
 from maeumnarae.views.shared.search_fields import search_input
 
 MIME = {'.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4'}
@@ -262,16 +263,10 @@ class TranscriptView:
             await self.flush_changes(ticket)
         if ticket != self.ticket:
             return False
-        if self.has_unsaved_changes():
-            with ui.dialog().props('persistent') as confirm, ui.card():
-                ui.label('작업을 닫고 저장하지 않은 변경을 버릴까요?')
-                ui.button('계속 검토', on_click=lambda: confirm.submit(False))
-                ui.button('닫기', on_click=lambda: confirm.submit(True))
-            try:
-                if not await confirm:
-                    return False
-            finally:
-                confirm.delete()
+        if self.has_unsaved_changes() and not await confirm_discard(
+            '작업을 닫고 저장하지 않은 변경을 버릴까요?', cancel_text='계속 검토', confirm_text='닫기',
+        ):
+            return False
         self.close()
         return True
 
@@ -650,7 +645,9 @@ class TranscriptView:
                 self.dialog.delete()
                 with client.content:
                     self.build_review()
-                    if not saved:
+                    if saved:
+                        ui.notify('축어록 생성이 완료되었습니다.', type='positive')
+                    else:
                         ui.notify('축어록은 생성했지만 자동 저장에 실패했습니다.', type='negative')
                 await self.reload()
             else:

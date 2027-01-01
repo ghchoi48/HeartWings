@@ -122,14 +122,16 @@ def installed_models():
     return {name: present(model) for name, model in MODELS.items()}
 
 
-def install_and_select(name, progress=None, cancelled=None):
+def install_and_select(name, progress=None, cancelled=None) -> bool:
     model = MODELS[name]
     directory = model_directory()
     with _exclusive(), download_client(timeout=120, context=ssl_context()) as client:
-        install_files(client, directory / name, model.files, lambda _: '언어 모델 다운로드 중…', progress, cancelled)
+        downloaded = install_files(client, directory / name, model.files, lambda _: '언어 모델 다운로드 중…',
+                                   progress, cancelled)
         if cancelled and cancelled.is_set():
             raise InterruptedError
         save_preference(directory / 'selected-model.txt', name)
+        return downloaded
 
 
 def delete_model(name):

@@ -5,6 +5,7 @@ from datetime import date, timedelta
 
 from nicegui import run, ui
 
+from maeumnarae.views.shared.form_inputs import DateInput
 from maeumnarae.core.dates import school_year, today_kst
 from maeumnarae.core.database import DatabaseError
 from maeumnarae.services.reports.reporting import date_bounds
@@ -39,15 +40,14 @@ class StatisticsView:
         with ui.column().classes('w-full max-w-7xl mx-auto gap-5 p-4 md:p-8'):
             ui.label('상담 통계').classes('text-3xl font-bold text-slate-800')
             with ui.card().classes('w-full rounded-2xl p-5'):
-                with ui.row().classes('w-full items-end'):
-                    self.start = ui.date_input('통계 시작일', value=str(today.replace(day=1))).props('outlined')
-                    self.end = ui.date_input('통계 종료일', value=str(today)).props('outlined')
-                with ui.row().classes('w-full gap-2'):
+                with ui.row().classes('period-controls w-full items-end gap-3'):
+                    self.start = DateInput('통계 시작일', value=str(today.replace(day=1))).props('outlined')
+                    self.end = DateInput('통계 종료일', value=str(today)).props('outlined')
+                    ui.space()
                     for label, period in [('학년도', 'school_year'), ('지난달', 'last_month'),
                                           ('이번 달', 'this_month'), ('오늘', 'today')]:
                         ui.button(label, on_click=lambda _, period=period: self.set_period(period)).props(
-                            'outline dense no-caps').style(
-                            'width: 56px; height: 18px; min-height: 18px; padding: 0; font-size: 10px; line-height: 1;')
+                            'outline no-caps')
                 self.message = ui.label().classes('text-sm text-slate-500')
                 ui.label('종료일 포함 · 한국 시간 기준 · 유형/월/학년/분야는 완료 일지 기준').classes('text-sm text-slate-500')
                 ui.label('심리검사·교육/행사는 등록 건을 집계합니다. 학년은 현재 학생 정보 기준이며, 집단상담은 출석 학생의 학년별로 회기당 1건을 집계합니다.').classes('text-xs text-slate-500')
@@ -114,7 +114,7 @@ class StatisticsView:
             return
         if request != self.request:
             return
-        self.message.text = f'조회 기간: {start} ~ {end} · 전체 {report.total}건'
+        self.message.text = f'{start} ~ {end} · 전체 {report.total}건'
         with self.results:
             with ui.element('div').classes('grid grid-cols-1 md:grid-cols-2 xl:grid-cols-12 gap-4 w-full items-stretch'):
                 for label, value, icon in [
@@ -175,4 +175,4 @@ class StatisticsView:
         else:
             with ui.column().classes('w-full h-64 items-center justify-center gap-2'):
                 ui.icon('bar_chart', size='36px').classes('text-slate-400')
-                ui.label('선택 기간에 집계된 내역이 없습니다.').classes('text-sm text-slate-500')
+                ui.label('선택 기간에 집계된 내역이 없습니다. 조회 기간을 바꿔 보세요.').classes('text-sm text-slate-500')

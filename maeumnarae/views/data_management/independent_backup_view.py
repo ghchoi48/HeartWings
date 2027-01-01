@@ -2,6 +2,7 @@
 
 from nicegui import run, ui
 
+from maeumnarae.views.shared.form_inputs import password_input
 from maeumnarae.core.key_manager import MIN_PASSWORD_LENGTH
 from maeumnarae.core import key_manager as km
 from maeumnarae.core.database import DatabaseError
@@ -36,9 +37,9 @@ class IndependentBackupView:
             self.reuse = ui.radio({False: '별도의 백업 비밀번호 설정', True: '현재 마음나래 비밀번호 사용'},
                                   value=False).props('dense').classes('gap-2')
             self.warning = ui.label('현재 비밀번호를 입력하세요. 같은 비밀번호가 유출되면 현재 자료와 백업이 함께 위험해집니다.').classes('text-sm')
-            self.password = ui.input(f'백업 비밀번호 ({MIN_PASSWORD_LENGTH}글자 이상)', password=True, password_toggle_button=True).props(
+            self.password = password_input(f'백업 비밀번호 ({MIN_PASSWORD_LENGTH}글자 이상)').props(
                 'outlined rounded autofocus autocomplete=off').classes('w-full')
-            self.repeat = ui.input('백업 비밀번호 확인', password=True, password_toggle_button=True).props(
+            self.repeat = password_input('백업 비밀번호 확인').props(
                 'outlined rounded autocomplete=off').classes('w-full')
             ui.separator()
             self.recovery = ui.checkbox('이 백업 전용 복구 키 만들기').props('dense')

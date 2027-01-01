@@ -39,7 +39,8 @@ class Meal(BuiltinWidget):
             self.date_label = ui.label().classes('font-semibold text-slate-700')
             ui.button(icon='chevron_right', on_click=lambda: self.move(1)).props('flat round aria-label="다음 날짜 급식"')
         with ui.row().classes('w-full items-center gap-2'):
-            ui.select(MEALS, value='2', label='식사 구분', on_change=self.select).props('outlined dense').classes('flex-1')
+            ui.select(MEALS, value='2', on_change=self.select).props(
+                'outlined prefix=식사 aria-label="식사 구분"').classes('widget-field flex-1')
             ui.button('오늘', on_click=self.today).props('flat dense')
         self.results = ui.column().classes('w-full gap-2')
         ui.link('출처: 나이스 교육정보 개방 포털', SOURCE_URL, new_tab=True).classes('home-secondary text-xs text-slate-400')

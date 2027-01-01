@@ -5,6 +5,7 @@ from typing import get_args
 
 from nicegui import run, ui
 
+from maeumnarae.views.shared.form_inputs import DateInput
 from maeumnarae.views.shared.profile_fields import profile_fields
 from maeumnarae.views.shared.scroll_card import scroll_card
 from maeumnarae.core.dates import KST, current_school_year
@@ -190,7 +191,7 @@ class StudentView:
                                     'text-center text-sm text-slate-600')
                 with scroll_card('p-6'):
                     with ui.row().classes('w-full items-center justify-between'):
-                        ui.label('상담 타임라인').classes('text-xl font-bold')
+                        ui.label('상담 이력').classes('text-xl font-bold')
                         with ui.row().classes('items-center gap-2'):
                             pdf_button = ui.button('PDF', icon='picture_as_pdf', on_click=lambda: print_dialog(
                                 self.counseling.database, PrintRequest(student_id=student.id), pdf_button,
@@ -243,7 +244,8 @@ class StudentView:
                     target = normalize_target(entry.counseling_target)
                     target_label = TARGET_LABELS.get(target, target) or '미입력'
                     with ui.timeline_entry(title=date_label,
-                                           icon={'group': 'groups', 'special_education': 'menu_book'}.get(entry.kind, 'chat_bubble_outline')):
+                                           icon={'group': 'groups', 'special_education': 'menu_book'}.get(
+                                               entry.kind, 'chat_bubble_outline')).classes(f'history-{entry.kind}'):
                         if entry.kind == 'group':
                             ui.label(f'집단상담 · {entry.group_name} · {entry.duration_minutes}분').classes('text-sm text-slate-500')
                             ui.label(entry.title).classes('text-sm text-slate-500')
@@ -422,26 +424,26 @@ class StudentView:
             ui.label('학년도를 바꾸어 저장하면 해당 학년도의 학적을 추가하거나 수정합니다. 다른 학년도 이력은 유지됩니다.').classes('text-sm text-slate-500')
             with ui.column().classes('w-full gap-3'):
                 with ui.row().classes('w-full flex-nowrap items-start'):
-                    fields['name'] = ui.input('*이름', value=initial.get('name') or '').props('outlined').classes('flex-1 min-w-0')
+                    fields['name'] = ui.input('이름 (필수)', value=initial.get('name') or '').props('outlined aria-required=true').classes('flex-1 min-w-0')
                     fields['nickname'] = ui.input('별명', value=initial.get('nickname') or '').props('outlined').classes('flex-1 min-w-0')
                     fields['gender'] = ui.select(['남', '여', '기타'], label='성별',
                                                  value=initial.get('gender')).props('outlined clearable').classes('flex-1 min-w-0')
                 with ui.row().classes('w-full flex-nowrap items-start'):
-                    fields['school_year'] = ui.number('*학년도', value=initial.get('school_year', current_school_year()),
-                                                      min=1900, max=9999, step=1, precision=0).props('outlined').classes('flex-1 min-w-0')
+                    fields['school_year'] = ui.number('학년도 (필수)', value=initial.get('school_year', current_school_year()),
+                                                      min=1900, max=9999, step=1, precision=0).props('outlined aria-required=true').classes('flex-1 min-w-0')
                     grade = initial.get('grade', 1)
-                    fields['grade'] = ui.select(grade_options, label='*학년',
+                    fields['grade'] = ui.select(grade_options, label='학년',
                                                 value=grade if grade in grade_options else None).props('outlined').classes('flex-1 min-w-0')
-                    fields['classroom'] = ui.input('*반', value=initial.get('classroom', '')).props('outlined').classes('flex-1 min-w-0')
+                    fields['classroom'] = ui.input('반', value=initial.get('classroom', '')).props('outlined').classes('flex-1 min-w-0')
                     fields['student_number'] = ui.input('번호', value=initial.get('student_number') or '').props('outlined').classes('flex-1 min-w-0')
                 if grade not in grade_options and is_grade_applicable(initial.get('status')):
                     ui.label(f'기존 학년은 {grade}학년입니다. 현재 학교급에 맞는 학년을 선택해야 저장할 수 있습니다.').classes('text-sm text-amber-700')
                 with ui.row().classes('w-full flex-nowrap items-start'):
-                    fields['birth_date'] = ui.date_input('생년월일', value=str(initial.get('birth_date') or '')).props('outlined').classes('flex-1 min-w-0')
+                    fields['birth_date'] = DateInput('생년월일', value=str(initial.get('birth_date') or '')).props('outlined').classes('flex-1 min-w-0')
                     fields['student_contact'] = ui.input('학생 연락처', value=initial.get('student_contact', '')).props('outlined mask="###-####-####" inputmode="numeric"').classes('flex-1 min-w-0')
                     fields['risk_group'] = ui.select(list(get_args(StudentRiskGroup)), label='위험·관심군',
                                                      value=initial.get('risk_group')).props('outlined clearable').classes('flex-1 min-w-0')
-                fields['notes'] = ui.textarea('학생 메모', value=initial.get('notes', '')).props('outlined').classes('w-full')
+                fields['notes'] = ui.textarea('학생 메모', value=initial.get('notes', '')).props('outlined rows=2').classes('w-full')
                 current = by_year.get(fields['school_year'].value)
                 referrals = ui.select(
                     list(get_args(ExternalReferral)), label='외부 연계', multiple=True,
@@ -457,6 +459,7 @@ class StudentView:
 
                 fields['school_year'].on_value_change(load_year)
             error_label = ui.label().classes('text-red-700 text-sm whitespace-pre-wrap')
+            error_label.bind_visibility_from(error_label, 'text', backward=bool)
 
             async def save() -> None:
                 nonlocal saving
@@ -467,8 +470,25 @@ class StudentView:
                         {key: element.value for key, element in fields.items()},
                         guardian_contact=student.guardian_contact if student else ''))
                 except ValidationError as error:
-                    invalid = list(dict.fromkeys(FIELD_LABELS.get(str(e['loc'][0]) if e['loc'] else '', '입력값') for e in error.errors()))
-                    error_label.text = ', '.join(invalid) + ': 입력 형식과 길이를 확인하세요. 생년월일은 YYYY-MM-DD 형식입니다.'
+                    invalid = {e['loc'][0] for e in error.errors() if e['loc']}
+                    status = fields['status'].value
+                    if is_grade_applicable(status) and fields['grade'].value is None:
+                        invalid.add('grade')
+                    if status == '재학' and not (fields['classroom'].value or '').strip():
+                        invalid.add('classroom')
+                    messages = {
+                        'name': '이름을 1~100자로 입력하세요.',
+                        'school_year': '1900~9999 사이의 학년도를 입력하세요.',
+                        'grade': '학년을 선택하세요.',
+                        'classroom': '반을 1~30자로 입력하세요.',
+                        'birth_date': 'YYYY.MM.DD 형식으로 입력하세요.',
+                    }
+                    invalid.intersection_update(fields)
+                    for key in invalid:
+                        fields[key].error = messages.get(key, '입력 형식과 길이를 확인하세요.')
+                    error_label.text = '' if invalid else '학적 정보를 확인하세요.'
+                    if invalid:
+                        next(control for key, control in fields.items() if key in invalid).run_method('focus')
                     return
                 saving = True
                 save_button.disable()
@@ -490,10 +510,24 @@ class StudentView:
                     save_button.enable()
                     cancel.enable()
 
-            with ui.row().classes('w-full flex-nowrap items-center justify-end'):
+            with ui.row().classes('w-full flex-nowrap items-end justify-end'):
                 fields['status'] = ui.select(ENROLLMENT_STATUSES, label='학적 상태',
                                              value=initial.get('status', '재학')).props('outlined').classes('w-32 mr-auto')
                 bind_grade_state(fields['status'], fields['grade'])
+
+                def update_required():
+                    status = fields['status'].value
+                    for key, required in [('grade', is_grade_applicable(status)), ('classroom', status == '재학')]:
+                        control = fields[key]
+                        control.label = FIELD_LABELS[key] + (' (필수)' if required else '')
+                        control.props['aria-required'] = str(required).lower()
+                        if not required:
+                            control.error = None
+
+                fields['status'].on_value_change(update_required)
+                update_required()
+                for control in fields.values():
+                    control.on_value_change(lambda event: setattr(event.sender, 'error', None))
                 cancel = ui.button('취소', on_click=lambda: dialog.submit(None)).props('flat')
                 save_button = ui.button('저장', icon='save', on_click=save)
         try:

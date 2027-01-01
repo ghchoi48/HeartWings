@@ -38,20 +38,15 @@ try {
 '''
 
 
-# Keep Material 3 geometry while inheriting the existing application palette.
 WEATHER_CSS = """
 .weather-md3, .home-widget[data-kind="weather"] {
-    --weather-surface: transparent; --weather-container: transparent;
-    --weather-muted: #64748b;
-    --weather-primary: var(--app-primary-accent, var(--q-primary));
-    --weather-outline: #e5e7eb;
-    --weather-low: #2563eb; --weather-high: #dc2626;
-}
-body.body--dark .weather-md3, body.body--dark .home-widget[data-kind="weather"] {
-    --weather-muted: #b8c5d6;
-}
-.home-widget[data-kind="weather"].q-card {
-    border-radius: 28px; border: 1px solid transparent;
+    --weather-surface: var(--app-surface);
+    --weather-container: var(--app-pale);
+    --weather-muted: var(--app-muted);
+    --weather-primary: var(--app-primary-accent);
+    --weather-outline: var(--app-divider);
+    --weather-low: var(--app-info);
+    --weather-high: var(--app-destructive);
 }
 .weather-md3 { width: 100%; gap: 12px; container-type: inline-size; }
 .weather-location { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 500; }
@@ -60,7 +55,7 @@ body.body--dark .weather-md3, body.body--dark .home-widget[data-kind="weather"] 
 .weather-refresh.q-btn { background: var(--weather-container); color: var(--weather-primary) !important;
     width: 32px; height: 32px; flex-shrink: 0; }
 .weather-segments { flex-shrink: 0; border: 1px solid var(--weather-outline);
-    border-radius: 24px; overflow: hidden; box-shadow: none; }
+    border-radius: var(--row-radius); overflow: hidden; box-shadow: none; }
 .weather-segments .q-btn { min-height: 32px; padding: 4px 10px; box-shadow: none; font-weight: 500; }
 .weather-segments .q-btn + .q-btn { border-left: 1px solid var(--weather-outline); }
 .weather-segments .q-btn[aria-pressed="true"] .q-btn__content::before {
@@ -70,7 +65,7 @@ body.body--dark .weather-md3, body.body--dark .home-widget[data-kind="weather"] 
 .weather-segments .q-btn:focus-visible, .weather-refresh.q-btn:focus-visible {
     outline: 2px solid var(--weather-primary); outline-offset: 3px;
 }
-.weather-hero { width: 100%; padding: 20px; border-radius: 24px;
+.weather-hero { width: 100%; padding: 20px; border-radius: var(--row-radius);
     background: var(--weather-container); gap: 12px; }
 .weather-temperature { font-size: 56px; font-weight: 400; line-height: 1.1; letter-spacing: -2px; }
 .weather-unit { font-size: 24px; letter-spacing: 0; }
@@ -88,9 +83,9 @@ body.body--dark .weather-md3, body.body--dark .home-widget[data-kind="weather"] 
 .weather-forecast:first-child { background: var(--weather-container); }
 .weather-forecast .weather-temperatures { flex-direction: row; flex-wrap: nowrap;
     align-items: center; justify-content: center; gap: 4px; }
-.weather-state { width: 100%; padding: 24px 16px; border-radius: 24px;
+.weather-state { width: 100%; padding: 24px 16px; border-radius: var(--row-radius);
     background: var(--weather-container); gap: 12px; align-items: center; text-align: center; }
-.weather-caption { font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+.weather-caption { font-size: var(--type-small); line-height: 1.5; overflow-wrap: anywhere; }
 @container (max-width: 260px) {
     .weather-hero { padding: 16px; }
     .weather-temperature { font-size: 44px; }

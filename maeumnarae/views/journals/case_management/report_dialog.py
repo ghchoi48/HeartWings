@@ -204,7 +204,7 @@ class ReportDialog:
                 modes = {'legacy_html': '자유서식', 'structured': f'{form.name} · v{form.template_version}'}
             for key, name in modes.items():
                 self.modes[key] = ui.button(name, on_click=lambda k=key: self.switch(k)).props(
-                    'dense flat no-caps').classes('px-3 max-w-64 truncate').tooltip(name)
+                    'dense flat no-caps').classes('px-3 max-w-64 truncate')
 
     def can_select(self):
         return (not self.editor.original and isinstance(self.editor.data, FormData)

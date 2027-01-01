@@ -88,10 +88,10 @@ class CalendarView:
     def build(self) -> None:
         with ui.column().classes('w-full gap-5 p-4 md:p-8'):
             with ui.card().classes('w-full min-w-0 rounded-2xl p-5'):
-                with ui.row().classes('w-full items-center gap-2'):
-                    self.previous_button = ui.button('이전 달', icon='chevron_left').props('flat dense')
+                with ui.row().classes('calendar-tools w-full items-center gap-2'):
+                    self.previous_button = ui.button(icon='chevron_left').props('flat round dense aria-label="이전 달"')
                     self.heading = month_picker(lambda: self.anchor, self.go_to_month, heading_classes='text-xl font-bold')
-                    self.next_button = ui.button('다음 달').props('flat dense icon-right=chevron_right')
+                    self.next_button = ui.button(icon='chevron_right').props('flat round dense aria-label="다음 달"')
                     ui.button('오늘', on_click=self.today).props('outline')
                     self.refresh_button = calendar_refresh_button(on_click=self.force_reload)
                     self.update_status = google_status(self.window, lambda: self.google)
@@ -110,6 +110,7 @@ class CalendarView:
                                 ui.separator()
                                 with ui.row().classes('w-full gap-1'):
                                     self.hide_saturday = ui.checkbox('토요일 감추기', on_change=self.weekend_changed)
+                                    ui.space()
                                     self.hide_sunday = ui.checkbox('일요일 감추기', on_change=self.weekend_changed)
                                 ui.separator()
                                 ui.button('오프라인 캘린더 추가', icon='add', on_click=lambda: self.open_calendar_editor()).props('outline').classes('w-full')
@@ -294,7 +295,8 @@ class CalendarView:
             self.grid.navigate(anchor, anchor, self.mode.value, sequence=self.navigation_sequence)
         self.visible_range = period
         unit = {'month': '달', 'day': '날'}.get(self.mode.value, '주')
-        self.previous_button.text, self.next_button.text = f'이전 {unit}', f'다음 {unit}'
+        self.previous_button.props(f'aria-label="이전 {unit}"')
+        self.next_button.props(f'aria-label="다음 {unit}"')
         await self.load_visible_range()
 
     async def load_visible_range(self):

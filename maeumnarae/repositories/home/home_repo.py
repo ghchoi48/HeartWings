@@ -14,7 +14,14 @@ from maeumnarae.views.journals.counseling_content import clean_html
 from maeumnarae.services.school.school_timetable import normalize_timetable
 from maeumnarae.repositories.shared._support import utc_text
 
-DEFAULT_LAYOUT = [{'id': kind, 'kind': kind, 'span': 1} for kind in ('clock', 'meal', 'todo')]
+# 저장된 배치가 없는 경우에만 사용한다. 24열에서 18·12·6열로 줄여도 두 행을 유지한다.
+DEFAULT_LAYOUT = [
+    dict(id=kind, kind=kind, grid=GRID_VERSION, width=width, height=height)
+    for kind, width, height in (
+        ('today', 32, 320), ('calendar', 16, 320),
+        ('scheduled_journals', 16, 240), ('followups', 16, 240), ('todo', 16, 240),
+    )
+]
 
 
 SCHEDULED_JOURNAL_LABELS = {
@@ -222,6 +229,28 @@ class HomeRepository:
         size = {'grid': GRID_VERSION, 'width': width, 'height': height}
         state['sizes'].update(dashboard.migrate([], {kind: size}, self.normalize_layout)['sizes'])
         self.save_dashboard(state)
+
+    def daily_schedule(self, day: date):
+        """로컬 상담 일정과 학급을 한 스냅샷으로 읽는다. 일지 본문은 조회하지 않는다."""
+        from maeumnarae.core.models import format_enrollment
+        from maeumnarae.repositories.calendar.calendar_repo import CalendarRepository
+
+        with self.database.session() as connection:
+            ids = [row[0] for row in connection.execute("SELECT id FROM calendars WHERE source='counseling'")]
+            entries = CalendarRepository(self.database).events(
+                day, day, ids, connection=connection, include_details=False)
+            entries = [entry for entry in entries if entry.source in SCHEDULED_JOURNAL_LABELS
+                       and entry.starts_at.astimezone(KST).date() == day]
+            students = sorted({entry.owner_id for entry in entries if entry.student_name})
+            classes = {}
+            for start in range(0, len(students), 500):
+                batch = students[start:start + 500]
+                slots = ','.join('?' for _ in batch)
+                rows = connection.execute(
+                    f'SELECT id, grade, classroom, status FROM students WHERE id IN ({slots})', batch)
+                for key, grade, classroom, status in rows:
+                    classes[key] = format_enrollment(grade, classroom, None, status).replace(' · ', ' ')
+            return [(entry, classes.get(entry.owner_id, '') if entry.student_name else '') for entry in entries]
 
     def pending_followups(self) -> list[PendingFollowup]:
         with self.database.session() as con:

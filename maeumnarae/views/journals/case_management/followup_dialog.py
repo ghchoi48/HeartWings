@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from nicegui import run, ui
 
+from maeumnarae.views.shared.form_inputs import DateInput
 from maeumnarae.core.database import DatabaseError
 from maeumnarae.core.dates import KST, today_kst
 from maeumnarae.repositories.journals.followup_repo import FollowupRepository
@@ -158,7 +159,7 @@ class FollowupDialog:
                     ui.button(label, on_click=lambda k=code: self.quick(k)).props('flat dense')
                 ui.button('직접 선택', on_click=lambda: self.day.menu.open()).props('flat dense')
             with ui.element('div').classes('w-full grid grid-cols-1 sm:grid-cols-3 gap-3'):
-                self.day = field(ui.date_input('예정일', value=day.isoformat() if day else ''))
+                self.day = field(DateInput('예정일', value=day.isoformat() if day else ''))
                 self.clock = field(time_input('시작 시각 (한국)', value=journal.starts_at.time().isoformat()
                                               if journal else '09:00'))
                 self.duration = field(ui.number('상담 시간 (분)', value=journal.duration_minutes if journal else duration,

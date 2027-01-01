@@ -1,5 +1,6 @@
 """홈 위젯 등록부. 각 위젯의 UI와 동작은 개별 모듈에서 관리한다."""
 
+from maeumnarae.widgets.today import Today
 from maeumnarae.widgets.weather import Weather
 from maeumnarae.widgets.memo import Memo
 from maeumnarae.widgets.meal import Meal
@@ -11,5 +12,5 @@ from maeumnarae.widgets.school_timetable import SchoolTimetable
 from maeumnarae.widgets.calendar import CalendarWidget
 from maeumnarae.widgets.followups import Followups
 
-WIDGETS = {widget.kind: widget for widget in (DigitalClock, TodoList, TeacherSearch, Meal, Memo, Weather,
+WIDGETS = {widget.kind: widget for widget in (Today, DigitalClock, TodoList, TeacherSearch, Meal, Memo, Weather,
                                            ScheduledJournals, Followups, SchoolTimetable, CalendarWidget)}

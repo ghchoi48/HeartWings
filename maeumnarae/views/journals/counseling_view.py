@@ -4,6 +4,7 @@ from collections.abc import Awaitable, Callable
 from datetime import date, datetime
 from functools import partial
 
+from maeumnarae.views.shared.form_inputs import DateInput
 from maeumnarae.views.shared.scroll_card import scroll_card, shadow_scroll
 from maeumnarae.core.counseling_targets import TARGET_CATEGORIES, TARGET_LABELS, normalize_target
 from maeumnarae.core.dates import KST
@@ -148,24 +149,25 @@ class CounselingView:
         self.editor_original = {}
         self.journal_goals = None
         self.editor_attachments = None
+        self.editor_footer.clear()
         self.editor_container.clear()
         with self.editor_container:
-            ui.label('새 상담일지를 작성하거나, 상담일지를 선택해주세요').classes('text-slate-500')
+            ui.label('새 상담 일지를 작성하거나 왼쪽 목록에서 일지를 선택하세요.').classes('text-slate-500')
 
     def build(self) -> None:
         """선택 학생의 상담 사례 목록과 사례별 일지를 구성한다."""
-        with ui.column().classes('w-full gap-5 p-4 md:p-8'):
+        with ui.column().classes('journal-workspace w-full gap-3'):
             self.student_heading = ui.label('학생 관리에서 상담 대상 학생을 선택해 주세요.').classes('text-xl font-bold')
-            with ui.element('div').classes('w-full grid grid-cols-1 lg:grid-cols-[3fr_7fr] items-start gap-6'):
-                with scroll_card():
+            with ui.element('div').classes('journal-layout w-full grid grid-cols-1 lg:grid-cols-[3fr_7fr] items-stretch'):
+                with scroll_card(card_classes='case-list'):
                     with ui.row().classes('w-full items-center justify-between'):
-                        ui.label('상담 사례 목록').classes('text-lg font-bold')
+                        ui.label('상담 사례').classes('text-lg font-bold')
                         with ui.row().classes('items-center flex-nowrap gap-2'):
                             delete_button(self.students.database, 'case', lambda: self.selected_case,
                                           self.after_case_deleted, blocked=lambda: self.editor_open, icon_only=True)
-                            self.add_case = ui.button('새 상담 사례', icon='create_new_folder',
+                            self.add_case = ui.button('새 사례', icon='add',
                                                       on_click=lambda: self.open_case_editor(report_field='intake_html'))
-                            self.add_case.disable()
+                            self.add_case.props('flat dense aria-label="새 상담 사례"').disable()
                     with ui.row().classes('w-full items-center justify-between gap-1'):
                         self.case_filter = ui.toggle(FILTERS, value='all', on_change=self.filter_cases).props('dense no-caps')
                         self.state_button = ui.button('상태 변경', icon='sync_alt', on_click=self.open_state_menu).props('flat dense')
@@ -179,13 +181,14 @@ class CounselingView:
                     self.case_message = ui.label().classes('text-sm text-slate-500')
                     ui.separator()
                     with ui.row().classes('w-full items-center justify-between'):
-                        self.log_heading = ui.label('상담 일지 목록').classes('text-lg font-bold')
-                        self.add = ui.button('새 상담 일지', icon='edit_note', on_click=lambda: self.open_editor())
+                        self.log_heading = ui.label('상담 일지').classes('text-lg font-bold')
+                        self.add = ui.button('새 일지', icon='add', on_click=lambda: self.open_editor()).props(
+                            'flat dense aria-label="새 상담 일지"')
                         self.add.disable()
                     self.logs.build()
                 with ui.card().classes('counseling-editor-card w-full min-w-0 rounded-2xl p-0 gap-0'):
-                    with ui.row().classes('w-full items-center p-5'):
-                        self.report_menu = ui.dropdown_button('사례 보고서', icon='description', auto_close=True).props('outline')
+                    with ui.row().classes('journal-tools w-full items-center'):
+                        self.report_menu = ui.dropdown_button('사례 보고서', icon='description', auto_close=True).props('flat dense')
                         self.report_buttons = []
                         with self.report_menu, ui.column().classes('gap-0 items-stretch w-max'):
                             for label, icon, field in (
@@ -202,19 +205,20 @@ class CounselingView:
                             ui.separator()
                             ui.button('서식 관리', icon='tune', on_click=self.manage_templates).props('flat align=left no-wrap')
                         self.relationships = ui.button('생태도', icon='hub',
-                                                       on_click=lambda: self.open_case_tool(RelationshipDialog)).props('outline')
+                                                       on_click=lambda: self.open_case_tool(RelationshipDialog)).props('flat dense')
                         self.relationships.disable()
-                        self.goal_button = ui.button('상담 목표', icon='flag', on_click=self.open_goals).props('outline')
+                        self.goal_button = ui.button('상담 목표', icon='flag', on_click=self.open_goals).props('flat dense')
                         self.goal_button.disable()
                         self.followup_button = ui.button('추수 상담', icon='event_repeat',
-                                                         on_click=self.open_followups).props('outline')
+                                                         on_click=self.open_followups).props('flat dense')
                         self.followup_button.disable()
-                        self.case_pdf = ui.button('사례 PDF 출력', icon='picture_as_pdf',
-                                                  on_click=lambda: self.open_case_tool(CasePrintDialog)).props('outline')
+                        self.case_pdf = ui.button('사례 PDF', icon='picture_as_pdf',
+                                                  on_click=lambda: self.open_case_tool(CasePrintDialog)).props('flat dense')
                         self.case_pdf.disable()
                     ui.separator()
-                    with ui.element('div').classes('scroll-frame grid w-full min-w-0'), shadow_scroll().classes('p-5'):
+                    with ui.element('div').classes('scroll-frame grid w-full min-w-0'), shadow_scroll():
                         self.editor_container = ui.column().classes('w-full min-w-0 gap-4')
+                    self.editor_footer = ui.column().classes('journal-footer w-full gap-2')
                     self.clear_editor()
 
     async def select_student(self, student_id: int | None) -> None:
@@ -286,7 +290,7 @@ class CounselingView:
     async def load_counseling_options(self, preferred_id=None):
         await self._load_case_options(
             preferred_id, loading='상담 사례를 불러오는 중입니다…',
-            loaded='{count}개 사례 · 사례를 선택해 상담 일지를 확인하세요.',
+            loaded='상담 사례 {count}건',
             empty='등록된 사례가 없습니다. 새 상담 사례를 만들어 주세요.')
 
     async def _load_case_options(self, preferred_id: int | None, *, loading: str, loaded: str, empty: str) -> None:
@@ -371,7 +375,7 @@ class CounselingView:
         self.selected_case = current
         self.case_options = {c.id: c for c in self.filtered_cases(cases, current.id)}
         self.case_select.set_options({key: case_label(c) for key, c in self.case_options.items()}, value=current.id)
-        self.case_message.text = f'{len(self.case_options)}개 사례 · 사례를 선택해 상담 일지를 확인하세요.'
+        self.case_message.text = f'상담 사례 {len(self.case_options)}건'
 
     def open_state_menu(self):
         case = self.selected_case
@@ -553,8 +557,8 @@ class CounselingView:
             if entry.is_followup:
                 title = f'추수 상담 · {entry.counseling_area}' if entry.counseling_area else '추수 상담'
             with journal_card(
-                title=title,
-                details=f'{entry.starts_at.astimezone(KST):%Y.%m.%d %H:%M} · {STATUSES[entry.status]} · {entry.category} · {entry.duration_minutes}분',
+                title=f'{entry.starts_at.astimezone(KST):%Y.%m.%d  %H:%M}',
+                details=f'{STATUSES[entry.status]} · {entry.duration_minutes}분 · {title}',
                 on_open=lambda entry_id=entry.id: self.open_editor(entry_id),
             ) as row:
                 self.journal_selection.register(entry.id, row)
@@ -584,6 +588,7 @@ class CounselingView:
                 ui.notify('상담 일지를 찾을 수 없습니다. 목록을 새로고침해 주세요.', type='warning')
                 return
         self.journal_selection.select(entry.id if entry else None)
+        self.editor_footer.clear()
         self.editor_container.clear()
         with self.editor_container:
             _, fields, message, save_button = self.build_editor(entry)
@@ -595,6 +600,11 @@ class CounselingView:
         async def save() -> None:
             nonlocal entry
             if self.editor_saving or self.report_open or request != self.editor_request or not goals.active():
+                return
+            minutes = fields['duration_minutes']
+            if not minutes.value or not 1 <= minutes.value <= 1440 or int(minutes.value) != minutes.value:
+                minutes.error = '1~1,440분 중 정수만 입력하세요.'
+                minutes.run_method('focus')
                 return
             target = fields['counseling_target'].value
             if target not in TARGET_CATEGORIES:
@@ -618,6 +628,7 @@ class CounselingView:
             goals.freeze(True)
             for field in (*fields.values(), save_button):
                 field.disable()
+            save_button.props('loading')
             message.text = '저장 중입니다…'
             try:
                 save_record = partial(self.counseling.update, expected=entry) if entry else self.counseling.create
@@ -647,6 +658,7 @@ class CounselingView:
                     await self.on_saved(student.id)
             finally:
                 self.editor_saving = False
+                save_button.props(remove='loading')
                 if goals.active():
                     goals.freeze(False)
                 for field in (*fields.values(), save_button):
@@ -697,16 +709,16 @@ class CounselingView:
         if target not in TARGET_CATEGORIES:
             target = None
         with ui.column().classes('w-full min-w-0 gap-4') as panel:
-            ui.label('개인상담 일지').classes('text-lg font-bold')
             fields['category'] = ui.input('상담 유형', value=TARGET_CATEGORIES.get(target, initial['category']))
             fields['category'].set_visibility(False)
-            with ui.grid(columns=4).classes('w-full gap-4 items-start'):
-                fields['starts_on'] = ui.date_input('상담 날짜', value=local_start.date().isoformat()).props('outlined').classes('w-full min-w-0')
-                fields['starts_time'] = time_input('시작 시각 (한국 시각)', value=local_start.time().isoformat()).props('outlined').classes('w-full min-w-0')
-                fields['duration_minutes'] = ui.number('상담 시간 (분)', value=initial['duration_minutes'], min=1, max=1440, step=1).props('outlined').classes('w-full min-w-0')
+            with ui.grid(columns=4).classes('journal-fields w-full items-start'):
+                fields['starts_on'] = DateInput('상담 날짜', value=local_start.date().isoformat()).props('outlined').classes('w-full min-w-0')
+                fields['starts_time'] = time_input('시작 시각', value=local_start.time().isoformat()).props('outlined').classes('w-full min-w-0')
+                fields['duration_minutes'] = ui.number('상담 시간 (분)', value=initial['duration_minutes'], step=1).props('outlined').classes('w-full min-w-0')
+                fields['duration_minutes'].on_value_change(lambda: setattr(fields['duration_minutes'], 'error', None))
                 fields['status'] = ui.select(STATUSES, label='상담 상태', value=initial['status']).props('outlined').classes('w-full min-w-0')
             field_warnings = []
-            with ui.grid(columns=3).classes('w-full gap-4 items-start'):
+            with ui.grid(columns=3).classes('journal-fields w-full items-start'):
                 method = initial.get('counseling_method', '')
                 methods = ['면담', '전화상담', '사이버상담']
                 if method and method not in methods:
@@ -741,30 +753,40 @@ class CounselingView:
                 fields['counseling_target'].on_value_change(update_areas)
             for warning in field_warnings:
                 ui.label(warning).classes('text-sm text-amber-700')
-            with ui.element('div').classes('w-full grid grid-cols-1 lg:grid-cols-2 gap-4 items-start'):
+            with ui.grid(columns='minmax(0, 2fr) minmax(0, 1fr)').classes('w-full items-stretch gap-4'):
                 with ui.column().classes('w-full min-w-0 gap-3'):
-                    ui.label('상담 내용').classes('font-semibold')
+                    ui.label('상담 내용').classes('min-h-[32px] flex items-center font-semibold')
                     fields['content_markdown'] = rich_text_editor(
                         value=editor_html(initial['content_markdown'], initial.get('content_format', 'markdown')),
                         placeholder='상담 내용을 입력하세요.',
-                    ).classes('w-full').props('min-height=320px')
+                    ).classes('w-full grow').props('min-height=142px')
                 with ui.column().classes('w-full min-w-0 gap-3'):
-                    ui.label('비밀 메모').classes('font-semibold')
+                    with ui.row().classes('min-h-[32px] items-center gap-2 font-semibold'):
+                        ui.icon('lock_outline')
+                        ui.label('비밀 메모')
                     fields['private_note_html'] = rich_text_editor(
                         value=clean_html(initial.get('private_note_html', '')),
                         placeholder='비밀 메모를 입력하세요.',
-                    ).classes('w-full app-primary-soft').props("""min-height=320px :toolbar='[["bold", "italic", "underline", "strike"], ["unordered", "ordered"], ["indent", "outdent"], ["link"], ["left", "center", "right"], ["undo", "redo"]]'""")
+                    ).classes('w-full grow app-primary-soft').props("""min-height=142px :toolbar='[["bold", "italic", "underline", "strike"], ["unordered", "ordered"], ["indent", "outdent"], ["link"], ["left", "center", "right"], ["undo", "redo"]]'""")
             fields['follow_up'] = ui.textarea('후속 조치', value=initial['follow_up']).props('outlined rows=2 maxlength=20000').classes('w-full')
             self.journal_goals = JournalGoals(self.counseling.database, self.selected_case, entry)
-            message = ui.label().classes('text-sm text-red-700')
-            for field in fields.values():
-                field.on_value_change(lambda: message.set_text(''))
-            with ui.row().classes('w-full items-center'):
+            with ui.row().classes('w-full items-center gap-2'):
                 files = attachment_button(self.counseling.database, 'counseling', entry.id if entry else None)
                 add_draft_action(fields['content_markdown'], '개인상담', files)
                 if self.transcripts:
                     self.transcripts.journal_buttons('개인상담', files)
-                ui.space()
+
+        async def cancel():
+            if await self.confirm_editor_discard():
+                self.clear_editor()
+
+        with self.editor_footer:
+            message = ui.label().classes('journal-feedback text-sm').props('role=status')
+            for field in fields.values():
+                field.on_value_change(lambda: message.set_text(''))
+            with ui.row().classes('w-full items-center gap-2'):
+                ui.label('완료로 저장한 일지만 통계에 반영됩니다.').classes('text-sm text-slate-500 flex-1')
+                ui.button('취소', on_click=cancel).props('outline')
                 save = ui.button('일지 저장', icon='save')
                 save.attachments = files
         return panel, fields, message, save

@@ -5,6 +5,7 @@ from functools import partial
 from nicegui import run, ui
 from pydantic import ValidationError
 
+from maeumnarae.views.shared.form_inputs import password_input
 from maeumnarae.core.key_manager import MIN_PASSWORD_LENGTH
 from maeumnarae.core.database import Database, DatabaseError, validate_new_password
 from maeumnarae.core.live_database import issue_recovery_material, open_live_database
@@ -16,7 +17,7 @@ from maeumnarae.repositories.settings.onboarding_repo import OnboardingRepositor
 from maeumnarae.repositories.settings.school_settings_repo import SchoolSettingsRepository
 from maeumnarae.services.school.neis import OFFICES
 from maeumnarae.views.shared.recovery_download import RecoveryDownload, create_recovery_pdf
-from maeumnarae.views.shared.school_picker import build_school_picker
+from maeumnarae.views.shared.school_picker import build_counselor_fields, build_school_picker
 from maeumnarae.views.data_management.legacy_import_view import LegacyImportView
 from maeumnarae.views.students.roster_import_view import RosterImportView
 from maeumnarae.views.data_management.backup_restore_view import BackupRestoreView
@@ -96,8 +97,8 @@ class OnboardingView:
                     ui.icon('lock_outline', size='40px').classes('text-primary')
                     ui.label('학생들의 이야기를 안전하게').classes('text-xl font-bold')
                     ui.label(f'상담 자료를 보호할 DB 비밀번호를 {MIN_PASSWORD_LENGTH}글자 이상으로 설정해 주세요.')
-                    self.password = ui.input('DB 비밀번호', password=True, password_toggle_button=True).props('outlined').classes('w-full')
-                    self.confirmation = ui.input('새 DB 비밀번호 확인', password=True, password_toggle_button=True).props('outlined').classes('w-full')
+                    self.password = password_input('DB 비밀번호').props('outlined').classes('w-full')
+                    self.confirmation = password_input('새 DB 비밀번호 확인').props('outlined').classes('w-full')
                     self.controls.extend([self.password, self.confirmation])
                     self.button('다음', self.prepare, icon='arrow_forward')
                     self.confirmation.on('keydown.enter', self.prepare)
@@ -131,10 +132,8 @@ class OnboardingView:
                     self.fields['school_name'].value = self.settings.school_name
                     self.fields['neis_school_code'].value = self.settings.neis_school_code
                     self.fields['office_number'] = ui.input('사무실 전화번호', value=self.settings.office_number).props('maxlength=50')
-                    self.fields['counselor_name'] = ui.input('상담교사 이름', value=self.settings.counselor_name).props(
-                        'maxlength=100 hide-hint hint="실명으로 입력해주세요. 일지 인쇄시 작성자 이름으로 사용됩니다."'
-                    ).classes('counselor-name')
-                    for key in ('neis_office_code', 'school_level', 'office_number', 'counselor_name'):
+                    build_counselor_fields(self.fields, self.settings)
+                    for key in ('neis_office_code', 'school_level', 'office_number', 'counselor_name', 'counselor_role'):
                         field = self.fields[key]
                         field.props('outlined').classes('w-full')
                         self.controls.append(field)
@@ -321,7 +320,7 @@ class OnboardingView:
             self.message.set_text('학교급을 선택해 주세요.')
             return
         if any(not (self.fields[key].value or '').strip() for key in ('neis_office_code', 'school_name', 'counselor_name')):
-            self.message.set_text('교육청, 학교명 또는 센터명, 상담교사 이름을 확인해 주세요.')
+            self.message.set_text('교육청, 학교명 또는 센터명, 담당자 이름을 확인해 주세요.')
             return
         self.set_busy(True)
         try:

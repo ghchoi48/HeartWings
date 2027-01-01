@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 from nicegui import app, native, run, ui
+from maeumnarae.views.shared.form_inputs import password_input
 from maeumnarae.repositories.settings.onboarding_repo import OnboardingRepository
 from maeumnarae.repositories.settings.school_settings_repo import SchoolSettingsRepository
 from maeumnarae.views.shell.onboarding_view import OnboardingView
@@ -30,7 +31,7 @@ from maeumnarae.core.app_fonts import register_fonts
 from maeumnarae.views.shell.update_notification import StartupUpdateCheck
 
 
-SIDEBAR_WIDTH = 200
+SIDEBAR_WIDTH = 192
 SIDEBAR_COLLAPSED_WIDTH = 64
 
 
@@ -52,7 +53,6 @@ def register_page(path: Path, *, native_window: bool = False, keyslots: bool = T
     """페이지마다 비밀번호를 입력받는다. 전역으로 잠금 해제된 저장소를 공유하지 않는다."""
     register_fonts()
     app.on_shutdown(shutdown_google_sync)
-    ui.card.default_classes('shadow-md')
 
     app.add_static_files('/app-cursors', str(RESOURCE_ROOT / 'cursors'))
     app.add_static_files('/home-assets', str(RESOURCE_ROOT / 'home'))
@@ -77,10 +77,6 @@ def register_page(path: Path, *, native_window: bool = False, keyslots: bool = T
         ui.colors(primary=DEFAULT_PRIMARY, secondary='#64748b')
         ui.add_css(RESOURCE_ROOT / 'motion.css')
         ui.add_css('''
-            /* WKWebView에서도 Tailwind shadow-md와 같은 값을 직접 적용한다. */
-            .q-card.nicegui-card.shadow-md {
-                box-shadow: 0 4px 6px -1px rgba(0, 0, 0, .1), 0 2px 4px -2px rgba(0, 0, 0, .1);
-            }
             .app-calendar {
                 --fc-breezy-primary: var(--q-primary);
                 --fc-breezy-primary-over: var(--q-primary);
@@ -202,24 +198,6 @@ def register_page(path: Path, *, native_window: bool = False, keyslots: bool = T
                 background: linear-gradient(to top, var(--scroll-shadow), transparent);
                 opacity: var(--shadow-bottom, 0);
             }
-            .nicegui-drawer > .q-btn { flex-shrink: 0; }
-            .app-sidebar {
-                padding: 16px 8px;
-                overflow-x: hidden;
-                clip-path: inset(0 8px 0 0);
-            }
-            .app-sidebar > .q-btn {
-                width: calc(var(--sidebar-width) - 16px);
-                min-width: calc(var(--sidebar-width) - 16px);
-                padding-left: 12px;
-                padding-right: 12px;
-            }
-            .app-sidebar .q-btn__content {
-                justify-content: flex-start;
-                flex-wrap: nowrap;
-            }
-            .app-sidebar .q-icon { margin: 0; flex-shrink: 0; }
-            .sidebar-label { margin-left: 12px; white-space: nowrap; flex-shrink: 0; }
             .q-dialog__backdrop {
                 -webkit-backdrop-filter: blur(4px);
                 backdrop-filter: blur(4px);
@@ -268,8 +246,8 @@ def register_page(path: Path, *, native_window: bool = False, keyslots: bool = T
         ''')
         layout = ui.context.client.layout
         layout.style(f'--sidebar-width: {SIDEBAR_WIDTH}px; --sidebar-compact: {SIDEBAR_COLLAPSED_WIDTH}px')
-        drawer = ui.left_drawer(value=False, bordered=True).props(
-            f'width={SIDEBAR_WIDTH} behavior=desktop').classes('app-sidebar bg-white')
+        drawer = ui.left_drawer(value=False).props(
+            f'width={SIDEBAR_WIDTH} behavior=desktop').classes('app-sidebar')
         drawer.set_visibility(False)
 
         def toggle_sidebar():
@@ -278,22 +256,33 @@ def register_page(path: Path, *, native_window: bool = False, keyslots: bool = T
             drawer.props(f'width={SIDEBAR_COLLAPSED_WIDTH if collapsed else SIDEBAR_WIDTH}')
             sidebar_toggle.props(f'aria-expanded={str(not collapsed).lower()}')
 
-        with ui.header().classes('items-center justify-between flex-nowrap px-6') as header:
+        display = DisplaySettings(path.parent / 'display-settings.json')
+        lock_title = '' if first_run else display.lock_title(path)
+        with ui.header(wrap=False).classes('workspace-header items-center flex-nowrap') as header:
+            with ui.row().classes('app-brand items-center flex-nowrap'):
+                ui.image('/app-assets/logo.png').classes('app-logo').props('no-spinner')
+                ui.label('마음나래').classes('brand-name')
             sidebar_toggle = ui.button(icon='menu', color=None, on_click=toggle_sidebar).props(
                 'flat round dense aria-label="사이드바 접기/펼치기" aria-expanded=true')
             sidebar_toggle.tooltip('사이드바 접기/펼치기')
             sidebar_toggle.set_visibility(False)
-            with ui.row().classes('items-center gap-3 flex-1 flex-nowrap') as title:
-                ui.image('/app-assets/logo.png').classes('app-logo w-9 h-9').props('no-spinner')
-                school_heading = ui.label('마음나래 · Wee클래스').classes('text-lg font-bold')
+            with ui.row().classes('school-title items-center flex-nowrap min-w-0'):
+                school_heading = ui.label(lock_title or 'Wee클래스').classes('truncate')
+
+            def set_school_title(value):
+                title = value.removeprefix('마음나래 · ')
+                school_heading.set_text(title)
+                display.save_lock_title(path, title)
+
             if native_window:
                 ui.add_css('''
                     html:not(.window-maximized) .window-restore-icon,
                     html.window-maximized .window-maximize-icon { display: none; }
                 ''')
-                header.classes('flex-nowrap')
-                title.classes('pywebview-drag-region flex-1 self-stretch select-none')
-                title.on('dblclick', js_handler='() => window.pywebview?.api.toggle_maximize()')
+                header.classes('pywebview-drag-region select-none')
+                header.on('dblclick', js_handler='''event => {
+                    if (!event.target.closest('button')) window.pywebview?.api.toggle_maximize();
+                }''')
                 with ui.dialog().props('aria-labelledby="exit-dialog-title"') as exit_dialog, ui.card():
                     ui.label('마음나래를 종료할까요?').props('id=exit-dialog-title').classes('text-lg font-bold')
                     ui.label('저장하지 않은 내용은 사라집니다.')
@@ -301,7 +290,7 @@ def register_page(path: Path, *, native_window: bool = False, keyslots: bool = T
                         ui.button('취소', on_click=exit_dialog.close).props('flat autofocus')
                         ui.button('종료', color='negative').on(
                             'click', js_handler='() => window.pywebview.api.close_after_confirmation()')
-                with ui.row().classes('order-last items-center flex-nowrap gap-0'):
+                with ui.row().classes('window-buttons order-last items-center flex-nowrap gap-0'):
                     for label, icon, method in (
                         ('최소화', 'minimize', 'minimize_window'),
                         ('최대화 또는 이전 크기로 복원', None, 'toggle_maximize'),
@@ -315,14 +304,13 @@ def register_page(path: Path, *, native_window: bool = False, keyslots: bool = T
                         button.on('click', js_handler=f'() => window.pywebview?.api.{method}()')
                     ui.button(icon='close', color=None, on_click=exit_dialog.open).props(
                         'flat dense aria-label="종료"').classes('w-10').tooltip('종료')
-        display = DisplaySettings(path.parent / 'display-settings.json')
         display.install()
-        ui.context.client.content.classes('bg-slate-50')
-        root = ui.column().classes('app-content w-full flex-1 min-h-0 flex-nowrap overflow-auto bg-slate-50')
+        ui.context.client.content.classes('workspace')
+        root = ui.column().classes('app-content w-full flex-1 min-h-0 flex-nowrap overflow-auto')
 
         def start(database, header_title: str, counselor_name: str):
             root.clear()
-            school_heading.set_text(header_title)
+            set_school_title(header_title)
             sync = _start_calendar_sync(root, database)
 
             async def lock_database():
@@ -338,7 +326,8 @@ def register_page(path: Path, *, native_window: bool = False, keyslots: bool = T
             AppLayout(StudentRepository(database), CounselingRepository(database),
                       ReportingRepository(database), on_lock=lock_database,
                       display=display, counselor_name=counselor_name, show_google_connect=show_google_connect,
-                      on_header_change=school_heading.set_text, google_sync=sync).build(root, drawer, header)
+                      on_header_change=set_school_title, google_sync=sync).build(root, drawer, header)
+            layout.classes('workspace-ready')
             drawer.set_visibility(True)
             drawer.show()
             sidebar_toggle.set_visibility(True)
@@ -347,9 +336,9 @@ def register_page(path: Path, *, native_window: bool = False, keyslots: bool = T
             if first_run:
                 OnboardingView(path, start, header=header, keyslots=keyslots).build()
             else:
-                with ui.card().classes('w-full max-w-md m-auto p-8 rounded-2xl'):
+                with ui.card().classes('unlock-card w-full max-w-md m-auto p-8'):
                     ui.icon('lock_outline', size='40px').classes('text-primary')
-                    ui.label('학생들의 이야기를 안전하게').classes('text-xl font-bold')
+                    ui.label('마음나래 잠금 해제').classes('text-xl font-bold')
                     if rotation_pending(path):
                         ui.label('암호화 키 교체가 중단되었습니다. 새 비밀번호로 열면 교체를 마칩니다. 비밀번호를 잊었다면 새 복구 키로 재설정하세요. '
                                  '저장 공간과 파일 권한을 확인하고 다른 창을 닫아 주세요.')
@@ -358,13 +347,12 @@ def register_page(path: Path, *, native_window: bool = False, keyslots: bool = T
                         ui.label('보안 업데이트가 중단되었습니다. 업데이트할 때 정한 새 비밀번호로 마무리하세요.')
                         if needs_previous_password(path):
                             ui.label('원본 확인을 위해 업데이트 전 비밀번호도 필요합니다.')
-                            previous = ui.input('업데이트 전 비밀번호', password=True, password_toggle_button=True).props(
+                            previous = password_input('업데이트 전 비밀번호').props(
                                 'outlined autocomplete=off').classes('w-full')
                     legacy_candidate = not has_key_files(path)
                     if legacy_candidate:
                         ui.label('기존 비밀번호로 자료를 열면 보안 업데이트를 안내합니다.').classes('text-sm')
-                    password = ui.input('기존 비밀번호' if legacy_candidate else 'DB 비밀번호',
-                                        password=True, password_toggle_button=True).props('outlined autofocus').classes('w-full')
+                    password = password_input('기존 비밀번호' if legacy_candidate else 'DB 비밀번호').props('outlined autofocus').classes('w-full')
                     busy = False
 
                     async def unlock():

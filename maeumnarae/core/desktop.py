@@ -173,6 +173,10 @@ def _install_window_controls(window) -> None:
         state = 'true' if maximized else 'false'
         window.run_js(f'document.documentElement.classList.toggle("window-maximized", {state})')
 
+    def install_drag():
+        window.run_js((RESOURCE_ROOT / 'window-drag.js').read_text(encoding='utf-8'))
+
+    window.events.loaded += install_drag
     window.events.loaded += sync_maximize_icon
     window.events.maximized += sync_maximize_icon
     window.events.restored += sync_maximize_icon

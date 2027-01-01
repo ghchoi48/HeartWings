@@ -23,12 +23,14 @@ class JournalList:
         self.offset = 0
 
     def build(self, prefix: str = '일지 ') -> None:
-        self.cards = ui.column().classes('w-full gap-3')
+        self.cards = ui.column().classes('w-full gap-1')
         self.message = ui.label().classes('text-sm text-slate-500')
-        with ui.row().classes('w-full items-center justify-end'):
-            self.previous = ui.button(prefix + '이전', on_click=lambda: self.move(-1)).props('flat')
+        with ui.row().classes('journal-pager w-full items-center justify-between gap-1'):
+            self.previous = ui.button(icon='chevron_left', on_click=lambda: self.move(-1)).props(
+                f'flat round dense aria-label="{prefix}이전"')
             self.page_label = ui.label()
-            self.next = ui.button(prefix + '다음', on_click=lambda: self.move(1)).props('flat')
+            self.next = ui.button(icon='chevron_right', on_click=lambda: self.move(1)).props(
+                f'flat round dense aria-label="{prefix}다음"')
         self.reset()
 
     def reset(self) -> None:
@@ -70,6 +72,6 @@ class JournalList:
             self.render(entries)
         self.message.text = f'이 페이지에 {len(entries)}건{self.count_suffix}' if entries else self.empty
         page = offset // PAGE_SIZE + 1
-        self.page_label.text = f'{page}페이지/{pages}페이지'
+        self.page_label.text = f'{page} / {pages} 페이지'
         self.previous.set_enabled(page > 1)
         self.next.set_enabled(page < pages)

@@ -3,6 +3,25 @@
 from nicegui import ui
 
 
+TOOL_TIPS = {
+    'bold': '굵게',
+    'italic': '기울임꼴',
+    'underline': '밑줄',
+    'strike': '취소선',
+    'unordered': '글머리 기호 목록',
+    'ordered': '번호 매기기',
+    'indent': '들여쓰기',
+    'outdent': '내어쓰기',
+    'link': '링크 삽입 또는 수정',
+    'left': '왼쪽 정렬',
+    'center': '가운데 정렬',
+    'right': '오른쪽 정렬',
+    'justify': '양쪽 정렬',
+    'undo': '실행 취소',
+    'redo': '다시 실행',
+}
+
+
 ORDERED_LIST_CSS = '''
 @counter-style editor-hangul {
     system: alphabetic;
@@ -148,6 +167,7 @@ def rich_text_editor(*args, **kwargs) -> ui.editor:
     ui.add_css(ORDERED_LIST_CSS + UNORDERED_LIST_CSS)
     ui.run_javascript(INSTALL_LINK_CURSOR)
     editor = ui.editor(*args, **kwargs).classes('ctrl-link-editor')
+    editor.props['definitions'] = {name: {'tip': text} for name, text in TOOL_TIPS.items()}
     editor.on('click', js_handler=OPEN_LINK_ON_CTRL_CLICK)
     editor.on('keydown.capture', js_handler=AUTO_LINK_ON_SPACE)
     return editor

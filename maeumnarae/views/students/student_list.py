@@ -29,11 +29,15 @@ class StudentList:
               risk_group_filter: bool = False,
               on_add: Callable[[], Awaitable[None] | None] | None = None) -> None:
         """현재 컨테이너에 목록 카드를 만들고 기본적으로 최초 조회를 예약한다."""
-        with scroll_card(card_classes='h-full'):
+        with scroll_card(card_classes='student-list h-full'):
             with ui.row().classes('w-full items-center justify-between'):
                 ui.label('학생 목록').classes('text-xl font-bold')
                 if on_add is not None:
                     ui.button('학생 추가', icon='person_add', on_click=on_add)
+            with ui.row().classes('w-full items-center gap-2') as self.retry:
+                ui.label('학생 목록을 불러오지 못했습니다.').classes('text-sm text-slate-600')
+                ui.button('다시 시도', on_click=self.reload).props('flat dense')
+            self.retry.set_visibility(False)
             columns = [
                 {'name': name, 'label': label, 'field': name, 'align': 'left'}
                 for name, label in [('name', '이름'), ('nickname', '별명'), ('gender', '성별'), ('grade', '학년'), ('classroom', '반')]
@@ -46,15 +50,14 @@ class StudentList:
             with self.table.add_slot('top'):
                 search = search_input('학생 검색', placeholder='이름, 별명, 성별, 학년, 반').props(
                     'outlined dense clearable').classes('w-full').bind_value(self.table, 'filter')
-                if risk_group_filter or special_education_filter:
+                if risk_group_filter:
                     with search.add_slot('append'):
-                        if risk_group_filter:
-                            ui.checkbox('위험관리군', on_change=self._change_risk_group_filter).props(
-                                'dense').classes('text-xs').on('click.stop', lambda: None).tooltip(
-                                    '위험군, 고위험군, 관심군(일반·우선) 학생만 표시합니다.')
-                        if special_education_filter:
-                            ui.checkbox('일지있음', on_change=self._change_special_education_filter).props(
-                                'dense').classes('text-xs').on('click.stop', lambda: None)
+                        ui.checkbox('위험관리군', on_change=self._change_risk_group_filter).props(
+                            'dense').classes('field-filter').tooltip(
+                                '위험군, 고위험군, 관심군(일반·우선) 학생만 표시합니다.')
+                if special_education_filter:
+                    with ui.row().classes('w-full items-center gap-x-4 gap-y-0'):
+                        ui.checkbox('일지 있음', on_change=self._change_special_education_filter).props('dense')
             self.table.on('rowClick', self._select_student,
                           js_handler='(event, row) => emit(row.id)')
         if autoload:
@@ -65,6 +68,7 @@ class StudentList:
         self.list_request += 1
         request = self.list_request
         self.table.rows = []
+        self.retry.set_visibility(False)
         self.table.props('loading')
         try:
             students = []
@@ -79,6 +83,7 @@ class StudentList:
                     break
         except DatabaseError as error:
             if request == self.list_request:
+                self.retry.set_visibility(True)
                 ui.notify(str(error), type='negative')
             return
         finally:

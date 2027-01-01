@@ -9,6 +9,7 @@ from uuid import uuid4
 from nicegui import run, ui
 
 from maeumnarae.core.database import DatabaseError
+from maeumnarae.core.dates import today_kst
 from maeumnarae.views.home import dashboard_layout as layout
 from maeumnarae.views.home.widget_host import SharedRequests, WidgetCard, WidgetContext
 from maeumnarae.widgets import WIDGETS
@@ -56,14 +57,21 @@ class HomeView:
         self.greeting.text = f'{name + " " if name else ""}선생님, {self.welcome_message}'
 
     def build(self, counselor_name: str = ''):
-        with ui.column().classes('w-full mx-auto gap-6 p-4 md:p-8'):
-            with ui.row().classes('w-full items-center justify-between gap-4'):
-                with ui.column().classes('gap-1'):
-                    ui.label('오늘도, 마음을 잇는 시간').classes('text-3xl font-bold text-slate-800')
-                    self.greeting = ui.label().classes('text-slate-500')
-                    self.set_counselor_name(counselor_name)
-                self.edit_button = ui.button('위젯 편집', icon='dashboard_customize', on_click=self.toggle_edit)
+        with ui.column().classes('home-workspace w-full'):
+            with ui.row().classes('home-heading w-full items-center gap-3'):
+                ui.label('오늘의 업무').classes('text-3xl font-bold')
+                self.date = ui.label().classes('text-slate-600')
+                self.current_day = None
+                self.update_date()
+                ui.space()
+                self.privacy = ui.switch('이름 가리기', value=True, on_change=self.mask_names).props('dense')
+                self.edit_button = ui.button('위젯 편집', icon='dashboard_customize', on_click=self.toggle_edit).props('outline')
                 self.edit_button.disable()
+            with self.date:
+                with ui.tooltip():
+                    ui.label('오늘도, 마음을 잇는 시간').classes('font-bold')
+                    self.greeting = ui.label()
+                    self.set_counselor_name(counselor_name)
             with ui.row().classes('w-full items-center gap-3') as self.controls:
                 self.add_button = ui.button('위젯 추가', icon='add', on_click=self.open_picker).props('outline')
                 self.add_button.disable()
@@ -101,7 +109,20 @@ class HomeView:
         self.cards.clear()
         self.requests.cancel()
 
+    def mask_names(self):
+        for card in self.cards.values():
+            card.context.hide_names = self.privacy.value
+
+    def update_date(self):
+        day = today_kst()
+        if self.current_day != day:
+            self.current_day = day
+            self.date.text = f'{day.year}년 {day.month}월 {day.day}일 {"월화수목금토일"[day.weekday()]}요일'
+
     def update_widgets(self):
+        self.update_date()
+        if not self.is_active() and not self.privacy.value:
+            self.privacy.value = True
         for card in self.cards.values():
             card.update()
 
@@ -125,7 +146,8 @@ class HomeView:
             for ident, kind in instances.items():
                 if ident not in self.cards:
                     context = WidgetContext(ident, self.repository, self.teachers, *self.navigation,
-                                            self.is_active, self.requests.fetch, calendar_window=self.calendar_window)
+                                            self.is_active, self.requests.fetch, calendar_window=self.calendar_window,
+                                            hide_names=self.privacy.value)
                     self.cards[ident] = WidgetCard(WIDGETS[kind], context, self.remove)
         saved = self.state['layouts']
         previews = {c: saved[str(c)] if str(c) in saved else layout.project(saved['24'], c)

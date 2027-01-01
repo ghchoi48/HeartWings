@@ -2,6 +2,7 @@
 
 from nicegui import run, ui
 
+from maeumnarae.views.shared.form_inputs import password_input
 from maeumnarae.core.key_manager import MIN_PASSWORD_LENGTH
 from maeumnarae.core.database import Database, DatabaseError, validate_new_password
 from maeumnarae.views.settings.recovery_settings_view import build_recovery_settings
@@ -71,11 +72,11 @@ def build_password_settings(database: Database) -> None:
                      '유출이 의심되면 상세 보안 설정에서 암호화 키를 교체하세요.')
         else:
             ui.label('이 DB는 이전 형식입니다. 비밀번호를 변경하면 전체 DB를 다시 암호화합니다.')
-        current = ui.input('현재 비밀번호', password=True, password_toggle_button=True).props(
+        current = password_input('현재 비밀번호').props(
             'outlined autofocus autocomplete=current-password').classes('w-full')
-        new = ui.input('새 비밀번호', password=True, password_toggle_button=True).props(
+        new = password_input('새 비밀번호').props(
             'outlined autocomplete=new-password').classes('w-full')
-        confirmation = ui.input('새 비밀번호 확인', password=True, password_toggle_button=True).props(
+        confirmation = password_input('새 비밀번호 확인').props(
             'outlined autocomplete=new-password').classes('w-full')
         progress = ui.label('비밀번호를 변경하고 있습니다. 저장을 마칠 때까지 창을 닫지 마세요.').props('role=status')
         progress.set_visibility(False)

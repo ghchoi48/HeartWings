@@ -1,0 +1,71 @@
+"""화면에 표시하는 날짜·시각과 폼이 저장하는 값의 호환성."""
+
+from types import SimpleNamespace
+from unittest import TestCase
+
+from nicegui import Client, ui
+
+from maeumnarae.views.shared.form_inputs import DateInput, password_input, period_days
+from maeumnarae.views.shared.time_inputs import storage_time, time_input
+
+
+class FormInputTests(TestCase):
+    def setUp(self):
+        client = Client(ui.page('/test-form-inputs'))
+        self.addCleanup(client.delete)
+        self.enterContext(client.content)
+
+    def test_single_date_picker_keeps_iso_in_change_events(self):
+        events = []
+        field = DateInput('상담 날짜', value='2026-12-16',
+                          on_change=lambda event: events.append((event.previous_value, event.value)))
+        self.assertEqual(field.props['model-value'], '2026.12.16')
+        field.picker.value = '2027-01-03'
+        self.assertEqual(field.value, '2027-01-03')
+        self.assertEqual(field.props['model-value'], '2027.01.03')
+        self.assertEqual(events, [('2026-12-16', '2027-01-03')])
+        field.value = None
+        self.assertIsNone(field.picker.value)
+        self.assertIsNone(field.props['model-value'])
+
+    def test_typed_range_and_calendar_use_the_same_dates(self):
+        field = DateInput('운영 기간', range_input=True)
+        field.value = field._event_args_to_value(SimpleNamespace(args='2026.12.01 ~ 2026.12.20'))
+        self.assertEqual(field.value, '2026-12-01 - 2026-12-20')
+        self.assertEqual(field.picker.value, {'from': '2026-12-01', 'to': '2026-12-20'})
+        field.picker.value = {'from': '2026-12-13', 'to': '2026-12-24'}
+        self.assertEqual(field.props['model-value'], '2026.12.13 ~ 2026.12.24')
+        self.assertEqual(field._event_args_to_value(SimpleNamespace(args='2026-12-31')), '2026-12-31')
+
+    def test_period_length_includes_both_ends_and_leap_day(self):
+        self.assertEqual(period_days('2024-02-28 - 2024-03-01'), 3)
+        self.assertEqual(period_days('2026-12-16'), 1)
+        for invalid in [None, '', '2026-12-', '2026-12-16 - ', '2026-12-16 - 2026-12-12']:
+            self.assertEqual(period_days(invalid), 0)
+
+    def test_time_picker_preserves_midnight_and_noon(self):
+        field = time_input('시각', value='00:05')
+        self.assertEqual(field.value, '오전 12:05')
+        self.assertEqual(field.picker.value, 'AM 12:05')
+        field.picker.value = 'PM 12:05'
+        self.assertEqual(field.value, '오후 12:05')
+        self.assertEqual(storage_time(field.value), '12:05')
+        field.value = '오전 12:30'
+        self.assertEqual(storage_time(field.value), '00:30')
+        self.assertEqual(field.picker.value, 'AM 12:30')
+
+    def test_password_visibility_control_follows_enabled_state(self):
+        field = password_input('비밀번호')
+        self.assertEqual(field.props['type'], 'password')
+        button, = field.slots['append'].children
+        field.disable()
+        self.assertFalse(button.enabled)
+        field.enable()
+        self.assertTrue(button.enabled)
+
+    def test_disabled_fields_disable_picker_buttons(self):
+        for field in (DateInput('날짜'), time_input('시각')):
+            field.disable()
+            self.assertFalse(field.button.enabled)
+            field.enable()
+            self.assertTrue(field.button.enabled)

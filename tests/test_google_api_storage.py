@@ -305,7 +305,7 @@ class BackupTests(DatabaseTest):
         self.addCleanup(db.lock)
         return db
 
-    def check_clean(self, path, credential, kind='full', version=16):
+    def check_clean(self, path, credential, kind='full', version=schema.SCHEMA_VERSION):
         with restore_source.open_source(path, credential, BackupOperation()) as (source, info, metadata):
             self.assertEqual((info['kind'], info['schema_version']), (kind, version))
             with source.session() as con:
@@ -326,6 +326,8 @@ class BackupTests(DatabaseTest):
 
     def test_full_and_partial_roundtrip_and_safety(self):
         source = self.open()
+        with source.session(write=True) as con:
+            con.execute("UPDATE school_settings SET counselor_role='전문상담사' WHERE id=1")
         local_data(source)
         repo, item = connected(source)
         repo.save_split(item, GoogleSplit(api_calendar_id=item.id, parent_id='private-parent',
@@ -346,6 +348,8 @@ class BackupTests(DatabaseTest):
                 self.integrity(db)
                 self.assertFalse(any(snapshot(db, GOOGLE_API_TABLES).values()))
                 with db.session() as con:
+                    role = con.execute('SELECT counselor_role FROM school_settings WHERE id=1').fetchone()[0]
+                    self.assertEqual(role, '전문상담교사' if kind == 'counseling_school' else '전문상담사')
                     self.assertFalse({r[0] for r in con.execute('SELECT name FROM sqlite_sequence')}
                                      & GOOGLE_API_TABLES.keys())
                     self.assertEqual(con.execute('SELECT ics FROM google_calendar_subscriptions').fetchone()[0],
@@ -393,11 +397,13 @@ class BackupTests(DatabaseTest):
                 patch.object(live, 'SCHEMA_VERSION', 12), patch.object(backup_keys, 'SCHEMA_VERSION', 12), \
                 patch.object(partial_backup, 'SCHEMA_VERSION', 12), patch.object(independent_backup, 'SCHEMA_VERSION', 12), \
                 patch.object(partial_backup_files, 'SCHEMA_VERSION', 12), \
-                patch.object(partial_backup, 'COLUMNS', columns), patch.object(independent_backup, 'SCHEMA', ddl):
+                patch.object(partial_backup, 'COLUMNS', columns):
             source = self.open()
             local_data(source)
             seed(source)
             with source.session(write=True) as con:
+                con.execute('ALTER TABLE school_settings DROP COLUMN counselor_role')
+                old_school = con.execute("SELECT sql FROM sqlite_master WHERE name='school_settings'").fetchone()[0]
                 for table, extra, values in (
                         ('case_reports', '', ''),
                         ('case_report_versions', ',html', ",'이전 본문'"),
@@ -406,8 +412,10 @@ class BackupTests(DatabaseTest):
                         (case_id,kind,format,status,revision,created_at,updated_at,author{extra})
                         SELECT id,'intake','legacy_html','completed',1,created_at,updated_at,author{values}
                         FROM counseling_cases WHERE id=1""")
-            paths = {kind: independent_backup.create(source, self.root / f'old-{kind}.mnbak', PASSWORD, kind=kind)
-                     for kind in ('full', 'personal', 'counseling_school')}
+            backup_ddl = tuple(old_school if sql.startswith('CREATE TABLE school_settings (') else sql for sql in ddl)
+            with patch.object(independent_backup, 'SCHEMA', backup_ddl):
+                paths = {kind: independent_backup.create(source, self.root / f'old-{kind}.mnbak', PASSWORD, kind=kind)
+                         for kind in ('full', 'personal', 'counseling_school')}
         for kind, path in paths.items():
             self.check_clean(path, PASSWORD, kind, version=12)
             target = self.target(kind)

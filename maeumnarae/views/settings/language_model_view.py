@@ -68,11 +68,13 @@ def build_language_settings():
             else:
                 report('설치 파일 확인 중…', 0)
                 loop = asyncio.get_running_loop()
-                await asyncio.to_thread(models.install_and_select, name,
-                                        lambda *args: loop.call_soon_threadsafe(report, *args), cancelled)
+                downloaded = await asyncio.to_thread(
+                    models.install_and_select, name, lambda *args: loop.call_soon_threadsafe(report, *args), cancelled)
                 active = name
                 ready[name] = True
                 message = f'{name} 모델을 채팅과 일지·사례 보고서 초안 작성에 사용합니다.'
+                if downloaded and not status.is_deleted:
+                    ui.notify(f'{name} 언어 모델 다운로드가 완료되었습니다.', type='positive')
         except models.LanguageModelError as error:
             message = str(error)
         except InterruptedError:

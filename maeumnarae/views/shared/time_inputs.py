@@ -5,6 +5,8 @@ from datetime import time
 
 from nicegui import binding, ui
 
+from maeumnarae.views.shared.form_inputs import picker_cancel_button
+
 
 def parse_time(value: str) -> time:
     """화면의 A hh:mm 또는 기존 ISO 시각을 시간대 없는 시각으로 읽는다."""
@@ -47,12 +49,11 @@ def time_input(label: str, *, value: str | None = '') -> ui.time_input:
     control.picker.bind_value(control,
                              forward=lambda value: _period_text(value, korean=True),
                              backward=lambda value: _period_text(value, korean=False))
-    control.picker.classes('korean-time-picker')
-    # QTime의 AM/PM 헤더는 locale 옵션과 무관하게 영문으로 고정되어 있다.
-    ui.add_css('''
-        .korean-time-picker .q-time__header-ampm .q-time__link { font-size: 0; }
-        .korean-time-picker .q-time__header-ampm .q-time__link::after { font-size: 14px; }
-        .korean-time-picker .q-time__header-ampm .q-time__link:first-child::after { content: '오전'; }
-        .korean-time-picker .q-time__header-ampm .q-time__link:last-child::after { content: '오후'; }
-    ''')
+    control.button.classes('field-action field-clock').props('dense aria-label="시각 선택"')
+    control.button.bind_enabled_from(control, 'enabled')
+    control.menu.props('anchor="center middle" self="center middle"').classes('field-picker time-picker')
+    control.picker.classes('korean-time-picker').props('flat')
+    with control.menu, ui.row().classes('picker-actions'):
+        picker_cancel_button(control)
+        ui.button('확인', on_click=control.menu.close)
     return control

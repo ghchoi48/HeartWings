@@ -35,6 +35,9 @@ class Followups(BuiltinWidget):
                 ui.label('추수 상담을 불러오지 못했습니다.')
                 return
             today = today_kst()
+            if not entries:
+                ui.label('예정된 추수 상담이 없습니다.').classes('text-sm text-slate-500')
+                return
             self.group('기한 지남', [e for e in entries if e.starts_at.date() < today], overdue=True)
             ui.separator()
             self.group('다가오는 추수 상담', [e for e in entries if e.starts_at.date() >= today])
@@ -53,9 +56,12 @@ class Followups(BuiltinWidget):
                 for entry in entries[offset:offset + 5]:
                     when = entry.starts_at.strftime('%Y.%m.%d %H:%M')
                     label = '연기' if entry.postponed else '예정'
-                    ui.button(f'{when} · {label} · {entry.name}',
-                              on_click=lambda e=entry: self.context.on_open(e.journal_id)).props(
-                        'flat dense align=left').classes('w-full text-left').tooltip('상담 일지 열기')
+                    with ui.button(f'{when} · {label}',
+                                   on_click=lambda e=entry: self.context.on_open(e.journal_id)).props(
+                            'flat dense align=left').classes('home-record w-full text-left'):
+                        self.name_label(entry.name).classes('truncate')
+                        ui.icon('description')
+                        ui.tooltip('상담 일지 열기')
                 if offset + 5 < len(entries):
                     def expand():
                         button.delete()

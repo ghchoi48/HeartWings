@@ -16,8 +16,8 @@ from maeumnarae.core.case_schema import CASE_SCHEMA, CASE_TABLES, GENOGRAM_SCHEM
 from maeumnarae.core.google_api_schema import GOOGLE_API_SCHEMA, SPLIT_SCHEMA, valid_google_api_schema
 from maeumnarae.core.search_index import drop_index, register_search_functions
 
-SCHEMA_VERSION = 16
-BACKUP_SCHEMA_VERSIONS = (9, 10, 11, 12, 13, 14, 15, SCHEMA_VERSION)
+SCHEMA_VERSION = 17
+BACKUP_SCHEMA_VERSIONS = (9, 10, 11, 12, 13, 14, 15, 16, SCHEMA_VERSION)
 REFERRALS_COLUMN = "external_referrals TEXT NOT NULL DEFAULT '[]'"
 RISK_GROUP_COLUMN = "risk_group TEXT CHECK(risk_group IN ('위험군','고위험군','관심군(일반)','관심군(우선)'))"
 TRANSCRIPT_SCHEMA = (
@@ -289,7 +289,8 @@ SCHEMA = (
         neis_office_code TEXT NOT NULL DEFAULT '',
         neis_school_code TEXT NOT NULL DEFAULT '',
         neis_api_key TEXT NOT NULL DEFAULT '',
-        author TEXT NOT NULL DEFAULT ''
+        author TEXT NOT NULL DEFAULT '',
+        counselor_role TEXT NOT NULL DEFAULT '전문상담교사' CHECK(counselor_role IN ('전문상담교사', '전문상담사'))
     )""",
     """CREATE TABLE home_preferences (
         id INTEGER PRIMARY KEY CHECK(id = 1),
@@ -857,7 +858,9 @@ class Database:
             connection.execute('CREATE TEMP TABLE school_settings_copy AS SELECT * FROM school_settings')
             connection.execute('DROP TABLE school_settings')
             connection.execute(next(sql for sql in SCHEMA if sql.startswith('CREATE TABLE school_settings (')))
-            connection.execute('INSERT INTO school_settings SELECT * FROM school_settings_copy')
+            connection.execute('''INSERT INTO school_settings
+                (id, school_name, school_level, counselor_name, office_number, neis_office_code,
+                 neis_school_code, neis_api_key, author) SELECT * FROM school_settings_copy''')
             connection.execute('DROP TABLE school_settings_copy')
             connection.execute(next(sql for sql in SCHEMA if sql.startswith('CREATE TRIGGER "school_settings_snapshot_author"')))
 
@@ -954,6 +957,11 @@ class Database:
                     for table in REPORT_CONTENT_TABLES:
                         if any(col[1] == 'status' for col in connection.execute(f'PRAGMA table_info({table})')):
                             connection.execute(f'ALTER TABLE {table} DROP COLUMN status')
+                if version < 17 <= SCHEMA_VERSION:
+                    columns = {col[1] for col in connection.execute('PRAGMA table_info(school_settings)')}
+                    if 'counselor_role' not in columns:
+                        connection.execute('''ALTER TABLE school_settings ADD COLUMN counselor_role
+                            TEXT NOT NULL DEFAULT '전문상담교사' CHECK(counselor_role IN ('전문상담교사', '전문상담사'))''')
                 if version < SCHEMA_VERSION:
                     connection.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')
                 return
@@ -977,9 +985,9 @@ class Database:
             # 학교 설정을 먼저 저장하여 기본 레코드에도 작성자 이름을 반영한다.
             connection.execute('''INSERT INTO school_settings
                 (id, school_name, school_level, counselor_name, office_number,
-                 neis_office_code, neis_school_code, neis_api_key)
+                 neis_office_code, neis_school_code, neis_api_key, counselor_role)
                 VALUES (1, :school_name, :school_level, :counselor_name, :office_number,
-                        :neis_office_code, :neis_school_code, :neis_api_key)''', school.model_dump())
+                        :neis_office_code, :neis_school_code, :neis_api_key, :counselor_role)''', school.model_dump())
             connection.execute("INSERT INTO calendars (name, color, source) VALUES ('개인 상담', '#0d9488', 'counseling')")
             connection.execute("INSERT INTO calendar_preferences (name, visible) VALUES ('holidays', 1)")
             if connection.execute('PRAGMA foreign_key_check').fetchone():

@@ -16,7 +16,7 @@ export default {
       }
     });
     this.engine = GridStack.init({
-      column: 24, cellHeight: 40, margin: 4, auto: false, float: true, animate: false,
+      column: 24, cellHeight: 42, margin: 8, auto: false, float: true, animate: false,
       staticGrid: true, draggable: {handle: '.home-drag-handle', cancel: 'button,input,textarea,select,.q-btn'},
       resizable: {handles: 'e,s,se'},
     }, this.$el);

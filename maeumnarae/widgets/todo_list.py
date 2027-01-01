@@ -14,7 +14,7 @@ PRIORITIES = {'high': '높음', 'normal': '보통', 'low': '낮음'}
 
 class TodoList(BuiltinWidget):
     kind = 'todo'
-    title = 'Todo list'
+    title = '할 일'
     icon = 'checklist'
 
     size = (8, 10)
@@ -32,18 +32,32 @@ class TodoList(BuiltinWidget):
         self.loaded_version = None
         self.generation = 0
 
+    def build_header_actions(self):
+        self.selector = ui.select({}, on_change=self.select).props(
+            'dense borderless aria-label="할 일 목록"').classes('todo-list-select')
+        with ui.button(icon='more_horiz').props('flat round dense aria-label="목록 관리"'):
+            with ui.menu():
+                ui.menu_item('목록 만들기', on_click=self.new_list)
+                ui.menu_item('목록 수정', on_click=self.edit_list)
+        self.add_button = ui.button(icon='add', on_click=self.toggle_input).props(
+            'flat round dense aria-label="새 할 일 입력" aria-expanded=false')
+
+    def toggle_input(self):
+        show = not self.entry.visible
+        self.entry.set_visibility(show)
+        self.add_button.props(f'aria-expanded={str(show).lower()}')
+        if show:
+            self.input.run_method('focus')
+
     def build(self) -> None:
         with ui.column().classes('w-full gap-3 flex-nowrap') as self.body:
-            with ui.row().classes('todo-controls w-full items-center flex-nowrap'):
-                self.selector = ui.select({}, label='할 일 목록', on_change=self.select).props('outlined dense').classes('flex-1 min-w-0')
-                ui.button(icon='playlist_add', on_click=self.new_list).props('flat round aria-label="목록 만들기"').tooltip('목록 만들기')
-                ui.button(icon='edit', on_click=self.edit_list).props(
-                    'flat round aria-label="목록 수정"').classes('shrink-0').tooltip('목록 수정')
-            with ui.row().classes('todo-controls w-full items-center flex-nowrap gap-2 overflow-x-auto'):
-                self.input = ui.input('새 할 일').props('outlined dense maxlength=300').classes('flex-1 min-w-32')
+            with ui.row().classes('todo-controls w-full items-center flex-nowrap gap-2') as self.entry:
+                self.input = ui.input(placeholder='내용을 입력하세요').props(
+                    'outlined prefix="새 할 일" aria-label="새 할 일" maxlength=300').classes('widget-field flex-1 min-w-32')
                 self.input.on('keydown.enter', self.add)
-                ui.button(icon='add', on_click=self.add).props('round flat aria-label="할 일 추가"').classes('shrink-0')
-            self.summary = ui.label().classes('text-xs text-slate-500')
+                ui.button(icon='check', on_click=self.add).props('round flat dense aria-label="할 일 추가"').classes('shrink-0')
+            self.entry.set_visibility(False)
+            self.summary = ui.label().classes('todo-summary text-xs text-slate-500')
             self.items = ui.column().classes('todo-detail w-full gap-1')
             with ui.expansion('완료한 할 일 (0)', icon='task_alt').props('dense').classes('todo-detail w-full') as self.completed:
                 self.history = ui.column().classes('w-full gap-1')
@@ -114,7 +128,7 @@ class TodoList(BuiltinWidget):
                         'aria-label="할 일 완료"').classes('shrink-0')
                 title = ui.input(value=item['title']).props(
                     'dense borderless maxlength=300 aria-label="할 일 내용 수정"').classes(
-                        'flex-1 min-w-32' + (' line-through text-slate-400' if item['done'] else ''))
+                        'flex-1 min-w-0' + (' line-through text-slate-400' if item['done'] else ''))
                 saving_title = False
 
                 async def save_title():
@@ -146,16 +160,18 @@ class TodoList(BuiltinWidget):
                         for value, label in PRIORITIES.items():
                             ui.menu_item(label, on_click=lambda value=value: self.update_details(
                                 item, priority=value))
-                with ui.button(due or '기한 없음', color='red' if overdue else 'grey').props(
-                        'flat dense size=sm no-caps aria-label="기한 수정"').style('font-size: calc(12px + 1pt)').classes('shrink-0').tooltip(
+                with ui.button(due or '기한 없음', color='negative' if overdue else None).props(
+                        'flat dense size=sm no-caps aria-label="기한 수정"').classes('text-sm shrink-0').tooltip(
                         '기한 지남 · 기한 수정' if overdue else '기한 수정'):
-                    with ui.menu() as due_menu:
+                    with ui.menu().classes('field-picker date-picker') as due_menu:
                         async def set_due(value):
                             due_menu.close()
                             await self.update_details(item, due_date=value or '')
 
-                        with ui.date(value=due or None, on_change=lambda e: set_due(e.value)).props('mask=YYYY-MM-DD'):
-                            ui.button('기한 없음', on_click=lambda: set_due('')).props('flat').classes('w-full')
+                        ui.date(value=due or None, on_change=lambda e: set_due(e.value)).props('mask=YYYY-MM-DD minimal flat')
+                        with ui.row().classes('picker-actions'):
+                            ui.button('기한 없음', on_click=lambda: set_due('')).props('outline')
+                            ui.button('오늘', on_click=lambda: set_due(today_kst().isoformat()))
                 ui.button(icon='close', on_click=lambda: self.change(self.repository.delete_todo, item['id'])).props(
                     'flat round size=sm aria-label="할 일 삭제"').classes('shrink-0')
             if item.get('completed_at'):
@@ -228,6 +244,7 @@ class TodoList(BuiltinWidget):
         self.busy = True
         self.generation += 1
         version, = self.repository.database.topic_versions(self.topics)
+        self.selector.disable()
         self.body.classes(add='pointer-events-none opacity-60')
         try:
             state = await run.io_bound(action, *args)
@@ -251,5 +268,6 @@ class TodoList(BuiltinWidget):
             await self.reload()
             return False
         finally:
+            self.selector.enable()
             self.body.classes(remove='pointer-events-none opacity-60')
             self.busy = False

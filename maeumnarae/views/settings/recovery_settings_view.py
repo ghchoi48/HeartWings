@@ -2,6 +2,7 @@
 
 from nicegui import app, run, ui
 
+from maeumnarae.views.shared.form_inputs import password_input
 from maeumnarae.core.key_manager import MIN_PASSWORD_LENGTH
 from maeumnarae.core import key_rotation, slot_management as service
 from maeumnarae.core.database import DatabaseError
@@ -9,7 +10,7 @@ from maeumnarae.views.shared.recovery_download import PdfDelivery, create_recove
 
 
 def _secret(label):
-    return ui.input(label, password=True, password_toggle_button=True).props(
+    return password_input(label).props(
         'outlined autocomplete=off').classes('w-full')
 
 

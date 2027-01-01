@@ -21,7 +21,8 @@ class TeacherSearch(BuiltinWidget):
 
     def build(self) -> None:
         with ui.row().classes('w-full items-center flex-nowrap'):
-            self.query = ui.input('교사 이름, 내선 번호 또는 담당 업무').props('outlined dense').classes('flex-1 min-w-0')
+            self.query = ui.input(placeholder='이름, 내선 번호, 담당 업무').props(
+                'outlined prefix=검색어 aria-label="교사 검색어"').classes('widget-field flex-1 min-w-0')
             self.query.on('keydown.enter', self.search)
             ui.button(icon='search', on_click=self.search).props('flat round aria-label="교사 검색 실행"')
         ui.label('가장 잘 일치하는 교사 1명을 표시합니다.').classes('home-secondary text-xs text-slate-400')

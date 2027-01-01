@@ -53,13 +53,11 @@
 }
 .home-drag-handle:active { cursor: grabbing; }
 
-/* Quasar의 기본 스위치와 작은 스위치 모두 손잡이의 시작점을 고정한다. */
-.q-toggle { --thumb-start: .25em; --thumb-travel: .4em; }
-.q-toggle--dense { --thumb-start: 0px; --thumb-travel: .3em; }
+/* 40px 트랙 안에서 지름 16px의 손잡이를 이동한다. */
+.q-toggle { --thumb-travel: 18px; }
 [dir="rtl"] .q-toggle { --thumb-direction: -1; }
 .q-toggle__thumb {
-    inset-inline-start: var(--thumb-start);
-    transition: transform 240ms var(--spring-snappy);
+    transition: transform 150ms var(--spring-smooth);
 }
 .q-toggle__inner--truthy .q-toggle__thumb {
     transform: translateX(calc(var(--thumb-travel) * var(--thumb-direction, 1)));
@@ -90,11 +88,8 @@
         .q-page {
             position: relative;
             z-index: 1;
-            box-shadow: -1px 0 rgb(0 0 0 / 12%), -9px 0 white;
+            background: var(--app-window);
             transition: transform 300ms var(--spring-smooth);
-        }
-        body.body--dark .q-page {
-            box-shadow: -1px 0 rgb(255 255 255 / 28%), -9px 0 var(--app-surface);
         }
         .sidebar-collapsed .q-page {
             --sidebar-shift: calc(var(--sidebar-width) - var(--sidebar-compact));
@@ -159,6 +154,8 @@
 @media (prefers-reduced-motion: reduce) {
     /* 유지해야 하는 상태(스위치 위치, 펼침 화살표, 진행률)는 즉시 바꾼다. */
     :root { --press-transform: none; }
+    .app-page { animation: page-fade 80ms linear; }
+    @keyframes page-fade { from { opacity: 0; } }
     .q-toggle__thumb, .q-expansion-item__toggle-icon, .q-expansion-item__content,
     .q-checkbox__truthy, .q-linear-progress__model, .q-toggle__thumb::before,
     .q-checkbox__inner::before, .q-radio__inner::before, .q-radio__check {

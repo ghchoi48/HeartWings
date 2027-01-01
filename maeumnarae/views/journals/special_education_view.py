@@ -2,6 +2,7 @@
 
 from datetime import datetime
 
+from maeumnarae.views.shared.form_inputs import DateInput
 from maeumnarae.views.shared.scroll_card import scroll_card
 from maeumnarae.core.dates import KST
 from maeumnarae.views.shared.confirm_dialog import confirm_discard
@@ -277,7 +278,7 @@ class SpecialEducationView(CounselingView):
             fields['category'] = ui.input(value=initial['category'])
             fields['category'].set_visibility(False)
             with ui.grid(columns=5).classes('w-full gap-4 items-start'):
-                fields['starts_on'] = ui.date_input('교육 날짜', value=local_start.date().isoformat()).props('outlined').classes('w-full min-w-0')
+                fields['starts_on'] = DateInput('교육 날짜', value=local_start.date().isoformat()).props('outlined').classes('w-full min-w-0')
                 fields['starts_time'] = time_input('시간', value=local_start.time().isoformat()).props('outlined').classes('w-full min-w-0')
                 fields['duration_minutes'] = ui.number('교육 시간 (분)', value=initial['duration_minutes'], min=1, max=1440, step=1).props('outlined').classes('w-full min-w-0')
                 target = normalize_target(initial.get('counseling_target', ''))

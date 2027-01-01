@@ -17,10 +17,10 @@ async def confirm_discard(
     try:
         with host:
             dialog = ui.dialog().props('persistent')
-        with dialog, ui.card():
+        with dialog, ui.card().classes('confirm-discard'):
             if title:
                 ui.label(title).classes('text-lg font-semibold')
-            ui.label(message)
+            ui.label(message).classes('text-base' if title else 'text-xl font-bold')
             with ui.row().classes('w-full justify-end'):
                 ui.button(cancel_text, on_click=lambda: dialog.submit(False)).props('flat')
                 ui.button(confirm_text, on_click=lambda: dialog.submit(True)).props('color=negative')

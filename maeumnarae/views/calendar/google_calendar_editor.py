@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from nicegui import run, ui
 from pydantic import ValidationError
 
+from maeumnarae.views.shared.form_inputs import password_input
 from maeumnarae.core.dates import KST, today_kst
 from maeumnarae.core.database import DatabaseError
 from maeumnarae.core.models import CalendarInput
@@ -43,8 +44,7 @@ async def edit_google_calendar(database, item=None):
                 name = ui.input('캘린더 이름', value=item.name if item else '구글 캘린더').props('outlined maxlength=100').classes('w-full')
                 color = ui.color_input('색상', value=item.color if item else '#4285f4', preview=True).classes('w-full')
                 color.picker.q_color.props('format-model=hex')
-                address = ui.input('비공개 iCal 주소', value=row['url'] if row else '', password=True,
-                                   password_toggle_button=True).props('outlined').classes('w-full')
+                address = password_input('비공개 iCal 주소', value=row['url'] if row else '').props('outlined').classes('w-full')
                 ui.label('구글 캘린더 설정 → 캘린더 통합 → iCal 형식의 비공개 주소를 붙여 넣으세요.').classes('text-sm')
                 ui.label('주소로 일정에 접근할 수 있으므로 다른 사람에게 공유하지 마세요. 주소와 일정은 암호화된 DB에 저장됩니다.').classes('text-xs text-slate-500')
                 message = ui.label().classes('text-sm text-red-700')
