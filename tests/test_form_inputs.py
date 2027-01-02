@@ -3,12 +3,15 @@
 from types import SimpleNamespace
 from unittest import TestCase
 
-from nicegui import Client, ui
+from nicegui import Client, binding, ui
 
+from maeumnarae.repositories.journals.attachment_repo import DraftAttachments, MAX_ATTACHMENT_BYTES
+from maeumnarae.views.journals.attachment_view import AttachmentView
 from maeumnarae.views.shared.form_inputs import DateInput, password_input, period_days
 from maeumnarae.views.shared.school_picker import build_school_picker
 from maeumnarae.views.shared.time_inputs import storage_time, time_input
 from maeumnarae.views.students.enrollment_fields import bind_grade_state
+from maeumnarae.views.students.roster_import_view import RosterImportView
 
 
 class FormInputTests(TestCase):
@@ -28,6 +31,28 @@ class FormInputTests(TestCase):
             for control, label in [(grade, '학년'), (classroom, '반')]:
                 self.assertEqual(control.label, prefix + label)
                 self.assertEqual(control.props['aria-required'], str(bool(prefix)).lower())
+
+    def test_roster_upload_follows_the_current_step(self):
+        view = RosterImportView(None, lambda: False, lambda busy: None, lambda: None)
+        view.build(on_finished=lambda: None)
+        for stage, title in [(1, '학생'), (4, '교사')]:
+            view.workspace.show(stage)
+            binding._refresh_step()
+            self.assertEqual(view.upload.label, f'* {title} 명단 선택')
+            self.assertEqual(view.upload.props['format-hint'], f'{title} 명단은 XLSX 파일로 선택하세요.')
+            self.assertEqual(view.upload.props['accept'], '.xlsx')
+            self.assertEqual(view.upload.props['max-file-size'], 10 * 1024 ** 2)
+            self.assertEqual(view.upload.props['max-files'], 1)
+
+    def test_attachment_upload_describes_when_files_are_saved(self):
+        for record_id, hint in [(None, '일지를 저장하면 함께 저장됩니다.'), (1, '일지에 저장되었습니다.')]:
+            view = AttachmentView(DraftAttachments(None, 'counseling', record_id))
+            view.build()
+            self.assertEqual(view.upload.props['success-hint'], hint)
+            self.assertTrue(view.upload.props['batch'])
+            self.assertEqual(view.upload.props['max-file-size'], MAX_ATTACHMENT_BYTES)
+            self.assertEqual(view.upload.props['max-files'], 10)
+            self.assertEqual(view.upload.props['max-total-size'], 10 * MAX_ATTACHMENT_BYTES)
 
     def test_school_name_marker_tracks_registration_and_school_level(self):
         for required, prefix in [(True, '* '), (False, '')]:

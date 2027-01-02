@@ -1,3 +1,88 @@
+/* 마음나래 / 파일 선택과 첨부 */
+.q-uploader.secure-upload {
+    width: 100%;
+    min-width: 0;
+    max-height: none;
+    flex-shrink: 0;
+    border-radius: 14px;
+    background: transparent;
+}
+.secure-upload .q-uploader__header, .secure-upload .q-uploader__dnd {
+    background: transparent;
+    outline: none;
+}
+.secure-upload .q-uploader__list, .secure-upload .q-uploader__input,
+.secure-upload .upload-drag, .secure-upload.q-uploader--dnd .upload-message {
+    display: none;
+}
+.secure-upload .upload-area {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    min-height: 148px;
+    padding: 24px 12px;
+    border: 0;
+    border-radius: 14px;
+    box-shadow: inset 0 0 0 1px var(--app-control-outline);
+    background: var(--app-surface);
+    color: var(--app-primary-accent);
+    font-family: inherit;
+    line-height: 1.4;
+    text-align: center;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+.upload-area svg { margin-bottom: 11px; }
+.upload-area .upload-message, .upload-area .upload-drag { max-width: 100%; }
+.upload-area .upload-title, .upload-area .upload-hint {
+    display: grid;
+    align-items: center;
+    min-height: 30px;
+    font-size: 1rem;
+    font-weight: 600;
+}
+.upload-area .upload-hint {
+    min-height: 29px;
+    margin-top: 6px;
+    padding-top: 4px;
+    font-size: var(--type-small);
+    font-weight: 400;
+    color: var(--app-secondary);
+}
+.secure-upload .upload-area:disabled { color: var(--app-secondary); cursor: default; }
+@layer overrides {
+    .secure-upload .upload-area[data-state="busy"] { opacity: 1 !important; }
+}
+.secure-upload .upload-area[data-state="error"] {
+    color: var(--app-destructive);
+    background: var(--app-destructive-bg);
+    box-shadow: inset 0 0 0 1px currentColor;
+}
+.upload-area[data-state="error"] .upload-hint { color: inherit; }
+.secure-upload.q-uploader--dnd .upload-area {
+    color: var(--app-primary-accent);
+    background: var(--app-pale);
+    box-shadow: inset 0 0 0 2px currentColor;
+}
+.secure-upload.q-uploader--dnd .upload-drag { display: block; }
+.secure-upload.q-uploader--dnd .upload-status-icon, .upload-area .upload-status-icon + .upload-icon { display: none; }
+.secure-upload.q-uploader--dnd .upload-icon { display: block; }
+.secure-upload.q-uploader--dnd .upload-hint { color: var(--app-secondary); }
+.secure-upload .upload-clear {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    color: var(--app-secondary);
+    font-size: var(--type-small);
+}
+@media (prefers-reduced-motion: no-preference) {
+    .upload-area[data-state="busy"] svg { animation: upload-spin 1s linear infinite; }
+}
+@keyframes upload-spin { to { transform: rotate(360deg); } }
+
 /* 마음나래 / 입력과 선택. 값, 레이블, 도움말은 Quasar의 기본 연결을 유지한다. */
 :root {
     --input-label-size: .875rem;

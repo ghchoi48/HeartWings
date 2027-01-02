@@ -17,7 +17,10 @@ from nicegui.events import UiEventArguments, UploadEventArguments, MultiUploadEv
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 
-from maeumnarae.core.upload_limits import MAX_MEMORY_UPLOAD_BYTES as MAX_BACKUP_BYTES, MAX_CONTAINER_BYTES as FILE_BACKUP_LIMIT
+from maeumnarae.core.paths import RESOURCE_ROOT
+from maeumnarae.core.upload_limits import (
+    BACKUP_LIMIT_LABEL, MAX_CONTAINER_BYTES as FILE_BACKUP_LIMIT, MAX_MEMORY_UPLOAD_BYTES as MAX_BACKUP_BYTES,
+)
 from maeumnarae.services.data_management.backup_io import require_space
 
 MULTIPART_OVERHEAD = 64 * 1024
@@ -181,12 +184,15 @@ async def _memory_upload_context(request, limit, max_files):
     yield await receive_memory_uploads(request, limit, max_files)
 
 
-class SecureUpload(ui.upload):
-    def __init__(self, *, max_file_size: int, file_backed: bool = False, **kwargs):
+class SecureUpload(ui.upload, component=RESOURCE_ROOT / 'secure_upload.js'):
+    def __init__(self, *, max_file_size: int, file_backed: bool = False, success_hint: str = '', **kwargs):
         if not 0 < max_file_size <= (FILE_BACKUP_LIMIT if file_backed else MAX_BACKUP_BYTES):
             raise ValueError('업로드 크기 제한을 지정해 주세요.')
         max_files = kwargs.setdefault('max_files', 10 if kwargs.get('multiple') else 1)
         super().__init__(max_file_size=max_file_size, **kwargs)
+        self._props['success-hint'] = success_hint
+        if file_backed and max_file_size == FILE_BACKUP_LIMIT:
+            self._props['limit-label'] = BACKUP_LIMIT_LABEL
         if kwargs.get('multiple'):
             self._props['batch'] = True
             self._props['max-total-size'] = min(max_file_size * max_files, MAX_BACKUP_BYTES)
@@ -217,6 +223,9 @@ class SecureUpload(ui.upload):
                 return {'upload': 'success'}
             finally:
                 _upload_active = False
+
+    def show_error(self, message: str) -> None:
+        self.run_method('showError', message)
 
     async def _call_handler(self, handler, event):
         # 업로드 처리가 끝날 때까지 수신 슬롯을 유지한다. UI 작업에도 올바른 슬롯을 제공한다.

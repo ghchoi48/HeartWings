@@ -1,6 +1,6 @@
 """학생·교사 XLSX 서식과 DB 쓰기 없는 행별 입력 검증."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from io import BytesIO
 from typing import Literal
@@ -46,6 +46,8 @@ class ImportBatch:
     kind: ImportKind
     rows: tuple[ImportRow, ...]
     errors: tuple[str, ...] = ()
+    # 검증에서 탈락한 행은 미리보기 전용으로 보관하고 저장 대상과 분리한다.
+    invalid_rows: dict[int, dict[str, str]] = field(default_factory=dict, repr=False)
 
 
 def import_template(kind: ImportKind) -> bytes:
@@ -154,15 +156,16 @@ def parse_import(content: bytes, kind: ImportKind, *, target_year: int | None = 
         if required:
             raise ValueError('필수 열이 없습니다: ' + ', '.join(required))
         records, errors, seen = [], [], set()
+        invalid_rows = {}
         for number, cells in enumerate(rows, 2):
             if all(cell.value is None or cell.value == '' for cell in cells):
                 continue
             if number > MAX_ROWS + 1:
                 raise ValueError('한 파일당 5,000행까지 등록할 수 있습니다.')
+            data = {}
             try:
                 if any(not header and cell.value not in (None, '') for header, cell in zip(headers, cells)):
                     raise ValueError('제목이 없는 열에 값이 있습니다.')
-                data = {}
                 for header, cell in zip(headers, cells):
                     if not header:
                         continue
@@ -191,16 +194,24 @@ def parse_import(content: bytes, kind: ImportKind, *, target_year: int | None = 
                 if identity is not None:
                     seen.add(identity)
                 records.append(ImportRow(number, value))
+                continue
             except ValidationError as error:
                 fields = ', '.join(dict.fromkeys(
                     next((label for key, label, _ in columns if item['loc'] and key == item['loc'][0]), '입력값')
                     for item in error.errors()))
-                errors.append(f'{number}행: {fields}의 필수값, 형식 또는 길이를 확인하세요.')
+                missing = [label for key, label, required in columns if required and data.get(key) in (None, '')]
+                message = (f'{", ".join(missing)} 항목에 값을 입력하세요.' if missing else
+                           f'{fields}의 형식 또는 길이를 확인하세요.')
+                errors.append(f'{number}행: {message}')
             except (ValueError, TypeError) as error:
                 errors.append(f'{number}행: {error}')
+            invalid_rows[number] = {
+                key: str(data[key])[:100] for key in ('name', 'nickname', 'grade', 'classroom', 'contact', 'extension', 'responsibilities')
+                if data.get(key) is not None
+            }
         if not records and not errors:
             raise ValueError('등록할 데이터가 없습니다. 2행부터 작성해 주세요.')
-        return ImportBatch(kind, tuple(records), tuple(errors))
+        return ImportBatch(kind, tuple(records), tuple(errors), invalid_rows)
     except (ValueError, BadZipFile, KeyError, OSError, TypeError,
             ParseError, InvalidFileException, DefusedXmlException) as error:
         if isinstance(error, ValueError):

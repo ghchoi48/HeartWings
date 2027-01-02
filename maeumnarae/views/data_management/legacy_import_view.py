@@ -79,14 +79,9 @@ class LegacyImportView:
         self.loading.set_visibility(False)
         with ui.column().classes('w-full gap-4') as self.file_section:
             self.year = ui.number('* 자료의 학년도', value=current_school_year(), min=1900, max=9999, step=1).props('outlined').classes('w-full max-w-xs')
-            with ui.column().classes('w-full items-center rounded-xl border-2 border-dashed border-slate-200 bg-slate-50 p-6 gap-3'):
-                ui.icon('upload_file', size='36px').classes('text-primary')
-                ui.label('울산형 엑셀 파일을 선택해 주세요').classes('text-base font-semibold')
-                ui.label('XLSB 파일 1개 · 최대 10MB').classes('text-sm text-slate-500')
-                self.upload = SecureUpload(label='* 파일 선택', auto_upload=True, max_files=1,
-                    max_file_size=MAX_BYTES, on_upload=self.receive,
-                    on_rejected=lambda: ui.notify('10MB 이하의 XLSB 파일 하나를 선택하세요.', type='warning')).props('accept=.xlsb flat bordered').classes('w-full max-w-lg')
-                self.upload.on('removed', self.remove_file)
+            self.upload = SecureUpload(label='* 울산형 엑셀 파일 선택', auto_upload=True, max_files=1,
+                                       max_file_size=MAX_BYTES, on_upload=self.receive).props('accept=.xlsb')
+            self.upload.on('removed', self.remove_file)
             with ui.expansion('어떤 자료를 가져오나요?', icon='info_outline').classes('w-full'):
                 ui.label('인적사항등록·상담대장 시트를 읽어 개인·집단 상담, 교사 자문, 심리검사, 특별교육, 교육/행사 기록으로 분류합니다.').classes('text-sm text-slate-600')
                 ui.label('사례번호로 인적사항과 일지를 연결합니다. 기존 대상과 식별 정보가 맞으면 새로 만들지 않고 연결하며, 자문 대상은 교사로 등록합니다.').classes('text-sm text-slate-600')
@@ -208,7 +203,8 @@ class LegacyImportView:
             self.stage = 2
             self.update_stage()
         except (ValueError, TypeError, DatabaseError, OSError) as error:
-            self.work_status.text = str(error)
+            self.work_status.text = ''
+            self.upload.show_error(str(error))
         finally:
             self.set_busy(False)
         if self.content is not None:

@@ -113,7 +113,7 @@ class BackupRestoreView:
         if not self.working:
             self.clear_files()
 
-    def clear_files(self):
+    def clear_files(self, *, reset_upload=True):
         self.clear_preview()
         if self.upload_workspace:
             self.upload_workspace.close()
@@ -125,7 +125,8 @@ class BackupRestoreView:
             self.change_method()
             self.credentials.set_visibility(False)
             self.selected.set_text('파일을 선택해 주세요.')
-            self.upload.reset()
+            if reset_upload:
+                self.upload.reset()
 
     def remove_file(self):
         if not self.progress.busy():
@@ -146,7 +147,7 @@ class BackupRestoreView:
     async def receive(self, event):
         if self.progress.busy():
             return
-        self.clear()
+        self.clear_files(reset_upload=False)
         operation = self.progress.start()
         try:
             if not 0 < event.file.size() <= MAX_CONTAINER_BYTES:
@@ -171,7 +172,7 @@ class BackupRestoreView:
                 await self.show_credentials(event.file.name)
         except (DatabaseError, OSError, ValueError) as error:
             if not self.disposed:
-                ui.notify(str(error) if isinstance(error, DatabaseError) else '파일을 읽지 못했습니다. 파일과 저장 공간을 확인해 주세요.', type='negative')
+                self.upload.show_error(str(error) if isinstance(error, DatabaseError) else '파일과 저장 공간을 확인해 주세요.')
             if self.upload_workspace:
                 self.upload_workspace.close()
             self.upload_workspace = self.uploaded = None
@@ -378,10 +379,11 @@ class BackupRestoreView:
             ui.separator()
             self.file_steps = '파일 선택 → 비밀번호 또는 복구 키 입력 → 복구 점검' if self.check_only else '파일 선택 → 비밀번호 또는 복구 키 입력 → 데이터 확인 → 복원'
             self.steps = ui.label(self.file_steps).classes('text-sm text-slate-500')
-            self.upload = SecureUpload(label='* 점검할 백업 파일 (512MB 이하)' if self.check_only else '* 복원할 백업 파일 (512MB 이하)', auto_upload=True, max_files=1,
+            self.upload = SecureUpload(label='* 점검할 백업 파일 선택' if self.check_only else '* 복원할 백업 파일 선택', auto_upload=True, max_files=1,
                                        max_file_size=MAX_CONTAINER_BYTES, file_backed=True, on_upload=self.receive).props('accept=.mnbak,.db,.sqlite,.sqlite3').classes('w-full')
             self.upload.on('removed', self.remove_file)
             self.selected = ui.label('파일을 선택해 주세요.').classes('text-sm break-all')
+            self.selected.bind_visibility_from(self.upload, 'visible', lambda visible: not visible)
             with ui.column().classes('w-full gap-2') as self.credentials:
                 ui.separator()
                 ui.label('백업 파일 열기').classes('font-semibold')

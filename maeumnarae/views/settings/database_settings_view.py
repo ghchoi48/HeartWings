@@ -121,12 +121,16 @@ def build_database_settings(database: Database, on_roster_import=None, *,
             counseling_reset.props(remove='loading')
 
     ui.add_css("""
-        .db-workspace { color: #334155; }
-        .db-workspace .db-danger-card { background: #fff1f2; border-color: #fca5a5; }
+        .db-workspace { color: #334155; gap: var(--panel-gap); }
+        .db-workspace .db-danger-card { background: #fff1f2; box-shadow: inset 0 0 0 1px #fca5a5; }
         .db-workspace .db-danger-header { color: #991b1b; }
+        .db-workspace .db-danger-header .q-item__section--avatar { color: var(--app-muted); }
+        .db-workspace .db-danger-card .q-expansion-item--expanded > .q-expansion-item__container > .db-danger-header {
+            background: transparent;
+        }
         .db-workspace .db-danger-header .q-item__label--caption { color: #9f1239; }
         .db-workspace .db-danger-header .q-icon { color: inherit; }
-        .body--dark .db-workspace .db-danger-card { background: #3b1820; border-color: #b45360; }
+        .body--dark .db-workspace .db-danger-card { background: #3b1820; box-shadow: inset 0 0 0 1px #b45360; }
         .body--dark .db-workspace .db-danger-header { color: #fecaca; }
         .body--dark .db-workspace .db-danger-header .q-item__label--caption { color: #fda4af; }
         .db-workspace .q-btn:focus-visible { outline: 2px solid var(--q-primary); outline-offset: 3px; }
@@ -138,7 +142,7 @@ def build_database_settings(database: Database, on_roster_import=None, *,
         .body--dark .db-workspace .text-red-700 { color: #fca5a5; }
         .body--dark .db-workspace .text-amber-700 { color: #fcd34d; }
     """)
-    with ui.column().classes('db-workspace w-full gap-6'):
+    with ui.column().classes('db-workspace w-full'):
         with settings_card('백업·복원', 'backup',
                            '백업 만들기, 보관된 백업 관리와 복구 점검을 한곳에서 진행하세요.', collapsible=True):
             full_view.build(show_backup=False, show_intro=False)
@@ -146,10 +150,10 @@ def build_database_settings(database: Database, on_roster_import=None, *,
             full_view.open_restore_button.move(history.header_actions)
             protection.build(compact=True)
             protection.check_view.open_restore_button.move(history.header_actions, target_index=2)
-        with ui.card().classes('db-danger-card w-full min-w-0 rounded-2xl border p-0 overflow-hidden'):
+        with ui.card().classes('settings-card db-danger-card w-full min-w-0 rounded-2xl p-0 overflow-hidden'):
             with ui.expansion('데이터 초기화', icon='warning_amber',
                               caption='주의: 데이터가 삭제됩니다. 필요한 데이터를 백업한 뒤 진행하세요.').classes('w-full').props(
-                                  'header-class="db-danger-header p-6 font-semibold"'):
+                                  'header-class="settings-heading db-danger-header font-semibold"'):
                 with ui.element('div').classes('grid grid-cols-1 md:grid-cols-3 gap-6 w-full px-6 pb-6'):
                     with ui.column().classes('w-full min-w-0 gap-3'):
                         ui.label('인수인계 초기화').classes('font-semibold text-slate-700')

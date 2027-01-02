@@ -45,6 +45,7 @@ class DataTableTests(IsolatedAsyncioTestCase):
                     self.assertEqual(table.props['rows-per-page-options'], [10, 20, 30])
                     self.assertFalse(any(isinstance(e, ui.select) for e in table.descendants()))
                     search = next(e for e in table.slots['top'] if isinstance(e, ui.input))
+                    self.assertTrue(any('field-search' in e.classes for e in search.slots['prepend']))
                     filters = [e.text for e in search.slots['append'] if isinstance(e, ui.checkbox)]
                     self.assertEqual(filters, [label])
 
@@ -57,6 +58,7 @@ class DataTableTests(IsolatedAsyncioTestCase):
             self.assertIn('pagination', table.slots)
             self.assertTrue(all(column['sortable'] for column in table.columns))
             search = next(element for element in self.client.elements.values() if isinstance(element, ui.input))
+            self.assertTrue(any('field-search' in e.classes for e in search.slots['prepend']))
             search.value = '가상'
             self.assertEqual(table.filter, '가상')
 

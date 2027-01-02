@@ -298,14 +298,14 @@ class TemplateManager:
         self.header('서식 가져오기', back=self.listing)
         with self.card, ui.column().classes('w-full px-5 pb-5 overflow-auto flex-1'):
             ui.label('파일을 검사한 뒤 내용을 확인하고 가져오세요. 기존 서식과 기본 지정은 유지됩니다.')
-            self.uploader = SecureUpload(label='* 서식 파일 선택 (256KB 이하)', auto_upload=True,
+            self.uploader = SecureUpload(label='* 서식 파일 선택', auto_upload=True,
                                          max_file_size=MAX_BYTES, on_upload=self.receive,
                                          on_rejected=self.reject).props('accept=.json').classes('w-full')
             self.review = ui.column().classes('w-full gap-2')
 
     def reject(self):
         self.review.clear()
-        self.message.text = '256KB 이하의 서식 파일 하나를 선택하세요.'
+        self.message.text = ''
 
     async def receive(self, event):
         content = await event.file.read()

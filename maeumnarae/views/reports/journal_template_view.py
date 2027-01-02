@@ -113,10 +113,8 @@ class TemplateDialog:
             ui.label('서식에 직접 쓴 이름은 가려지지 않습니다. 개인정보가 없는 빈 서식을 등록하세요.').classes(
                 'text-sm text-amber-800')
             self.file_label = ui.label(self.filename or '등록한 서식 없음').classes('font-semibold break-all')
-            self.upload = SecureUpload(label='사용자 서식 선택 · HWPX 5MB 이하', auto_upload=True,
-                                       max_file_size=MAX_BYTES, on_upload=self.receive,
-                                       on_rejected=lambda: ui.notify('5MB 이하의 HWPX 한 개를 선택해 주세요.',
-                                                                     type='warning')).props('accept=.hwpx').classes('w-full')
+            self.upload = SecureUpload(label='사용자 서식 선택', auto_upload=True,
+                                       max_file_size=MAX_BYTES, on_upload=self.receive).props('accept=.hwpx')
             self.message = ui.label().classes('text-sm break-words')
             self.omitted = ui.label().classes('text-sm text-slate-500 break-words')
             self.enable = ui.checkbox('이 종류의 PDF 출력에 사용자 서식을 기본으로 사용',

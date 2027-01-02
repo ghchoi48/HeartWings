@@ -207,13 +207,11 @@ class OnboardingView:
                     view = LegacyImportView(self.database, lambda: self.busy, self.set_busy, self.imported,
                                             on_finished=lambda: self.move('welcome'))
                     view.build()
-                    completion = view.completion
+                    self.button('선택으로 돌아가기', lambda: self.move('choice')).props('flat').bind_visibility_from(
+                        view.completion, 'visible', backward=lambda visible: not visible)
                 else:
                     view = RosterImportView(self.database, lambda: self.busy, self.set_busy, self.imported)
-                    view.build(on_finished=lambda: self.move('welcome'))
-                    completion = view.workspace.completion
-                self.button('선택으로 돌아가기', lambda: self.move('choice')).props('flat').bind_visibility_from(
-                    completion, 'visible', backward=lambda visible: not visible)
+                    view.build(on_finished=lambda: self.move('welcome'), on_cancel=lambda: self.move('choice'))
                 self.import_views.append(view)
             self.built_imports.add(step)
         self.panels.set_value(step)

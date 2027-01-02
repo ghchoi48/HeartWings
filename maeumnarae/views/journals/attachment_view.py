@@ -23,11 +23,11 @@ class AttachmentView:
         with ui.dialog().props('persistent') as self.dialog, ui.card().classes('w-full max-w-2xl p-6 gap-4'):
             ui.label('일지 첨부파일').classes('text-2xl font-bold')
             draft = isinstance(self.repository, DraftAttachments) and self.repository.record_id is None
-            ui.label('파일당 최대 20MB · 한 번에 10개까지 · 일지 저장 시 첨부파일도 함께 저장됩니다. 작성을 취소하면 첨부파일도 폐기됩니다.' if draft else
-                     '파일당 최대 20MB · 한 번에 10개까지 · 첨부와 삭제는 즉시 저장됩니다. 일지 삭제 시 첨부파일도 함께 삭제됩니다.').classes('text-sm text-slate-500')
+            ui.label('일지를 저장하면 파일도 함께 저장됩니다. 작성을 취소하면 첨부파일도 폐기됩니다.' if draft else
+                     '첨부와 삭제가 바로 반영됩니다. 일지를 삭제하면 첨부파일도 함께 삭제됩니다.').classes('text-sm text-slate-500')
             self.upload = SecureUpload(label='파일 선택 또는 끌어놓기', auto_upload=True, multiple=True,
-                                    max_file_size=MAX_ATTACHMENT_BYTES, on_upload=self.receive,
-                                    on_rejected=lambda: ui.notify('파일당 20MB 이하의 파일을 선택해 주세요.', type='warning')).classes('w-full')
+                                       max_file_size=MAX_ATTACHMENT_BYTES, on_upload=self.receive,
+                                       success_hint='일지를 저장하면 함께 저장됩니다.' if draft else '일지에 저장되었습니다.')
             self.message = ui.label().classes('text-sm text-red-700')
             self.files = ui.column().classes('w-full gap-2')
             self.close = ui.button('닫기', on_click=lambda: self.dialog.submit(None)).props('flat')
@@ -40,7 +40,7 @@ class AttachmentView:
                 element.set_enabled(not busy)
 
     @asynccontextmanager
-    async def operation(self):
+    async def operation(self, *, uploading=False):
         self.pending += 1
         self.set_busy(True)
         try:
@@ -48,7 +48,11 @@ class AttachmentView:
                 self.message.text = ''
                 yield
         except (DatabaseError, ValueError, OSError) as error:
-            self.message.text = str(error)
+            if not self.dialog.is_deleted:
+                if uploading:
+                    self.upload.show_error(str(error))
+                else:
+                    self.message.text = str(error)
         finally:
             self.pending -= 1
             if not self.dialog.is_deleted:
@@ -74,14 +78,12 @@ class AttachmentView:
     async def receive(self, event):
         if self.dialog.is_deleted:
             return
-        async with self.operation():
+        async with self.operation(uploading=True):
             if event.file.size() > MAX_ATTACHMENT_BYTES:
                 raise ValueError('첨부파일은 파일당 20MB까지 저장할 수 있습니다.')
             content = await event.file.read()
             await run.io_bound(self.repository.add, event.file.name, content)
             await self.refresh()
-            draft = isinstance(self.repository, DraftAttachments) and self.repository.record_id is None
-            ui.notify('첨부파일을 추가했습니다. 일지를 저장하면 함께 저장됩니다.' if draft else '첨부파일을 저장했습니다.', type='positive')
 
     async def show_preview(self, entry):
         if self.dialog.is_deleted:
@@ -114,6 +116,7 @@ class AttachmentView:
             finally:
                 confirm.delete()
             await run.io_bound(self.repository.delete, entry.id)
+            self.upload.reset()
             await self.refresh()
             ui.notify('첨부파일을 삭제했습니다.', type='positive')
 

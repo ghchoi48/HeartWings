@@ -1,0 +1,311 @@
+/* 공용 대화상자 크기는 workspace.css와 inputs.css의 기본값을 따른다. */
+.roster-shell, .roster-editor {
+    --type-section: var(--type-title);
+    font-size: var(--type-body);
+}
+.roster-shell, .q-dialog__inner > .nicegui-card.roster-shell {
+    display: block;
+    width: 1328px;
+    max-width: 100%;
+    padding: 32px;
+    background: var(--app-window);
+    border-radius: var(--panel-radius);
+    container-type: inline-size;
+}
+.roster-inline { margin-inline: auto; }
+.roster-panel {
+    padding: 0 var(--panel-inset) var(--panel-inset);
+    border-radius: var(--panel-radius);
+    box-shadow: inset 0 0 0 1px var(--app-divider);
+    background: var(--app-surface);
+    overflow-wrap: anywhere;
+    color: var(--app-secondary);
+}
+.roster-shell .q-field { min-width: 0; }
+.roster-shell .q-table__container { --table-body: var(--type-body); }
+.roster-shell .roster-cancel { min-width: 96px; }
+@layer overrides {
+    .roster-shell .q-btn.disabled:not(.q-btn--round) {
+        opacity: 1 !important;
+        background: var(--app-window) !important;
+        box-shadow: inset 0 0 0 1px var(--app-divider) !important;
+        color: var(--app-muted) !important;
+    }
+}
+.roster-steps {
+    margin: 0;
+    padding: var(--panel-inset) 0;
+    list-style: none;
+    display: grid;
+    grid-template-columns: repeat(2, 1fr 1.25fr 1fr);
+    gap: var(--panel-gap) 32px;
+    border-bottom: 1px solid var(--app-divider);
+    color: var(--app-muted);
+}
+.roster-step {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 56px;
+    padding: 8px;
+    font-weight: 500;
+    text-align: center;
+    word-break: keep-all;
+    background: var(--app-window);
+    border-radius: var(--row-radius);
+}
+.roster-step + .roster-step::before {
+    content: "";
+    position: absolute;
+    left: -22px;
+    width: 8px;
+    height: 8px;
+    border-top: 2px solid var(--app-muted);
+    border-right: 2px solid var(--app-muted);
+    transform: rotate(45deg);
+}
+.roster-step[aria-current="step"] {
+    background: var(--app-selected);
+    box-shadow: inset 0 0 0 1px var(--app-primary-accent);
+    color: var(--app-primary-deep);
+    font-weight: 700;
+}
+.roster-step.step-complete { color: var(--app-primary-accent); background: var(--app-pale); }
+.roster-step:is(.step-complete, .step-skipped) .step-number { font-size: 0; }
+.step-complete .step-number::before { content: "✓"; font-size: 1rem; }
+.step-skipped .step-number::before { content: "–"; font-size: 1rem; }
+.roster-step.step-skipped { background: transparent; border: 1px dashed var(--app-divider); }
+.roster-title, .roster-lead { color: var(--app-ink); font-weight: 700; }
+.roster-title { font-size: var(--type-title); line-height: 1.45; min-width: 0; }
+.roster-lead { font-weight: 600; }
+.roster-heading, .roster-actions, .bulk-buttons {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+}
+.roster-split {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding-block: var(--panel-inset);
+    border-bottom: 1px solid var(--app-divider);
+}
+.roster-instructions { padding-right: 32px; }
+.roster-instructions > .roster-title { display: flex; align-items: center; min-height: var(--button-height); }
+.roster-instructions .roster-lead { margin: 24px 0 12px; }
+.roster-years {
+    display: grid;
+    grid-template-columns: minmax(0, 240fr) minmax(32px, 84fr) minmax(0, 260fr);
+    align-items: end;
+    margin-top: 24px;
+}
+.roster-arrow { font-size: 20px; line-height: var(--input-height); color: var(--app-muted); text-align: center; }
+.roster-caption { font-size: var(--input-label-size); font-weight: 600; line-height: var(--input-label-height); margin-bottom: 4px; }
+.roster-target {
+    line-height: var(--input-height);
+    padding: 0 12px;
+    background: var(--app-pale);
+    color: var(--app-primary-deep);
+    border-radius: var(--control-radius);
+    font-weight: 600;
+}
+.roster-picker { border-left: 1px solid var(--app-divider); padding-left: 32px; }
+.roster-picker .roster-heading { margin-bottom: 24px; }
+.roster-picker .q-btn { min-width: 184px; }
+.roster-files .roster-actions { padding-top: var(--panel-inset); }
+.roster-files .roster-actions > :first-child { margin-right: auto; flex: 1 1 380px; }
+.roster-actions .roster-pick { width: 200px; }
+.roster-actions .roster-skip { min-width: 192px; }
+.roster-error:not(:empty) {
+    white-space: pre-wrap;
+    border-radius: var(--row-radius);
+    margin-top: 12px;
+    padding: 16px 24px;
+    color: var(--app-destructive);
+    background: var(--app-destructive-bg);
+    max-height: 160px;
+    overflow: auto;
+}
+.roster-completion { max-width: 644px; margin: 0 auto; padding-top: 32px; text-align: right; }
+.roster-success {
+    display: flex;
+    align-items: center;
+    text-align: left;
+    min-height: 60px;
+    gap: 12px;
+    padding: 12px 16px;
+    background: var(--app-pale);
+    color: var(--app-primary-deep);
+    border-radius: var(--row-radius);
+    margin-bottom: 24px;
+}
+.roster-completion .q-btn { min-width: 144px; max-width: 100%; }
+
+/* 일괄 등록 */
+.bulk-review {
+    display: grid;
+    grid-template-columns: minmax(0, 762fr) minmax(0, 439fr);
+    gap: 32px;
+    padding-top: var(--panel-inset);
+}
+.bulk-preview { margin-top: 12px; }
+.bulk-result {
+    display: flex;
+    flex-direction: column;
+    border-left: 1px solid var(--app-divider);
+    padding-left: 32px;
+    gap: var(--panel-gap);
+}
+.bulk-counts, .bulk-notice .roster-lead { font-size: 1rem; font-weight: 600; line-height: 32px; color: var(--app-primary-deep); }
+.bulk-notice {
+    padding: 16px 24px;
+    word-break: keep-all;
+    background: var(--app-pale);
+    border-radius: var(--row-radius);
+    white-space: pre-wrap;
+    line-height: 1.5;
+    font-size: .9375rem;
+}
+.bulk-notice .roster-lead { margin-bottom: 12px; }
+.bulk-notice.has-error { background: var(--app-destructive-bg); }
+.roster-shell :is(.bulk-notice.has-error .roster-lead, .bulk-error, .bad-value, .bulk-counts .has-error) { color: var(--app-destructive); }
+.bulk-buttons { margin-top: auto; gap: 8px; justify-content: flex-end; }
+.bulk-buttons .q-btn:first-child { margin-right: auto; }
+.bulk-buttons .q-btn:last-child { min-width: 112px; }
+.bulk-result > .roster-skip { align-self: flex-end; }
+.bulk-preview .q-table__middle { max-height: max(318px, 42vh); }
+.bulk-preview .q-table {
+    border-collapse: separate;
+    border-spacing: 0 8px;
+    table-layout: fixed;
+    min-width: 500px;
+}
+.bulk-preview .q-table thead th, .year-table .q-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+}
+.bulk-preview .q-table tbody td {
+    height: 76px;
+    padding: 10px 0;
+    border-radius: var(--row-radius);
+    white-space: normal;
+    font-weight: 500;
+}
+.bulk-preview .q-table tr:not(.review-error) td { box-shadow: inset 0 0 0 1px var(--app-divider); }
+.bulk-cells { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.bulk-students .bulk-cells { grid-template-columns: 27.4% 22.4% 18.3% 17.2% 14.7%; }
+.bulk-students th:nth-child(1) { width: 27.4%; }
+.bulk-students th:nth-child(2) { width: 22.4%; }
+.bulk-students th:nth-child(3) { width: 18.3%; }
+.bulk-students th:nth-child(4) { width: 17.2%; }
+.bulk-cells span { padding: 0 10px; }
+.bulk-cells span:first-child { padding-left: 20px; }
+.bulk-error { margin: 8px 24px 0; font-weight: 400; font-size: var(--type-small); }
+
+/* 학년도 변경 검토 */
+.year-heading { padding: 16px 0; gap: 8px 24px; }
+.year-heading .roster-title { margin-right: auto; }
+.year-count {
+    border-left: 1px solid var(--app-divider);
+    padding-left: 24px;
+    font-size: .9375rem;
+    color: var(--app-primary-deep);
+    font-weight: 600;
+}
+.year-filters {
+    display: flex;
+    align-items: flex-end;
+    gap: 16px;
+    flex-wrap: wrap;
+    margin-bottom: 16px;
+}
+.year-filters .q-input { width: 284px; }
+.year-filters .q-select { width: 176px; }
+.year-filters .q-checkbox { margin-left: 8px; min-height: var(--input-height); color: var(--app-ink); }
+.year-filters .q-btn { margin-left: auto; min-width: 144px; }
+.year-table .q-table__middle { max-height: max(248px, 40vh); }
+.year-table .q-table { min-width: 900px; table-layout: fixed; }
+.year-table .q-table thead tr { height: 48px; }
+.year-table th:nth-child(1) { width: 11.5%; }
+.year-table th:nth-child(2) { width: 10%; }
+.year-table th:nth-child(3), .year-table th:nth-child(4) { width: 19.5%; }
+.year-table th:nth-child(5) { width: 11%; }
+.year-table th:last-child { width: 11%; }
+.year-table .q-table tbody td {
+    height: 50px;
+    white-space: normal;
+    color: var(--app-ink);
+    font-weight: 400;
+}
+.year-table .q-table tbody td:nth-child(2) { font-weight: 600; }
+.year-table .q-table tbody td:is(:first-child, :nth-child(6)) { color: var(--app-muted); }
+.year-table .q-table tr:not(.review-error) td { border-radius: 0; border-bottom: 1px solid var(--app-divider); }
+.year-table .q-table tr.review-error td:is(:nth-child(4), :nth-child(6)),
+.year-count.has-error, .year-actions .has-error { color: var(--app-destructive); }
+.year-table .q-table tbody td.contact-removed:not(.has-error) { color: var(--app-caution); }
+.year-table .q-table td .q-btn { padding-inline: 8px; }
+.year-tag {
+    display: inline-block;
+    min-width: 60px;
+    text-align: center;
+    padding: 0 12px;
+    line-height: 24px;
+    font-size: var(--type-small);
+    font-weight: 600;
+    border-radius: 6px;
+    color: var(--app-primary-deep);
+    background: var(--app-pale);
+}
+.year-tag[data-action="신규"] { color: var(--app-info); background: var(--app-info-bg); }
+.year-tag:is([data-action="미해결"], [data-action="유예"]) { color: var(--app-caution); background: var(--app-caution-bg); }
+.year-tag:is([data-action="졸업"], [data-action="전출"], [data-action="전학"], [data-action="조기졸업"], [data-action="자퇴"]) {
+    color: var(--app-group);
+    background: var(--app-group-bg);
+}
+.year-actions { margin-top: 16px; }
+.year-actions > :first-child { min-width: 176px; }
+.year-actions > :last-child { min-width: 144px; }
+.year-actions > [role="status"] { margin-left: auto; text-align: right; flex: 1 1 288px; }
+@container (max-width: 1120px) {
+    .year-actions > [role="status"] { order: -1; flex-basis: 100%; text-align: left; }
+    .year-actions .roster-cancel { margin-left: auto; }
+    .bulk-buttons .q-btn:not(.q-btn--round) { padding-inline: 12px; min-width: auto; }
+}
+@container (max-width: 1020px) {
+    .bulk-review { grid-template-columns: minmax(0, 1fr); }
+    .bulk-result, .roster-picker { padding-left: 0; border-left: none; }
+    .bulk-result { gap: 12px; }
+    .bulk-notice { min-height: 0; }
+    .roster-split { grid-template-columns: minmax(0, 1fr); gap: 24px; padding-bottom: 24px; }
+    .roster-instructions { padding: 0; }
+    .roster-instructions .roster-lead { margin-top: 16px; }
+    .roster-picker .roster-heading { margin-bottom: 12px; }
+}
+@container (max-width: 1080px) {
+    .roster-steps { grid-template-columns: 1fr 1.25fr 1fr; }
+    .roster-step:nth-child(4)::before { display: none; }
+}
+@container (max-width: 740px) {
+    .roster-panel { --panel-inset: 16px; }
+    .roster-steps { gap: 8px 16px; }
+    .roster-step { gap: 4px; min-height: 48px; padding: 8px 4px; }
+    .roster-step + .roster-step::before { left: -12px; width: 6px; height: 6px; }
+    .roster-heading, .roster-actions, .year-filters { gap: 12px; }
+    .roster-instructions, .roster-actions { word-break: keep-all; }
+    .roster-actions .q-btn, .bulk-buttons .q-btn { flex: 1 1 auto; }
+    .year-filters .q-field { flex: 1 1 155px; }
+    .year-count { border: 0; padding: 0; }
+    .roster-years { grid-template-columns: 1fr; gap: 12px; }
+    .roster-arrow { display: none; }
+    .roster-completion { padding-top: 16px; }
+}
+@container (max-width: 500px) {
+    .roster-step { flex-direction: column; text-wrap: balance; }
+}
+@media (max-width: 680px) {
+    .roster-shell, .q-dialog__inner > .nicegui-card.roster-shell { padding: 8px; }
+}

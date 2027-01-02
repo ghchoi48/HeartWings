@@ -52,7 +52,7 @@ class StudentList:
                 'no-data-label="등록된 학생이 없습니다" no-results-label="검색 결과가 없습니다"')
             self.table.props['rows-per-page-options'] = sorted({10, 20, 30, self.page_size})
             with self.table.add_slot('top'):
-                search = search_input('학생 검색', with_icon=False, placeholder='이름, 별명, 성별, 학년, 반').props(
+                search = search_input('학생 검색', placeholder='이름, 별명, 성별, 학년, 반').props(
                     'outlined dense clearable').classes('table-search').bind_value(self.table, 'filter')
                 filters = []
                 if risk_group_filter or special_education_filter:

@@ -75,6 +75,7 @@ class DisplaySettings:
         ui.add_head_html(f'<script>{palette}</script>')
         ui.add_css(RESOURCE_ROOT / 'workspace.css')
         ui.add_css(RESOURCE_ROOT / 'inputs.css')
+        ui.add_css(RESOURCE_ROOT / 'roster.css')
         ui.on('app_theme_changed', lambda e: update_native_icon(e.args is True))
         ui.run_javascript('''
             (() => {

@@ -35,51 +35,75 @@ class YearPreparationView:
         return 'students' if self.workspace.stage <= 3 else 'teachers'
 
     def build(self, *, on_finished=None):
-        self.workspace = RosterWorkspace('새 학년도 준비', (
-            '학생 학년도·파일 선택', '학생 명단 확인·수정', '학생 진급 완료',
-            '교사 학년도·파일 선택', '교사 명단 확인·수정', '교사 명부 갱신 완료',
-        ), on_finished=on_finished, card_description='전체 명단으로 학생 진급과 교사 갱신을 검토하고 확정합니다.', icon='school')
-        with self.workspace.files:
-            ui.label('새 학년도 전체 명단을 업로드하세요. 명단에 없는 기존 인원도 검토 대상입니다. 최종 확정 전에는 저장되지 않습니다.').classes('text-sm')
+        self.workspace = RosterWorkspace(
+            '새 학년도 준비', reset_file=self.reset_file, on_finished=on_finished,
+            card_description='전체 명단으로 학생 진급과 교사 갱신을 검토하고 확정합니다.',
+            icon='school', skip_labels=('학생 진급 건너뛰기', '교사 명부 갱신 건너뛰기'))
+        with self.workspace.instructions:
+            ui.label().classes('roster-title').bind_text_from(
+                self, 'kind', lambda k: '진급할 학년도' if k == 'students' else '교사 명부를 갱신할 학년도')
             current_year = current_school_year()
-            with ui.row().classes('w-full items-center flex-nowrap overflow-x-auto'):
+            with ui.element('div').classes('roster-years'):
                 self.year = search_select({current_year: f'{current_year}학년도'}, value=current_year,
-                                      label='기준 학년도', with_input=True).props('outlined').classes('w-48 min-w-[200px]')
-                ui.label('→').classes('text-xl text-slate-500 shrink-0')
-                self.target = ui.label(f'대상 학년도: {current_year + 1}학년도').classes('whitespace-nowrap')
-            self.year.on_value_change(lambda e: self.target.set_text(f'대상 학년도: {int(e.value) + 1}학년도' if e.value is not None else '기준 학년도를 선택하세요.'))
-            self.download = ui.button('서식 다운로드', icon='download', on_click=self.download_template).props('outline')
-            self.upload = SecureUpload(label=f'* {TITLES[self.kind]} 전체 명단 XLSX', auto_upload=True, max_files=1,
-                max_file_size=MAX_FILE_BYTES, on_upload=self.receive,
-                on_rejected=lambda: ui.notify('10MB 이하의 XLSX 파일을 선택하세요.', type='warning')).props('accept=.xlsx').classes('w-full')
-            self.message = ui.label().classes('text-sm whitespace-pre-wrap').props('role=status')
-            self.upload.bind_label_from(self, 'kind', lambda kind: f'* {TITLES[kind]} 전체 명단 XLSX')
-            self.download.bind_text_from(self, 'kind', lambda kind: f'{TITLES[kind]} 서식 다운로드')
+                                          label='기준 학년도', with_input=True).props('outlined')
+                ui.label('→').classes('roster-arrow')
+                with ui.element('div'):
+                    ui.label('대상 학년도').classes('roster-caption')
+                    self.target = ui.label().classes('roster-target').props('aria-live=polite')
+                    self.target.bind_text_from(self.year, 'value', lambda y: f'{y + 1}학년도' if y else '기준 학년도를 선택하세요')
+            ui.label().classes('roster-lead').bind_text_from(self, 'kind', lambda k: (
+                '기준 학년도를 선택해 주세요.' if not self.year.value else
+                f'{self.year.value + 1}학년도에 재학할 학생을 모두 포함해 주세요.' if k == 'students' else
+                f'{self.year.value + 1}학년도에 근무할 교사를 모두 포함해 주세요.'))
+            ui.label().bind_text_from(self, 'kind', lambda k: (
+                '명단에 없는 기존 학생도 다음 단계에서 확인할 수 있습니다.' if k == 'students'
+                else '명단에 없는 기존 교사는 전출로 표시됩니다. 확정 전에 확인해 주세요.'))
+        with self.workspace.file_picker:
+            with ui.element('div').classes('roster-heading'):
+                ui.label().classes('roster-title').bind_text_from(self, 'kind', lambda k: f'{TITLES[k]} 전체 명단')
+                self.download = ui.button(on_click=self.download_template).props('outline')
+                self.download.bind_text_from(self, 'kind', lambda k: f'{TITLES[k]} 서식 다운로드')
+            self.upload = SecureUpload(auto_upload=True, max_files=1, max_file_size=MAX_FILE_BYTES,
+                                       on_upload=self.receive).props('accept=.xlsx label="파일 선택 또는 끌어놓기"')
+            self.message = ui.label().classes('roster-error').props('role=status')
+        with self.workspace.file_actions:
+            ui.label('파일을 선택하면 바로 검토를 시작합니다. 최종 확정 전에는 저장되지 않습니다.')
+        self.workspace.file_button(self.upload, self.skip)
         with self.workspace.review:
-            self.filename = ui.label().classes('font-semibold break-all')
-            ui.label('검토 내용은 이 화면에서만 유지됩니다. 변경 전후를 확인하고 오류·미해결 항목을 모두 처리하세요.').classes('text-sm')
-            self.summary = ui.label()
-            with ui.row().classes('w-full shrink-0 items-center flex-nowrap overflow-x-auto'):
-                self.search = search_input('이름 검색', on_change=lambda _: self.refresh()).classes('w-64')
-                self.action = ui.select(['전체'], value='전체', label='처리 종류', on_change=lambda _: self.refresh()).classes('w-40')
-                self.unresolved = ui.checkbox('오류·미해결만', on_change=lambda _: self.refresh())
-                self.fix_errors_button = ui.button('오류 수정', icon='edit', on_click=self.edit_first_error).classes('ml-auto shrink-0')
+            with ui.element('div').classes('roster-heading year-heading'):
+                self.filename = ui.label().classes('roster-title')
+                self.summary = ui.label()
+                self.error_count = ui.label().classes('year-count').props('aria-live=polite')
+            with ui.element('div').classes('year-filters'):
+                self.search = search_input('이름 검색', on_change=lambda _: self.refresh())
+                self.action = ui.select(['전체'], value='전체', label='처리 종류', on_change=lambda _: self.refresh())
+                self.unresolved = ui.checkbox('오류·미해결만', on_change=lambda _: self.refresh()).props('dense')
+                self.fix_errors_button = ui.button('오류 수정', on_click=self.edit_first_error)
                 self.fix_errors_button.disable()
-            self.table = data_table(columns=[
-                {'name': k, 'field': k, 'label': label, 'align': 'left'} for k, label in
-                [('key', '파일 행 / 기존 ID'), ('name', '이름'), ('before', '변경 전'), ('after', '변경 후'),
-                 ('action', '처리'), ('error', '확인 필요'), ('edit', '수정')]], rows=[], row_key='key', pagination=25
-            ).props('rows-per-page-label="페이지당 인원"').classes('review-table')
+            self.table = data_table(columns=[], rows=[], row_key='key', pagination=25).classes('year-table')
+            self.table.props('rows-per-page-label="페이지당 인원" no-data-label="조건에 맞는 항목이 없습니다."')
             self.table.props[':table-row-class-fn'] = "row => row.error ? 'review-error' : ''"
-            self.table.add_slot('body-cell-error', '<q-td :props="props" class="review-message">{{ props.value }}</q-td>')
-            self.table.add_slot('body-cell-edit', '''<q-td :props="props"><q-btn flat label="확인·수정" @click="$parent.$emit('edit', props.row.key)" /></q-td>''')
+            self.table.add_slot('body-cell-action', """
+                <q-td :props="props"><span class="year-tag" :data-action="props.value">{{ props.value }}</span></q-td>
+            """)
+            self.table.add_slot('body-cell-error', """
+                <q-td :props="props" :class="{'has-error': props.value, 'contact-removed': props.row.removed}">
+                    {{ props.value || props.row.contact || '—' }}
+                </q-td>
+            """)
+            self.table.add_slot('body-cell-edit', """
+                <q-td :props="props"><q-btn flat color="primary" label="확인·수정"
+                    @click="$parent.$emit('edit', props.row.key)" /></q-td>
+            """)
             self.table.on('edit', lambda e: self.edit(e.args))
-            self.error = ui.label().classes('text-red-700 whitespace-pre-wrap')
-            with ui.row().classes('w-full justify-end'):
-                self.cancel = ui.button('학년도·파일 다시 선택', icon='arrow_back', on_click=self.clear).props('flat')
-                self.save_button = ui.button('최종 확정', icon='save', on_click=self.save)
-            self.save_button.disable()
-        self.workspace.add_skip_buttons('학생 진급 건너뛰기', '교사 명부 갱신 건너뛰기', self.skip)
+            self.error = ui.label().classes('roster-error').props('role=alert')
+            with ui.element('div').classes('roster-actions year-actions'):
+                self.reselect = ui.button('학년도·파일 다시 선택', on_click=self.clear).props('outline')
+                self.workspace.skip_button(self.skip)
+                self.condition = ui.label().props('role=status')
+                self.workspace.cancel_button()
+                self.save_button = ui.button('최종 확정', on_click=self.save)
+                self.save_button.disable()
         ui.timer(0.01, self.load_school_years, once=True)
 
     async def load_school_years(self):
@@ -94,7 +118,7 @@ class YearPreparationView:
 
     def apply_busy(self, value):
         self.workspace.apply_busy(value)
-        for control in (self.year, self.download, self.upload, self.cancel):
+        for control in (self.year, self.download, self.upload, self.reselect):
             control.set_enabled(not value)
         self._update_review_buttons(value)
 
@@ -112,6 +136,7 @@ class YearPreparationView:
         if self.is_busy() or self.kind != kind or self.workspace.completion.visible:
             return
         self.reset_file()
+        self.workspace.skipped.add(kind)
         if kind == 'students':
             self.workspace.show(4)
         else:
@@ -123,6 +148,8 @@ class YearPreparationView:
         self._review_entries = []
         self._error_count = 0
         self.summary.text = ''
+        self.error_count.text = ''
+        self.condition.text = ''
         self.filename.text = ''
         self.error.text = ''
         self.table.rows = []
@@ -143,7 +170,7 @@ class YearPreparationView:
     async def receive(self, event):
         if self.is_busy() or self.workspace.stage not in (1, 4):
             return
-        self.message.text = '전체 명단을 검사하는 중입니다…'
+        self.message.text = ''
         self.set_busy(True)
         try:
             if not event.file.name.lower().endswith('.xlsx'):
@@ -170,10 +197,10 @@ class YearPreparationView:
         finally:
             self.set_busy(False)
 
-    def describe(self, value, *, include_name=True):
+    def describe(self, value):
         if not value:
             return '신규'
-        name = f"{value.get('name', '')} / " if include_name else ''
+        name = f"{value.get('name', '')} / "
         if self.kind == 'teachers':
             return f"{name}{value.get('contact', '')} / {value.get('extension', '')} / {value.get('responsibilities', '')}"
         enrollment = format_enrollment(value.get('grade'), value.get('classroom'), value.get('student_number'))
@@ -184,22 +211,73 @@ class YearPreparationView:
         self._review_entries = entries
         counts = Counter(e['action'] for e in entries)
         self._error_count = sum(bool(e['error']) for e in entries)
-        self.summary.text = (
-            f'{draft.base_year} → {draft.target_year}학년도 · 전체 {len(entries):,}명 · 오류·미해결 {self._error_count:,}명 · '
-            + ' / '.join(f'{k} {v}명' for k, v in counts.items())
-        )
+        students = self.kind == 'students'
+        labels = ['파일 행 / 기존 ID', '이름',
+                  f'{draft.base_year}학년도 학적' if students else '기존 업무 · 내선',
+                  f'{draft.target_year}학년도 학적' if students else '새 업무 · 내선',
+                  '처리', '확인 필요' if students or self._error_count else '연락처 대조', '수정']
+        keys = ('source', 'name', 'before', 'after', 'action', 'error', 'edit')
+        self.table.columns = [dict(name=key, field=key, label=label, align='center' if key == 'edit' else 'left')
+                              for key, label in zip(keys, labels)]
+        self.search.props['placeholder'] = f'{TITLES[self.kind]} 이름 입력'
+        actions = sorted(counts, key=lambda action: action == '미해결')
+        self.summary.text = '　·　'.join([f'전체 {len(entries):,}명', *(f'{k} {counts[k]:,}명' for k in actions)])
+        self.error_count.text = f'오류·미해결  {self._error_count:,}명'
+        for element in (self.error_count, self.condition):
+            element.classes(remove='has-error', add='has-error' if self._error_count else '')
+        if self._error_count and counts['미해결'] == self._error_count:
+            self.condition.text = f'미해결 학생 {self._error_count:,}명의 학적 상태를 정해 주세요.'
+        elif self._error_count:
+            self.condition.text = f'오류·미해결 {self._error_count:,}명의 정보를 확인해 주세요.'
+        else:
+            self.condition.text = f'최종 확정하면 {TITLES[self.kind]} {len(entries):,}명의 변경 사항이 저장됩니다.'
         self._update_review_buttons(self.is_busy())
         self.refresh()
+
+    def review_row(self, entry):
+        before, after = entry['before'], entry['value']
+        key = entry['key']
+        origin, number = key.split(':')
+        row = dict(key=key, source=f'파일 {number}행' if origin == 'file' else f'ID {number.zfill(3)}',
+                   name=after['name'], action=entry['action'], error=entry['error'])
+        if self.kind == 'students':
+            def enrollment(value):
+                if not value:
+                    return '—'
+                if not value.get('status'):
+                    return '상태 미지정'
+                return format_enrollment(value.get('grade'), value.get('classroom'),
+                                         value.get('student_number'), value['status']).replace(' · ', ' ')
+
+            row.update(before=enrollment(before), after=enrollment(after))
+            if before and before.get('school_year') != self.draft.base_year:
+                row['before'] = f"{before.get('school_year')}학년도 {row['before']}"
+            if entry['action'] == '미해결' and origin == 'old':
+                row['error'] = '새 명단에 학생이 없습니다.'
+        else:
+            def job(value):
+                return '  ·  '.join(filter(None, (value.get('responsibilities'), value.get('extension')))) or '—'
+
+            old, new = before.get('contact'), after.get('contact')
+            if not new:
+                contact = '연락처 삭제 예정' if old else '미입력'
+            elif old == new:
+                digits = ''.join(c for c in new if c.isdigit())
+                contact = '일치' + (f'  ·  {digits[:3]}-••••-{digits[-4:]}' if len(digits) == 11 else '')
+            else:
+                contact = '연락처 변경' if old else '새 연락처 등록'
+            row.update(before=job(before), after=job(after), contact=contact, removed=bool(old and not new))
+        return row
 
     def refresh(self):
         if self.draft is None:
             return
         query = (self.search.value or '').strip()
-        self.table.rows = [dict(key=e['key'], name=e['value']['name'], before=self.describe(e['before'], include_name=False),
-                               after=self.describe(e['value'], include_name=False), action=e['action'], error=e['error'])
-                            for e in self._review_entries if (not query or query in e['value']['name'] or query in e['before'].get('name', ''))
-                            and (self.action.value == '전체' or self.action.value == e['action'])
-                            and (not self.unresolved.value or e['error'])]
+        self.table.rows = [self.review_row(e) for e in self._review_entries
+                           if (not query or query in e['value']['name'] or query in e['before'].get('name', ''))
+                           and (self.action.value == '전체' or self.action.value == e['action'])
+                           and (not self.unresolved.value or e['error'])]
+        self.table.props['hide-bottom'] = 0 < len(self.table.rows) <= self.table.pagination['rowsPerPage']
 
     def edit_first_error(self):
         if self.is_busy() or self.draft is None:
@@ -236,7 +314,7 @@ class YearPreparationView:
             with self.workspace.review:
                 self.review_editor = editor = ui.dialog().props('persistent')
             with editor:
-                self.review_card = ui.card().classes(f'w-full {width} p-6 max-h-[85vh] overflow-auto')
+                self.review_card = ui.card().classes(f'roster-editor w-full {width} p-6 max-h-[85vh] overflow-auto')
 
             def on_hide():
                 if self.review_editor is editor:
@@ -312,10 +390,10 @@ class YearPreparationView:
                         candidates = list(row.candidates) + [pid for pid in self.draft.people if pid not in row.candidates]
                         options = {0: '신규 학생' if self.kind == 'students' else '새 교사 (연결 없음)'}
                         options.update({pid: f'ID {pid} · ' + self.describe(self.draft.previous(pid)) for pid in candidates})
-                        selected = search_select(options, value=row.person_id or 0, label='기존 인원 검색·연결', with_input=True).classes('w-full')
+                        selected = search_select(options, value=row.person_id or 0, label='기존 교사 연결' if self.kind == 'teachers' else '기존 학생 연결', with_input=True).classes('w-full')
                         replacement = None
                         if self.kind == 'teachers':
-                            replacement = search_select(options, value=row.replacement_id or 0, label='다른 사람인 경우: 교체할 기존 교사', with_input=True).classes('w-full')
+                            replacement = search_select(options, value=row.replacement_id or 0, label='교체할 교사 (다른 사람인 경우)', with_input=True).classes('w-full')
 
                     if row is None and self.kind == 'students':
                         def retain():
@@ -441,7 +519,7 @@ class YearPreparationView:
                         fields['status'].classes('w-full min-w-0').move(status_slot)
                     else:
                         fields['status'].classes('w-32 mr-auto').move(actions)
-                ui.button('닫기', on_click=editor.close).props('flat')
+                ui.button('취소', on_click=editor.close).props('outline')
                 ui.button('편집 반영', on_click=apply)
         if not continuing:
             editor.open()
@@ -455,7 +533,8 @@ class YearPreparationView:
             count = await run.io_bound(self.repository.save, self.draft)
             target_year = self.draft.target_year
             self.reset_file()
-            self.workspace.finish(f'{target_year}학년도 {TITLES[self.kind]} {count:,}명의 명부를 확정했습니다.')
+            subject = '학적을' if self.kind == 'students' else '명부를'
+            self.workspace.finish(f'{target_year}학년도 {TITLES[self.kind]} {count:,}명의 {subject} 확정했습니다.')
             succeeded = True
         except (DatabaseError, ValueError) as error:
             self.error.text = str(error)

@@ -375,7 +375,7 @@ class TranscriptView:
                 self.title_input = ui.input('* 축어록 제목').props('outlined maxlength=200').classes('w-full')
                 ui.label('설정 > AI 탭에서 음성 모델을 먼저 설치해 주세요. 녹음은 이 기기에서 처리합니다.')
                 self.count = ui.select(list(range(1, 13)), value=2, label='* 예상 화자 수').props('outlined').classes('w-48 max-w-full')
-                self.upload = SecureUpload(label='* 녹음 선택 (WAV · MP3 · M4A, 최대 128MB · 2시간)',
+                self.upload = SecureUpload(label='* 녹음 파일 선택 (최대 2시간)',
                                            max_file_size=MAX_AUDIO_BYTES, on_upload=self.receive,
                                            auto_upload=True).props('accept=".wav,.mp3,.m4a"').classes('w-full')
                 self.upload.on('removed', self.remove_upload, args=[])

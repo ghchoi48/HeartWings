@@ -533,16 +533,6 @@ body, body.body--dark {
 .calendar-tools .q-icon.on-left { margin-right: 6px; }
 .calendar-tools .q-icon.on-right { margin-left: 6px; }
 
-.roster-step {
-    display: inline-flex;
-    align-items: center;
-    gap: .5em;
-    color: var(--app-muted);
-    border-radius: var(--control-radius);
-}
-.roster-step[aria-current="step"] { background: var(--app-selected); color: var(--app-primary-deep); font-weight: 700; }
-.roster-step.step-complete { color: var(--app-primary-accent); }
-.roster-step.step-complete::before { content: "✓"; }
 @layer overrides {
     .history-group .q-timeline__dot { color: var(--app-group) !important; }
     .history-special_education .q-timeline__dot { color: var(--app-info) !important; }
