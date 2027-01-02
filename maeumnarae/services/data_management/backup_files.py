@@ -27,13 +27,14 @@ from maeumnarae.services.data_management.restore_source import open_source
 CASE_LABELS = {
     'case_states': '사례 상태', 'case_reports': '보고서 정보', 'case_report_versions': '보고서 이력',
     'case_report_drafts': '보고서 임시본', 'case_goals': '상담 목표', 'case_goal_reviews': '목표 평가',
+    'case_goal_changes': '목표 변경 이력',
     'case_followups': '추수 계획', 'case_evidence': '근거 연결', 'case_templates': '사례 서식',
     'case_consultations': '사례별 자문 연결', 'case_diagrams': '생태도', 'student_genograms': '가계도',
 }
 
 DESCRIPTIONS = {
     'full': '사용자 개인 데이터·서식·명부·사례(초안·이력·도식 포함)·상담 기록·첨부파일·녹음·학교 정보를 모두 교체합니다. 테마·글꼴은 유지됩니다.',
-    'personal': '사례 서식·일지 PDF 서식·위젯·할 일·NEIS 인증키·Google 연결·사용자 캘린더·상담교사 이름을 교체합니다. 상담 데이터·학교 정보는 유지됩니다.',
+    'personal': '사례 서식·상담목표 서식·일지 PDF 서식·위젯·할 일·NEIS 인증키·Google 연결·사용자 캘린더·상담교사 이름을 교체합니다. 상담 데이터·학교 정보는 유지됩니다.',
     'counseling_school': '명부·사례(초안·이력·도식 포함)·상담 기록·첨부파일·녹음·학교 정보를 교체합니다. 사례 서식·일지 PDF 서식·상담교사 이름·NEIS 인증키·위젯·Google 연결·사용자 캘린더는 유지됩니다.',
 }
 
@@ -69,7 +70,8 @@ def _summary(database, kind):
         labels = {'students': '학생', 'counseling': '개인 상담', 'group_counseling_logs': '집단 상담',
                   'special_education_logs': '특별교육', 'consultations': '자문',
                   'counseling_cases': '상담 사례', **CASE_LABELS,
-                  'journal_pdf_templates': '일지 PDF 서식', 'journal_attachments': '첨부파일', 'transcripts': '녹음 축어록',
+                  'goal_templates': '상담목표 서식', 'journal_pdf_templates': '일지 PDF 서식',
+                  'journal_attachments': '첨부파일', 'transcripts': '녹음 축어록',
                   'transcript_audio': '녹음 조각', 'home_todos': '할 일', 'calendar_events': '일정'}
         for table, label in labels.items():
             if table in selected and table in tables:

@@ -86,6 +86,18 @@ def validate_dashboard(state, kinds):
     if not isinstance(instances, dict) or any(not re.fullmatch(r'[a-zA-Z0-9_-]+', ident) or kind not in kinds
            for ident, kind in instances.items()):
         raise ValueError('지원하지 않는 위젯입니다.')
+    from maeumnarae.repositories.home.goal_summary import METRICS
+    options = state.get('goal_options', {})
+    if not isinstance(options, dict):
+        raise ValueError('상담 목표 위젯 설정을 확인하세요.')
+    for ident, value in options.items():
+        if (instances.get(ident) != 'goals' or not isinstance(value, dict)
+                or set(value) != {'items', 'ahead', 'gap', 'hidden'}
+                or type(value['hidden']) is not bool
+                or not isinstance(value['items'], list) or not value['items']
+                or any(item not in METRICS for item in value['items'])
+                or any(type(value[k]) is not int or not 1 <= value[k] <= 365 for k in ('ahead', 'gap'))):
+            raise ValueError('상담 목표 위젯 설정을 확인하세요.')
     layouts = state['layouts']
     if not isinstance(layouts, dict) or '24' not in layouts or not layouts.keys() <= COLUMN_KEYS:
         raise ValueError('기본 배치가 올바르지 않습니다.')

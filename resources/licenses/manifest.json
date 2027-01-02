@@ -19,6 +19,14 @@
       "license_origin": "cryptography-51.0.1.dist-info/licenses/LICENSE.BSD"
     },
     {
+      "name": "AntV X6",
+      "version": "3.1.8",
+      "license": "MIT",
+      "source": "https://www.npmjs.com/package/@antv/x6/v/3.1.8",
+      "text_file": "libraries/x6-3.1.8.txt",
+      "note": "UMD bundle, including dom-align, lodash-es, Mousetrap (Apache-2.0 WITH LLVM-exception) and TypeScript helpers."
+    },
+    {
       "name": "FullCalendar Standard",
       "license": "MIT",
       "source": "https://github.com/fullcalendar/fullcalendar/releases/tag/v7.1.5",

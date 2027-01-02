@@ -42,6 +42,8 @@ class WidgetContext:
     fetch: object
     calendar_window: object = None
     hide_names: bool = True
+    on_goals: object = None
+    save_options: object = None
 
 
 class WidgetCard:
@@ -91,6 +93,8 @@ class WidgetCard:
         # 학생 이름과 학급은 일지 수정 없이도 바뀔 수 있다.
         if 'journal' in self.topic_names:
             versions += (database.student_revision,)
+        if (key := getattr(self.view, 'refresh_key', None)) is not None:
+            versions += (key,)
         return versions
 
     def update(self):

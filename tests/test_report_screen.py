@@ -1169,6 +1169,610 @@ class ScreenTests(DatabaseTest):
         finally:
             plan.close()
 
+    def test_goal_dialog_reentry_releases_controls_and_preserves_dirty_forms(self):
+        from maeumnarae.core.case_models import GoalReviewInput
+        goal = self.data.save_goal(CaseGoalInput(goal='긴' * 2000, evaluation='ten'))
+        self.data.save_review(GoalReviewInput(goal_id=goal.id, reviewed_on='2026-01-01',
+                                              evaluator='client', score=0, change='변' * 20000))
+
+        async def check():
+            view = self.journal_view()
+            client = ui.context.client
+
+            def resources():
+                elements = list(client.elements.values())
+                return len(elements), sum(len(e._event_listeners) for e in elements)
+
+            def charts():
+                return sum(isinstance(e, ui.echart) for e in client.elements.values())
+
+            async def open_goals():
+                with client.content:
+                    await view.open_goals()
+
+            initial = resources()
+            for _ in range(3):
+                task = asyncio.create_task(open_goals())
+                await asyncio.sleep(0)
+                screen = view.report_dialog
+                self.assertEqual(charts(), 0)
+                cards = resources()
+                await screen.select(goal.id)
+                self.assertEqual(charts(), 1)
+                await screen.load()
+                self.assertEqual(charts(), 0)
+                self.assertEqual(resources(), cards)
+                await screen.edit(goal)
+                screen.change_action.value = 'subgoal'
+                screen.editor.fields['goal'].value = '작성 중'
+                screen.change_action.value = 'edit'
+                with patch('maeumnarae.views.journals.case_management.goal_dialog.confirm_discard',
+                           return_value=False) as confirm:
+                    await screen.cancel(goal.id)
+                    confirm.assert_awaited_once()
+                screen.change_action.value = 'subgoal'
+                self.assertEqual(screen.editor.fields['goal'].value, '작성 중')
+                with patch('maeumnarae.views.journals.case_management.goal_dialog.confirm_discard',
+                           return_value=True):
+                    await screen.cancel(goal.id)
+                screen.review(goal)
+                await screen.save()
+                self.assertTrue(screen.error.text)
+                self.assertEqual(len(self.data.reviews(goal.id)), 1)
+                await screen.cancel(goal.id)
+                screen.dialog.submit(None)
+                await task
+                self.assertEqual(resources(), initial)
+        self.exercise(check)
+
+    def test_goal_cards_groups_lazy_detail_and_status(self):
+        from maeumnarae.core.case_models import GoalReviewInput
+        from maeumnarae.views.journals.case_management.goal_dialog import GoalDialog
+
+        goals = [self.data.save_goal(CaseGoalInput(goal=status, status=status, evaluation='ten',
+                                                  target='0', direction='lower', desired_change='긴장 줄이기',
+                                                  review_on='2027-01-15'))
+                 for status in ('active', 'planned', 'paused', 'revised', 'achieved', 'ended')]
+        goal = goals[0]
+        for who, score in [('client', 7), ('counselor', 5), ('client', 0), ('client', None)]:
+            self.data.save_review(GoalReviewInput(goal_id=goal.id, reviewed_on='2026-01-01', counseling_id=1,
+                                                  evaluator=who, score=score, notes='상세 근거만'))
+
+        async def check():
+            screen = GoalDialog(self.db, self.case, lambda: True)
+            with patch.object(screen.repo, 'goal_detail', wraps=screen.repo.goal_detail) as read:
+                await screen.load()
+                read.assert_not_called()
+                self.assertIn('overflow-auto', screen.body.classes)
+                self.assertNotIn(screen.close, screen.body.descendants())
+                self.assertEqual([e.text for e in screen.toolbar.descendants() if isinstance(e, ui.button)],
+                                 ['목표 추가'])
+                self.assertEqual(list(screen.cards), [g.id for g in goals])
+                self.assertFalse(any(isinstance(e, (ui.select, ui.echart)) for e in screen.body.descendants()))
+                archive, = [e for e in screen.body.descendants() if isinstance(e, ui.expansion)]
+                self.assertFalse(archive.value)
+                labels = '\n'.join(e.text for e in screen.dialog.descendants() if isinstance(e, ui.label))
+                for text in ('진행 중 1개 · 달성 1개', '원하는 변화 · 긴장 줄이기', '내담자 자기평가 · 7점 → 0점',
+                             '상담자 평가 · 5점', '7점 감소 · 개선 방향', '1회기', '목표 수준 · 0점',
+                             '검토 예정일 · 2027-01-15', '아직 평가 기록이 없습니다.'):
+                    self.assertIn(text, labels)
+                self.assertNotIn('상세 근거만', labels)
+                for g in goals:
+                    items = [e.text for e in screen.cards[g.id].descendants() if isinstance(e, ui.item_section)]
+                    self.assertEqual('목표 삭제' in items, g != goal)
+                    buttons = [e.text for e in screen.cards[g.id].descendants() if isinstance(e, ui.button)]
+                    self.assertTrue({'평가 기록', '상세 보기', '목표 수정', '상태 변경'} <= set(buttons))
+                await screen.select(goal.id)
+                read.assert_called_once_with(goal.id)
+                chart, = [e for e in screen.body.descendants() if isinstance(e, ui.echart)]
+                self.assertEqual(len(chart.options['series']), 2)
+                self.assertTrue(any(isinstance(e, ui.label) and '상세 근거만' in e.text
+                                    for e in screen.body.descendants()))
+            await screen.load(goal.id)
+            await screen.change_status(goal, 'achieved')
+            self.assertTrue(screen.changed and screen.archive_open)
+            self.assertIn('selected-goal', screen.cards[goal.id].classes)
+            self.assertEqual(self.data.goals()[0].status, 'achieved')
+            self.assertEqual(len(self.data.reviews(goal.id)), 4)
+            await screen.change_status(goal, 'ended')
+            self.assertTrue(screen.error.text)
+            self.assertEqual(self.data.goals()[0].status, 'achieved')
+            with patch('maeumnarae.views.journals.case_management.goal_dialog.confirm_discard',
+                       new=AsyncMock(side_effect=[False, True])):
+                await screen.delete(goals[1])
+                self.assertIn(goals[1].id, screen.cards)
+                await screen.delete(goals[1])
+                self.assertNotIn(goals[1].id, screen.cards)
+        self.exercise(check)
+
+    def test_goal_templates_preview_filter_cancel_and_apply(self):
+        from maeumnarae.views.journals.case_management.goal_dialog import GoalDialog
+
+        async def check():
+            screen = GoalDialog(self.db, self.case, lambda: True)
+            await screen.edit()
+            form = screen.editor
+            f = form.fields
+            f['goal'].value = '기존 목표'
+            f['baseline'].value = '시작 수준'
+            f['target'].value = '0'
+            f['review_on'].value = '2026-05-01'
+            f['set_on'].value = '2026-02-01'
+            f['desired_change'].value = '개별 호소'
+            before = form.input_state()
+            task = asyncio.create_task(screen.open_templates(False))
+            await asyncio.sleep(0)
+            library = screen.templates
+            self.assertTrue(library.dialog.value)
+            library.kind.value = 'mine'
+            self.assertFalse(library.load_button.enabled)
+            library.kind.value = 'default'
+            library.area.value = '불안과 긴장'
+            self.assertEqual(len(library.choice.options), 2)
+            library.search.value = '발표'
+            self.assertEqual(len(library.choice.options), 1)
+            item = library.items[library.choice.value]
+            labels = [e.text for e in library.preview.descendants() if isinstance(e, ui.label)]
+            self.assertIn(item.goal, labels)
+            self.assertTrue(any(item.intervention in text for text in labels))
+            self.assertEqual(form.input_state(), before)
+            with patch('maeumnarae.views.journals.case_management.goal_templates.confirm_discard',
+                       new=AsyncMock(side_effect=[False, True])) as confirm:
+                await library.apply()
+                self.assertEqual(form.input_state(), before)
+                self.assertTrue(library.dialog.value)
+                await library.apply()
+                self.assertEqual(confirm.await_count, 2)
+            await task
+            self.assertFalse(self.data.goals())
+            for key in ('goal', 'indicator', 'intervention', 'direction', 'evaluation'):
+                self.assertEqual(f[key].value, getattr(item, key))
+            self.assertTrue(form.details.value)
+            self.assertEqual((f['baseline'].value, f['target'].value, f['set_on'].value, f['review_on'].value),
+                             ('시작 수준', '0', '2026-02-01', '2026-05-01'))
+            self.assertEqual(f['desired_change'].value, '개별 호소')
+            f['goal'].value = '내가 정한 목표'
+            await screen.save()
+            saved, = self.data.goals()
+            self.assertEqual((saved.goal, saved.direction, saved.target), ('내가 정한 목표', 'lower', '0'))
+            self.assertNotEqual(item.goal, saved.goal)
+        self.exercise(check)
+
+    def test_goal_templates_keep_binary_target_and_ignore_stale_dialog(self):
+        from maeumnarae.views.journals.case_management.goal_dialog import GoalDialog
+
+        async def check():
+            screen = GoalDialog(self.db, self.case, lambda: True)
+            await screen.edit()
+            editor = screen.editor
+            editor.fields['evaluation'].value = 'binary'
+            editor.binary.value = 0
+            task = asyncio.create_task(screen.open_templates(False))
+            await asyncio.sleep(0)
+            library = screen.templates
+            self.assertFalse(library.use_method.value)
+            with patch('maeumnarae.views.journals.case_management.goal_templates.confirm_discard',
+                       new=AsyncMock(return_value=True)):
+                await library.apply()
+            await task
+            self.assertEqual((editor.read().evaluation, editor.read().target), ('binary', '0'))
+            before = editor.input_state()
+            task = asyncio.create_task(screen.open_templates(False))
+            await asyncio.sleep(0)
+            library = screen.templates
+            screen.ticket += 1
+            await library.apply()
+            self.assertEqual(before, editor.input_state())
+            library.dialog.close()
+            await task
+        self.exercise(check)
+
+    def test_goal_templates_privacy_copy_edit_delete_and_independence(self):
+        from maeumnarae.repositories.journals.case_report_repo import GoalTemplateRepository
+        from maeumnarae.views.journals.case_management.goal_dialog import GoalDialog
+
+        repo = GoalTemplateRepository(self.db)
+        goal = self.data.save_goal(CaseGoalInput(goal='학생이름 표식', indicator='학번 표식', intervention='상담일지 표식',
+                                                evaluation='ten', direction='lower', target='7',
+                                                desired_change='호소 표식', evidence='평가 표식'))
+
+        async def check():
+            screen = GoalDialog(self.db, self.case, lambda: True)
+            await screen.edit(goal)
+            task = asyncio.create_task(screen.open_templates(True))
+            await asyncio.sleep(0)
+            library = screen.templates
+            fields = library.fields
+            self.assertFalse(any(fields[k].value for k in ('name', 'goal', 'indicator', 'intervention')))
+            self.assertEqual((fields['evaluation'].value, fields['direction'].value), ('ten', 'lower'))
+            self.assertFalse(library.save_button.enabled)
+            fields['name'].value = '내 연습'
+            library.take('goal')
+            self.assertEqual(fields['goal'].value, goal.goal)
+            library.checked.value = True
+            fields['goal'].value = '일반 연습'
+            self.assertFalse(library.checked.value)
+            await library.save()
+            self.assertFalse(repo.list())
+            library.checked.value = True
+            await library.save()
+            await task
+            saved, = repo.list()
+            self.assertNotIn('표식', saved.model_dump_json())
+            self.assertEqual(screen.editor.read().goal, goal.goal)
+            await screen.edit()
+            task = asyncio.create_task(screen.open_templates(False))
+            await asyncio.sleep(0)
+            library = screen.templates
+            library.kind.value = 'mine'
+            library.edit(saved, copy=True)
+            library.fields['name'].value = '복제 서식'
+            library.checked.value = True
+            await library.save()
+            copied = library.items[library.choice.value]
+            self.assertNotEqual(copied.template_id, saved.template_id)
+            library.edit(copied)
+            library.fields['goal'].value = '수정된 연습'
+            library.checked.value = True
+            await library.save()
+            updated = library.items[library.choice.value]
+            self.assertEqual(updated.template_version, 2)
+            with patch('maeumnarae.views.journals.case_management.goal_templates.confirm_discard',
+                       new=AsyncMock(side_effect=[False, True])):
+                await library.delete(saved)
+                self.assertEqual(len(repo.list()), 2)
+                await library.delete(saved)
+            self.assertEqual(repo.list(), [updated])
+            with patch('maeumnarae.views.journals.case_management.goal_templates.confirm_discard',
+                       new=AsyncMock()) as confirm:
+                await library.apply()
+                confirm.assert_not_awaited()
+            await task
+            await screen.save()
+            repo.delete(updated)
+            first, second = self.data.goals()
+            self.assertEqual(first, goal)
+            self.assertEqual(second.goal, '수정된 연습')
+            self.assertFalse(second.baseline or second.target)
+            self.assertFalse(self.data.goal_detail(first.id)[0].changes)
+        self.exercise(check)
+
+    def test_goal_change_modes_and_history_preserve_reviews(self):
+        from maeumnarae.core.case_models import GoalReviewInput
+        from maeumnarae.views.journals.case_management.goal_dialog import GoalDialog
+
+        goal = self.data.save_goal(CaseGoalInput(goal='손 들기', evaluation='ten', direction='higher', target='7'))
+        prior = self.data.save_review(GoalReviewInput(goal_id=goal.id, reviewed_on='2026-01-01',
+                                                     evaluator='client', counseling_id=1, score=0))
+
+        async def check():
+            screen = GoalDialog(self.db, self.case, lambda: True)
+            await screen.select(goal.id)
+            screen.detail.show_changes()
+            self.assertIn('저장된 변경 이력이 없습니다.', [e.text for e in screen.detail.change_list.descendants()
+                                                      if isinstance(e, ui.label)])
+            await screen.edit(goal)
+            self.assertEqual(screen.change_action.value, 'edit')
+            screen.editor.fields['goal'].value = '발표하기'
+            screen.editor.fields['target'].value = '9'
+            screen.reason.value = '학생과 재합의'
+            screen.change_action.value = 'successor'
+            self.assertFalse(screen.editor.fields['goal'].value)
+            screen.editor.fields['goal'].value = '새 초안'
+            screen.change_action.value = 'edit'
+            self.assertEqual(screen.editor.fields['goal'].value, '발표하기')
+            self.assertEqual(screen.reason.value, '학생과 재합의')
+            with patch.object(screen.repo, 'save_goal', side_effect=ConflictError('충돌')):
+                await screen.save()
+            self.assertTrue(screen.error.text)
+            self.assertEqual(screen.reason.value, '학생과 재합의')
+            await screen.save()
+            revised, = self.data.goals()
+            await screen.select(goal.id)
+            detail = screen.detail
+            self.assertFalse(detail.change_panel.value)
+            self.assertEqual(detail.chart.options['series'][0]['markLine']['data'], [{'yAxis': 7}])
+            self.assertTrue(any(isinstance(e, ui.label) and '최근 평가 기준 수정' in e.text
+                                for e in detail.summary.descendants()))
+            detail.show_changes()
+            item, = [e for e in detail.change_list.descendants() if isinstance(e, ui.expansion)]
+            self.assertIn('평가 기준 변경', item.props['label'])
+            self.assertIn('목표 수준', item.props['caption'])
+            text = next(e.text for e in item.descendants() if isinstance(e, ui.label))
+            for part in ('변경 전 · 손 들기', '변경 후 · 발표하기', '7 → 9', '학생과 재합의'):
+                self.assertIn(part, text)
+            await screen.edit(revised)
+            screen.change_action.value = 'subgoal'
+            screen.editor.fields['goal'].value = '친구와 연습'
+            screen.change_action.value = 'edit'
+            screen.change_action.value = 'subgoal'
+            self.assertEqual(screen.editor.fields['goal'].value, '친구와 연습')
+            await screen.save()
+            parent, child = self.data.goals()
+            self.assertEqual(parent, revised)
+            await screen.edit(parent)
+            screen.change_action.value = 'successor'
+            screen.reason.value = '활동 변경'
+            screen.editor.fields['goal'].value = '발표 후 질문받기'
+            await screen.save()
+            ended, _, new = self.data.goals()
+            self.assertEqual(ended.status, 'ended')
+            for key, buttons in [(ended.id, {'세부 목표 보기', '후속 목표 보기'}),
+                                 (new.id, {'이전 목표 보기'}), (child.id, {'상위 목표 보기'})]:
+                await screen.select(key)
+                screen.detail.show_changes()
+                self.assertTrue(buttons <= {e.text for e in screen.detail.change_list.descendants()
+                                             if isinstance(e, ui.button)})
+            await screen.change_status(child, 'active', reason='시작')
+            self.assertEqual(self.data.goal_detail(child.id)[0].changes[0].reason, '시작')
+            self.assertEqual(self.data.reviews(ended.id), [prior])
+            self.assertFalse(self.data.reviews(new.id))
+        self.exercise(check)
+
+    def test_goal_timeline_point_id_paging_and_journal_scope(self):
+        from datetime import timedelta
+        from maeumnarae.core.case_models import GoalReviewInput
+        from maeumnarae.views.journals.case_management.goal_dialog import GoalDialog
+
+        goal = self.data.save_goal(CaseGoalInput(goal='긴장', evaluation='ten', direction='lower', target='0'))
+        journals = CounselingRepository(self.db)
+        first = journals.get(1)
+        with self.db.session(write=True) as con:
+            con.execute("UPDATE counseling SET content_markdown='일지 표식',follow_up='후속 표식' WHERE id=1")
+
+        def review(entry, score, who='client'):
+            return self.data.save_review(GoalReviewInput(
+                goal_id=goal.id, reviewed_on=entry.starts_at.date(), counseling_id=entry.id,
+                evaluator=who, score=score, notes='<script>근거</script>', intervention='개입 표식',
+                change='변화 표식', next_plan='다음 계획'))
+
+        original = review(first, 8)
+        counselor = review(first, 8, 'counselor')
+        repeated = review(first, 6)
+        for day in range(1, 14):
+            entry = journals.create(first.model_copy(update={'starts_at': first.starts_at + timedelta(days=day)}))
+            if day != 1:
+                review(entry, None if day == 2 else 0)
+
+        async def check():
+            screen = GoalDialog(self.db, self.case, lambda: True)
+            await screen.select(goal.id)
+            detail = screen.detail
+            chart = detail.chart
+            options = chart.options
+            self.assertNotIn('<script>', str(options))
+            self.assertEqual(options['legend']['selectedMode'], 'multiple')
+            self.assertEqual(options['tooltip']['renderMode'], 'richText')
+            self.assertIn('dataZoom', options)
+            client, teacher = options['series']
+            self.assertNotEqual(client['lineStyle'], teacher['lineStyle'])
+            self.assertNotEqual(client['itemStyle'], teacher['itemStyle'])
+            self.assertEqual(client['markLine']['data'], [{'yAxis': 0}])
+            self.assertNotEqual(client['data'][0]['symbolOffset'], teacher['data'][0]['symbolOffset'])
+            self.assertEqual(client['data'][2:4], [None, None])
+            self.assertIn('2회기', options['xAxis']['data'][2])
+            self.assertEqual(client['data'][-1]['value'], 0)
+            for i in (0, -1):
+                self.assertGreater(client['data'][i]['symbolSize'], client['data'][1]['symbolSize'])
+            labels = [e.text for e in detail.summary.descendants() if isinstance(e, ui.label)]
+            for label in ('초기 평가', '최근 평가', '최근 평가일', '8점 감소 · 개선 방향', '0점', '2026-01-14'):
+                self.assertIn(label, labels)
+            self.assertEqual(sum(isinstance(e, ui.expansion) for e in detail.timeline.descendants()), 10)
+            listener, = [e for e in chart._event_listeners.values() if e.type == 'componentClick']
+
+            def click(series, index):
+                line = options['series'][series]
+                data = line['data'][index]
+                listener.handler(SimpleNamespace(args=dict(
+                    componentType='series', seriesType='line', seriesIndex=series, seriesName=line['name'],
+                    name=options['xAxis']['data'][index], dataIndex=index, data=data, value=data and data['value'])))
+
+            click(0, 2)
+            self.assertIsNone(detail.selected)
+            for series, index, record in [(0, 0, original), (0, 1, repeated), (1, 0, counselor)]:
+                click(series, index)
+                self.assertEqual((detail.offset, detail.selected), (10, record.id))
+                item, = [e for e in detail.timeline.descendants() if isinstance(e, ui.expansion) and e.value]
+                self.assertIn('app-primary-border', item.classes)
+                text = next(e.text for e in item.descendants() if isinstance(e, ui.label))
+                for part in ('개입 표식', '변화 표식', '다음 계획', '<script>근거</script>'):
+                    self.assertIn(part, text)
+            point = detail.history.records[1]
+            with self.assertRaises(NotFoundError):
+                CaseDataRepository(self.db, self.other).linked_journal(point)
+            task = asyncio.create_task(detail.open_journal(point))
+            await asyncio.sleep(0)
+            reader = detail.reader
+            self.assertTrue(reader.value)
+            await detail.open_journal(point)
+            self.assertIs(detail.reader, reader)
+            text = ' '.join(e.text for e in reader.descendants() if isinstance(e, ui.label))
+            self.assertIn('읽기 전용', text)
+            self.assertIn('일지 표식', text)
+            self.assertIn('후속 표식', text)
+            self.assertNotIn('비밀표식', text)
+            reader.submit(None)
+            await task
+            self.assertEqual(detail.selected, counselor.id)
+            journals.delete(1)
+            with self.assertRaises(NotFoundError):
+                self.data.linked_journal(point)
+            await screen.load()
+            click(0, 0)
+            self.assertEqual(detail.selected, counselor.id)
+        self.exercise(check)
+
+    def test_goal_detail_criteria_switch_narrative_and_standalone(self):
+        from maeumnarae.core.case_models import GoalReviewInput
+        from maeumnarae.views.journals.case_management.goal_dialog import GoalDialog
+        from maeumnarae.views.journals.case_management.goal_progress import chart_options
+
+        goal = self.data.save_goal(CaseGoalInput(goal='발표', evaluation='frequency', scale='주', target='4'))
+        for method, scale, scores in [('frequency', '주', [2, 4]), ('frequency', '하루', [1]),
+                                      ('frequency', '주', [0]), ('binary', '', [0, 1]),
+                                      ('narrative', '', [None, None])]:
+            goal = self.data.save_goal(CaseGoalInput(goal='발표', evaluation=method, scale=scale,
+                                                      target='4' if scale else ''), goal.id, revision=goal.revision)
+            for i, score in enumerate(scores):
+                self.data.save_review(GoalReviewInput(goal_id=goal.id, reviewed_on='2026-01-01', evaluator='other',
+                                                      score=score, notes=['처음 관찰', '최근 관찰'][i],
+                                                      change='혼자서 발표함' if i else ''))
+
+        async def check():
+            screen = GoalDialog(self.db, self.case, lambda: True)
+            await screen.select(goal.id)
+            detail = screen.detail
+            self.assertEqual(len(detail.periods), 5)
+            self.assertIsNone(detail.chart)
+            labels = [e.text for e in detail.summary.descendants() if isinstance(e, ui.label)]
+            self.assertIn('처음 관찰', labels)
+            self.assertIn('최근 관찰', labels)
+            self.assertIn('혼자서 발표함', labels)
+            self.assertTrue(all('회기 외 평가' in e.props['label'] for e in detail.timeline.descendants()
+                                if isinstance(e, ui.expansion)))
+            self.assertFalse(any(isinstance(e, ui.button) and e.text == '연결된 상담일지 보기'
+                                 for e in detail.timeline.descendants()))
+            with self.assertRaises(ValueError):
+                chart_options(detail.periods[-1])
+            with self.assertRaises(ValueError):
+                chart_options(detail.periods[0] + detail.periods[1])
+            detail.choose(3)
+            old = detail.chart
+            self.assertEqual(old.options['series'][0]['step'], 'end')
+            self.assertEqual(old.options['yAxis']['interval'], 1)
+            self.assertIn('미달성 → 달성', [e.text for e in detail.summary.descendants() if isinstance(e, ui.label)])
+            detail.choose(0)
+            self.assertTrue(old.is_deleted)
+            self.assertEqual(sum(isinstance(e, ui.echart) for e in screen.body.descendants()), 1)
+            self.assertEqual([d['value'] for d in detail.chart.options['series'][0]['data']], [2, 4])
+            self.assertIn('주 4회', [e.text for e in detail.summary.descendants() if isinstance(e, ui.label)])
+            detail.inspect(SimpleNamespace(sender=old, series_index=0, data_index=0))
+            self.assertIsNone(detail.selected)
+        self.exercise(check)
+
+    def test_goal_card_previews_batched_separate_current_criteria(self):
+        from maeumnarae.core.case_models import GoalReviewInput
+
+        def record(goal, score=None, **values):
+            self.data.save_review(GoalReviewInput(goal_id=goal.id, reviewed_on='2026-01-01',
+                                                  evaluator='client', score=score, **values))
+
+        frequency = self.data.save_goal(CaseGoalInput(goal='연습', evaluation='frequency', scale='주'))
+        record(frequency, 10)
+        frequency = self.data.save_goal(frequency.model_copy(update={'direction': 'higher'}),
+                                        frequency.id, revision=frequency.revision)
+        record(frequency, 2)
+        record(frequency, 4)
+        binary = self.data.save_goal(CaseGoalInput(goal='단계', evaluation='binary'))
+        record(binary, 0)
+        record(binary, 1)
+        narrative = self.data.save_goal(CaseGoalInput(goal='표현', evaluation='narrative'))
+        record(narrative, notes='첫 평가')
+        record(narrative, notes='최근 평가' * 500, change='먼저 인사함', next_plan='다음 계획')
+        queries = []
+        with self.db.session() as con, patch.object(self.db, 'session', return_value=nullcontext(con)):
+            con.set_trace_callback(queries.append)
+            cards = self.data.goal_cards()
+            con.set_trace_callback(None)
+        self.assertEqual(len(queries), 3)
+        self.assertNotIn('r.*', queries[-1])
+        self.assertNotIn('next_plan', queries[-1])
+        first, second, third = (' '.join(card.lines) for card in cards)
+        self.assertIn('주 2회 → 주 4회', first)
+        self.assertNotIn('10회', first)
+        self.assertIn('미달성 → 달성', second)
+        self.assertIn('먼저 인사함', third)
+        self.assertIn('최근 평가', third)
+        self.assertNotIn('첫 평가', third)
+        self.assertLess(len(third), 200)
+        self.assertEqual(self.data.goal_history(narrative.id).records[-1].review.notes, '최근 평가' * 500)
+
+    def test_goal_quick_save_details_errors_and_reference(self):
+        from maeumnarae.services.case_management.formulation import FORMULATION_V1
+        from maeumnarae.views.journals.case_management.goal_dialog import GoalDialog
+        form = FormData.new(FORMULATION_V1).updated(dict(goals='참고할 계획'))
+        self.reports.save(CaseReportInput.from_form(form))
+
+        async def check():
+            screen = GoalDialog(self.db, self.case, lambda: True)
+            await screen.edit()
+            editor = screen.editor
+            f = editor.fields
+            self.assertFalse(editor.details.value)
+            self.assertFalse(any(f[k].visible for k in ('scale_min', 'scale_max', 'direction', 'scale')))
+            await screen.save()
+            self.assertTrue(f['goal'].error)
+            f['goal'].value = '발표하기'
+            await screen.save()
+            goal, = self.data.goals()
+            self.assertEqual((goal.goal, goal.status, goal.evaluation, goal.agreed_goal),
+                             ('발표하기', 'planned', 'narrative', ''))
+            await screen.edit(goal)
+            editor = screen.editor
+            self.assertIn('참고할 계획', [e.text for e in screen.body.descendants() if isinstance(e, ui.label)])
+            editor.details.open()
+            f = editor.fields
+            f['agreed_goal'].value = '주 1회 자원하기'
+            f['method'].value = '담임 관찰'
+            f['review_on'].value = '2027-02-30'
+            editor.details.close()
+            await screen.save()
+            self.assertTrue(editor.details.value)
+            self.assertTrue(f['review_on'].error)
+            self.assertEqual(self.data.goals(), [goal])
+            f['review_on'].value = '2027-02-28'
+            editor.details.close()
+            await screen.save()
+            edited, = self.data.goals()
+            await screen.edit(edited)
+            self.assertFalse(screen.editor.details.value)
+            self.assertIn('입력한 내용', screen.editor.details.text)
+            self.assertEqual((edited.goal, edited.agreed_goal, edited.method), ('발표하기', '주 1회 자원하기', '담임 관찰'))
+        self.exercise(check)
+
+    def test_goal_method_switch_preserves_inputs_and_review_criteria(self):
+        from maeumnarae.core.case_models import GoalReviewInput
+        from maeumnarae.views.journals.case_management.goal_dialog import GoalDialog
+        goal = self.data.save_goal(CaseGoalInput(goal='발표', evaluation='ten', position=4))
+        review = self.data.save_review(GoalReviewInput(goal_id=goal.id, reviewed_on='2026-01-01',
+                                                      evaluator='client', score=0))
+
+        async def check():
+            screen = GoalDialog(self.db, self.case, lambda: True)
+            await screen.edit(goal)
+            editor = screen.editor
+            f = editor.fields
+            self.assertIsNone(editor.read().direction)
+            f['evaluation'].value = 'custom'
+            self.assertTrue(f['scale_min'].visible)
+            f['scale_min'].value = '3'
+            f['scale_max'].value = '2'
+            await screen.save()
+            self.assertTrue(f['scale_max'].error)
+            f['evaluation'].value = 'binary'
+            self.assertTrue(editor.binary.visible)
+            self.assertFalse(f['target'].visible)
+            editor.binary.value = 0
+            self.assertEqual(editor.read().target, '0')
+            f['evaluation'].value = 'frequency'
+            self.assertFalse(f['scale_min'].visible)
+            self.assertEqual(f['scale_min'].value, '3')
+            self.assertIn('관찰 기간', f['scale'].label)
+            self.assertIn('회', f['target'].label)
+            f['scale'].value = '일주일'
+            f['target'].value = '-1'
+            await screen.save()
+            self.assertTrue(f['target'].error)
+            f['target'].value = '2'
+            await screen.save()
+            saved, = self.data.goals()
+            self.assertEqual((saved.evaluation, saved.scale, saved.position), ('frequency', '일주일', 4))
+            self.assertEqual(self.data.reviews(goal.id), [review])
+            legacy = self.data.save_goal(CaseGoalInput(goal='기존', scale='주간', target='두 번'))
+            await screen.edit(legacy)
+            self.assertEqual(screen.editor.read(), CaseGoalInput(goal='기존', scale='주간', target='두 번'))
+        self.exercise(check)
+
     def test_goal_dialog_and_both_report_references(self):
         from maeumnarae.views.journals.case_management.goal_dialog import GoalDialog
 
@@ -1196,6 +1800,13 @@ class ScreenTests(DatabaseTest):
             screen.editor.fields['next_plan'].value = '다음 계획 표식'
             await screen.save()
             self.assertFalse(screen.error.text)
+            screen.review(goal)
+            screen.editor.fields['score'].value = '1'
+            screen.editor.fields['evaluator'].value = 'other'
+            await screen.save()
+            labels = [e.text for e in screen.content.descendants() if isinstance(e, ui.label)]
+            self.assertIn('초기 대비 2점 감소 · 개선 방향', labels)
+            self.assertEqual(self.data.goals()[0].status, 'planned')
             for kind in ('formulation', 'closing'):
                 dialog = self.screen(kind)
                 panel = dialog.references
@@ -1208,67 +1819,392 @@ class ScreenTests(DatabaseTest):
                 self.assertNotIn('비밀표식', text)
         self.exercise(check)
 
+    def journal_view(self):
+        view = CounselingView(StudentRepository(self.db), CounselingRepository(self.db))
+        view.build()
+        view.selected = self.student
+        view.selected_case = self.case
+        view.refresh_summaries = view.load_logs = AsyncMock()
+        return view
+
+    async def open_journal(self, view, entry_id=None):
+        callbacks = []
+        register = ui.button.on_click
+
+        def capture(button, callback):
+            if button.text == '일지 저장':
+                callbacks.append(callback)
+            return register(button, callback)
+
+        with patch.object(ui.button, 'on_click', capture):
+            await view.open_editor(entry_id)
+        return callbacks[0]
+
     def test_optional_journal_goals_save_reopen_and_edit(self):
         first = self.data.save_goal(CaseGoalInput(goal='첫 목표', evaluation='ten'))
         second = self.data.save_goal(CaseGoalInput(goal='둘째 목표', evaluation='narrative'))
 
         async def check():
-            view = CounselingView(StudentRepository(self.db), CounselingRepository(self.db))
-            view.build()
-            view.selected = self.student
-            view.selected_case = self.case
-            view.refresh_summaries = view.load_logs = AsyncMock()
-            async def open_journal(entry_id=None):
-                callbacks = []
-                register = ui.button.on_click
-
-                def capture(button, callback):
-                    if button.text == '일지 저장':
-                        callbacks.append(callback)
-                    return register(button, callback)
-
-                with patch.object(ui.button, 'on_click', capture):
-                    await view.open_editor(entry_id)
-                return callbacks[0]
-
-            save = await open_journal()
+            view = self.journal_view()
+            save = await self.open_journal(view)
             panel = view.journal_goals
-            self.assertFalse(panel.panel.value)
-            self.assertFalse(panel.loaded)
+            self.assertTrue(panel.panel.value and panel.loaded)
+            first_row, second_row = panel.rows
+            self.assertEqual(list(first_row.fields['score'].options), list(range(11)))
+            first_row.details.open()
+            first_row.details.close()
+            panel.panel.close()
+            panel.panel.open()
+            self.assertFalse(view.editor_dirty())
             await save()
             self.assertIsNotNone(panel.entry)
             self.assertFalse(self.data.reviews(first.id))
-            await panel.reload()
-            for goal in (first, second, first):
-                panel.choice.value = goal.id
-                panel.add_selected()
+            panel.add_another(first.id)
+            self.assertFalse(view.editor_dirty())
+            panel.rows[0].fields['score'].value = 0
+            panel.rows[1].fields['change'].value = '점수 없이 변화만'
+            panel.rows[1].details.open()
+            self.assertIn(panel.rows[1].fields['change'], panel.rows[1].details.descendants())
+            panel.rows[1].details.close()
+            self.assertEqual(panel.rows[1].fields['change'].value, '점수 없이 변화만')
+            panel.rows[2].fields['evaluator'].value = 'counselor'
+            panel.rows[2].fields['score'].value = 7
             self.assertTrue(view.editor_dirty())
             new = self.data.save_goal(CaseGoalInput(goal='추가한 목표', evaluation='narrative'))
-            await panel.refresh_choices()
+            await panel.reload()
             self.assertIn(new.id, panel.choice.options)
-            self.assertEqual(len(panel.rows), 3)
-            panel.rows[0].fields['score'].value = '11'
-            panel.rows[0].fields['evaluator'].value = 'client'
-            panel.rows[1].fields['change'].value = '점수 없이 변화만'
-            panel.rows[2].fields['evaluator'].value = 'counselor'
-            panel.rows[2].fields['score'].value = '7'
-            await save()
+            self.assertEqual(len(panel.rows), 4)
+            await save()  # 0점에도 평가 주체가 필요하다.
             self.assertFalse(self.data.reviews(first.id))
-            self.assertEqual(len(panel.rows), 3)
-            panel.rows[0].fields['score'].value = '0'
+            self.assertEqual(panel.rows[0].fields['score'].value, 0)
+            panel.rows[0].fields['evaluator'].value = 'client'
             await save()
             self.assertFalse(view.editor_dirty())
+            self.assertFalse(self.data.reviews(new.id))
             self.assertEqual(self.data.reviews(second.id)[0].change, '점수 없이 변화만')
             self.assertIsNone(self.data.reviews(second.id)[0].score)
-            save = await open_journal(panel.entry.id)
-            await view.journal_goals.reload()
+            save = await self.open_journal(view, panel.entry.id)
             rows = view.journal_goals.rows
-            self.assertEqual([r.fields['evaluator'].value for r in rows], ['client', None, 'counselor'])
-            self.assertEqual(rows[0].fields['score'].value, '0')
-            rows[0].fields['score'].value = '2'
+            self.assertEqual([r.fields['evaluator'].value for r in rows], ['client', None, 'counselor', None])
+            self.assertEqual(rows[0].fields['score'].value, 0)
+            rows[0].fields['score'].value = 2
             await save()
             await save()
             self.assertEqual([r.score for r in self.data.reviews(first.id)], [7, 2])
+            self.assertFalse(view.editor_dirty())
+        self.exercise(check)
+
+    def test_journal_goal_register_without_leaving_editor(self):
+        async def check():
+            view = self.journal_view()
+            save = await self.open_journal(view)
+            panel = view.journal_goals
+            self.assertFalse(panel.rows)
+            self.assertTrue(any(isinstance(e, ui.button) and e.text == '상담 목표 등록'
+                                for e in panel.body.descendants()))
+            view.editor_fields['follow_up'].value = '작성 중'
+            async def register():
+                with panel.body:
+                    await panel.add_goal()
+
+            task = asyncio.create_task(register())
+            await asyncio.sleep(0)
+            dialog = view.report_dialog
+            self.assertTrue(dialog.dialog.value)
+            dialog.editor.fields['goal'].value = '새 목표'
+            await dialog.save()
+            await task
+            row, = panel.rows
+            self.assertEqual(row.goal.status, 'planned')
+            self.assertEqual(view.editor_fields['follow_up'].value, '작성 중')
+            self.assertFalse(panel.changed())
+            panel.cancel(row)
+            self.assertFalse(panel.rows)
+            panel.choice.value = row.goal.id
+            panel.add_selected()
+            panel.rows[0].addressed.value = True
+            await save()
+            review, = self.data.reviews(row.goal.id)
+            self.assertEqual((review.score, review.evaluator, review.notes), (None, 'unknown', ''))
+            self.assertEqual(panel.entry.follow_up, '작성 중')
+        self.exercise(check)
+
+    def test_journal_goal_inputs_cancel_and_large_ranges(self):
+        for method, opts in [('custom', dict(scale_min=-2, scale_max=3)),
+                             ('custom', dict(scale_min=-2147483648, scale_max=2147483647)),
+                             ('frequency', dict(scale='주간')), ('binary', {}), ('legacy', {})]:
+            self.data.save_goal(CaseGoalInput(goal=method, evaluation=method, **opts))
+
+        async def check():
+            view = self.journal_view()
+            save = await self.open_journal(view)
+            panel = view.journal_goals
+            small, large, frequency, binary, legacy = panel.rows
+            self.assertEqual(list(small.fields['score'].options), list(range(-2, 4)))
+            self.assertIsInstance(large.fields['score'], ui.input)
+            self.assertIsInstance(legacy.fields['score'], ui.input)
+            self.assertTrue(any(isinstance(e, ui.label) and '주간' in e.text
+                                for e in frequency.section.descendants()))
+            frequency.adjust(-1)
+            self.assertFalse(panel.changed())
+            frequency.adjust(1)
+            self.assertEqual(frequency.fields['score'].value, '1')
+            frequency.adjust(-1)
+            self.assertEqual(frequency.fields['score'].value, '0')
+            panel.cancel(frequency)
+            self.assertFalse(view.editor_dirty())
+            small.fields['evaluator'].value = 'other'
+            small.fields['score'].value = -2
+            self.assertTrue(view.editor_dirty())
+            small.fields['score'].value = None
+            self.assertFalse(view.editor_dirty())
+            panel.add_another(small.goal.id)
+            panel.rows[-1].fields['intervention'].value = '취소할 입력'
+            panel.cancel(panel.rows[-1])
+            self.assertFalse(view.editor_dirty())
+            binary.fields['score'].value = 0
+            binary.fields['evaluator'].value = 'other'
+            large.fields['score'].value = '2147483648'
+            large.fields['evaluator'].value = 'client'
+            await save()
+            self.assertIsNone(panel.entry)
+            self.assertEqual(large.fields['score'].value, '2147483648')
+            large.fields['score'].value = '-123'
+            await save()
+            self.assertEqual(self.data.reviews(large.goal.id)[0].score, -123)
+            self.assertEqual(self.data.reviews(binary.goal.id)[0].score, 0)
+            self.assertFalse(self.data.reviews(small.goal.id))
+            self.assertFalse(self.data.reviews(frequency.goal.id))
+        self.exercise(check)
+
+    def test_journal_goal_historical_scale_and_cancel_edit(self):
+        from maeumnarae.core.case_models import GoalReviewInput
+        goal = self.data.save_goal(CaseGoalInput(goal='이전', evaluation='ten', target='8'))
+        old = self.data.save_review(GoalReviewInput(goal_id=goal.id, counseling_id=1, reviewed_on='2026-01-02',
+                                                  evaluator='client', score=0, notes='근거', change='변화',
+                                                  intervention='개입', next_plan='계획'))
+        self.data.save_goal(CaseGoalInput(goal='수정', evaluation='binary', status='ended'), goal.id, revision=1)
+        self.data.save_review(GoalReviewInput(goal_id=goal.id, reviewed_on='2026-01-03',
+                                              evaluator='client', score=1))
+
+        async def check():
+            view = self.journal_view()
+            save = await self.open_journal(view, 1)
+            row, = view.journal_goals.rows
+            self.assertEqual(row.criteria, old.criteria)
+            self.assertEqual(row.fields['score'].value, 0)
+            self.assertNotIn('0점', row.recent.text)  # 편집 중인 회기는 이전 평가가 아니다.
+            self.assertNotIn('달성', row.recent.text)
+            self.assertEqual(row.fields['next_plan'].value, '계획')
+            row.fields['score'].value = 9
+            row.fields['change'].value = '수정 중'
+            view.journal_goals.cancel(row)
+            self.assertFalse(view.editor_dirty())
+            self.assertEqual(row.fields['score'].value, 0)
+            row.fields['score'].value = 6
+            await save()
+            saved, = self.data.journal_goals(view.journal_goals.entry)[1]
+            self.assertEqual((saved.criteria, saved.score, saved.change, saved.reviewed_on),
+                             (old.criteria, 6, '변화', old.reviewed_on))
+            self.assertFalse(view.editor_dirty())
+        self.exercise(check)
+
+    def test_journal_goal_atomic_failure_retry_and_conflict(self):
+        goal = self.data.save_goal(CaseGoalInput(goal='발표', evaluation='ten'))
+
+        async def check():
+            view = self.journal_view()
+            save = await self.open_journal(view)
+            panel = view.journal_goals
+            row, = panel.rows
+            row.fields['intervention'].value = '발표 연습'
+            view.editor_fields['follow_up'].value = '작성한 일지'
+            with patch.object(CaseDataRepository, '_review', side_effect=DatabaseError('저장 실패')):
+                await save()
+            self.assertEqual(view.counseling.count(student_id=1, case_id=1), 1)
+            self.assertFalse(self.data.reviews(goal.id))
+            self.assertFalse(panel.saving)
+            self.assertTrue(view.editor_dirty())
+            self.assertEqual(row.fields['intervention'].value, '발표 연습')
+            await save()
+            old, = self.data.reviews(goal.id)
+            self.assertEqual((old.score, old.intervention, panel.entry.follow_up), (None, '발표 연습', '작성한 일지'))
+            panel.rows[0].fields['next_plan'].value = '내 계획'
+            view.editor_fields['follow_up'].value = '두 번째 수정'
+            self.data.save_review(old.model_copy(update={'next_plan': '다른 창'}), old.id, revision=old.revision)
+            await save()
+            self.assertEqual(view.counseling.get(panel.entry.id).follow_up, '작성한 일지')
+            self.assertEqual(self.data.reviews(goal.id)[0].next_plan, '다른 창')
+            self.assertEqual(panel.rows[0].fields['next_plan'].value, '내 계획')
+            self.assertTrue(view.editor_dirty())
+        self.exercise(check)
+
+    def test_journal_goal_recent_results_without_prefill_or_repeated_queries(self):
+        from maeumnarae.core.case_models import GoalReviewInput
+        for n in range(5):
+            goal = self.data.save_goal(CaseGoalInput(goal=f'목표 {n}', evaluation='ten'))
+            for who, score in [('client', 3), ('client', 0), ('counselor', 4), ('client', None)]:
+                self.data.save_review(GoalReviewInput(goal_id=goal.id, reviewed_on='2026-01-01',
+                                                      evaluator=who, score=score))
+
+        async def check():
+            view = self.journal_view()
+            await self.open_journal(view)
+            panel = view.journal_goals
+            queries = []
+            with self.db.session() as con, patch.object(self.db, 'session', return_value=nullcontext(con)):
+                con.set_trace_callback(queries.append)
+                await panel.reload()
+                con.set_trace_callback(None)
+            self.assertEqual(len(queries), 5)  # 사례·목표·최근 평가·직전 회기·해당 회기 평가
+            self.assertNotIn('private_note_html', ' '.join(queries))
+            self.assertEqual(len(panel.rows), 5)
+            for row in panel.rows:
+                self.assertIn('내담자 자기평가 · 0점', row.recent.text)
+                self.assertIn('상담자 평가 · 4점', row.recent.text)
+                self.assertNotIn('3점', row.recent.text)
+                self.assertIsNone(row.fields['score'].value)
+                self.assertIsNone(row.fields['evaluator'].value)
+            self.assertFalse(view.editor_dirty())
+        self.exercise(check)
+
+    def test_previous_session_read_only_append_and_date_changes(self):
+        from maeumnarae.core.case_models import GoalReviewInput
+        journals = CounselingRepository(self.db)
+        entry = journals.get(1)
+        journals.update(1, entry.model_copy(update={'content_markdown': '**지난 본문**', 'follow_up': '별도 후속'}))
+        first = self.data.save_goal(CaseGoalInput(goal='발표', evaluation='ten'))
+        second = self.data.save_goal(CaseGoalInput(goal='인사', evaluation='narrative'))
+        plan = '계획 내용 ' * 50 + '마지막'
+        self.data.save_review(GoalReviewInput(goal_id=first.id, counseling_id=1, reviewed_on='2026-01-01',
+                                              evaluator='client', score=0, change='발표 시도', next_plan=plan))
+        self.data.save_review(GoalReviewInput(goal_id=second.id, counseling_id=1, reviewed_on='2026-01-01',
+                                              evaluator='counselor', notes='먼저 인사함', next_plan='다른 계획'))
+
+        async def check():
+            view = self.journal_view()
+            await self.open_journal(view)
+            panel = view.journal_goals
+            previous = panel.previous
+            session = previous.session
+            self.assertEqual((session.id, session.number), (1, 1))
+            self.assertFalse(previous.expansion.value)
+            previous.expansion.open()
+            labels = '\n'.join(e.text for e in previous.container.descendants() if isinstance(e, ui.label))
+            for part in ('발표', '내담자 자기평가 · 0점', '발표 시도', '인사', '상담자 평가 · 먼저 인사함', '계획 내용'):
+                self.assertIn(part, labels)
+            self.assertNotIn('마지막', labels)
+            self.assertFalse(panel.rows[0].recent.visible)
+            self.assertFalse(view.editor_dirty())
+            fields = view.editor_fields
+            fields['content_markdown'].value = '<p>현재 본문</p>'
+            fields['follow_up'].value = '작성 중'
+            row = panel.rows[0]
+            row.fields['change'].value = '현재 변화'
+            async def open_previous():
+                with previous.container:
+                    await previous.open(session)
+            task = asyncio.create_task(open_previous())
+            await asyncio.sleep(0)
+            dialog = previous.dialog
+            contents = '\n'.join(e.text for e in dialog.descendants() if isinstance(e, ui.label))
+            for part in ('지난 본문', '별도 후속', '마지막'):
+                self.assertIn(part, contents)
+            self.assertNotIn('비밀표식', contents)
+            dialog.close()
+            await task
+            self.assertEqual(fields['follow_up'].value, '작성 중')
+            previous.append(session, session.reviews[0])
+            previous.append(session, session.reviews[0])
+            self.assertEqual(fields['follow_up'].value, '작성 중\n지난 계획 · 발표\n' + plan)
+            self.assertEqual(fields['content_markdown'].value, '<p>현재 본문</p>')
+            fields['starts_on'].value = '2025-12-31'
+            await asyncio.sleep(0)
+            self.assertFalse(previous.container.visible)
+            self.assertNotIn('0점', row.recent.text)
+            previous.append(session, session.reviews[1])
+            self.assertNotIn('다른 계획', fields['follow_up'].value)
+            fields['starts_on'].value = '2026-01-01'
+            fields['starts_time'].value = '오전 08:59'
+            await asyncio.sleep(0)
+            self.assertIsNone(previous.session)
+            fields['starts_time'].value = '오전 09:30'
+            await asyncio.sleep(0)
+            self.assertEqual(previous.session.id, 1)
+            self.assertIs(panel.rows[0], row)
+            self.assertEqual(row.fields['change'].value, '현재 변화')
+            self.assertEqual(journals.get(1).follow_up, '별도 후속')
+        self.exercise(check)
+
+    def test_previous_session_no_evaluation_and_late_date_response(self):
+        from datetime import timedelta
+        from maeumnarae.core.case_models import GoalReviewInput
+        journals = CounselingRepository(self.db)
+        first = journals.get(1)
+        second = journals.create(first.model_copy(update={'starts_at': first.starts_at + timedelta(days=1)}))
+        goal = self.data.save_goal(CaseGoalInput(goal='이전 목표', evaluation='ten'))
+        self.data.save_review(GoalReviewInput(goal_id=goal.id, counseling_id=1, reviewed_on='2026-01-01',
+                                              evaluator='client', score=4))
+
+        async def check():
+            view = self.journal_view()
+            await self.open_journal(view)
+            panel = view.journal_goals
+            self.assertEqual(panel.previous.session.id, second.id)
+            labels = [e.text for e in panel.previous.container.descendants() if isinstance(e, ui.label)]
+            self.assertIn('지난 회기에는 목표 평가가 없습니다.', labels)
+            self.assertIn('마지막 목표 평가일 · 2026-01-01', labels)
+            started, resume, done = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+            async def delayed(fn, *args):
+                result = fn(*args)
+                if args[-1] and args[-1].day == 4:
+                    started.set()
+                    await resume.wait()
+                    done.set()
+                return result
+
+            with patch('nicegui.run.io_bound', delayed):
+                panel.day.value = '2026-01-04'
+                await started.wait()
+                panel.day.value = '2025-12-31'
+                await asyncio.sleep(0)
+                resume.set()
+                await done.wait()
+            self.assertIsNone(panel.previous.session)
+            self.assertNotIn('4점', panel.rows[0].recent.text)
+        self.exercise(check)
+
+    def test_journal_goal_late_response_after_case_switch(self):
+        self.data.save_goal(CaseGoalInput(goal='첫 사례'))
+        other = CaseDataRepository(self.db, self.other)
+        other.save_goal(CaseGoalInput(goal='둘째 사례'))
+
+        async def check():
+            view = self.journal_view()
+            entered, resume = asyncio.Event(), asyncio.Event()
+
+            async def delayed(fn, *args, **kwargs):
+                result = fn(*args, **kwargs)
+                if getattr(fn, '__name__', '') == 'journal_goal_context' and fn.__self__.case_id == self.case.id:
+                    entered.set()
+                    await resume.wait()
+                return result
+
+            with patch('nicegui.run.io_bound', delayed):
+                opening = asyncio.create_task(self.open_journal(view))
+                await entered.wait()
+                stale = view.journal_goals
+                await view.select_case(self.other)
+                await view.open_editor()
+                resume.set()
+                old_save = await opening
+            await old_save()
+            self.assertFalse(stale.active())
+            self.assertFalse(stale.rows)
+            self.assertEqual(view.journal_goals.previous.session.id, 2)
+            self.assertEqual([row.goal.goal for row in view.journal_goals.rows], ['둘째 사례'])
+            self.assertEqual(view.counseling.count(student_id=1, case_id=self.case.id), 1)
             self.assertFalse(view.editor_dirty())
         self.exercise(check)
 
@@ -2068,6 +3004,92 @@ class ScreenTests(DatabaseTest):
             self.assertNotIn('followup_needed', previous.body.content.controls)
             self.assertIn('support_plan', previous.body.content.actions)
             self.assertEqual(previous.body.content.controls['follow_up'].value, '원본')
+        self.exercise(check)
+
+    def test_goal_widget_privacy_settings_and_navigation(self):
+        from maeumnarae.repositories.home.home_repo import HomeRepository
+        from maeumnarae.views.home.home_view import HomeView
+        from maeumnarae.views.home.dashboard_layout import first_free
+        from maeumnarae.views.journals.case_management.goal_list import show_goals
+        from maeumnarae.views.home.widget_host import WidgetCard
+        from maeumnarae.widgets import WIDGETS
+
+        goal = self.data.save_goal(CaseGoalInput(goal='비공개목표'))
+        home = HomeRepository(self.db)
+
+        async def check():
+            view = HomeView(home, None, None, on_goals=AsyncMock())
+            view.build()
+            state = home.dashboard()
+            initial = list(state['layouts']['24'])
+            state['instances']['extra'] = 'goals'
+            state['layouts']['24'].append(first_free(initial, 24, WIDGETS['goals'].size, 'extra'))
+            view.columns = 24
+            view.editing = True
+            with patch.object(WidgetCard, 'update'):
+                self.assertTrue(await view.commit(state))
+                opts = dict(items=['active'], ahead=3, gap=45, hidden=True)
+                with patch('nicegui.ui.button', wraps=ui.button) as buttons:
+                    async def configure():
+                        with client.content:
+                            await view.cards['extra'].view.open_settings()
+                    client = ui.context.client
+                    task = asyncio.create_task(configure())
+                    await asyncio.sleep(0)
+                    save = buttons.call_args.kwargs['on_click']
+                # 실제 설정 입력기를 이용해 숨긴 뒤 편집 화면에서 다시 표시한다.
+                form = next(e for e in ui.context.client.elements.values() if isinstance(e, ui.dialog)
+                            and e.value and not e.is_deleted)
+                fields = list(form.descendants())
+                for field in fields:
+                    if isinstance(field, ui.switch):
+                        field.value = False
+                    elif isinstance(field, ui.checkbox):
+                        field.value = field.text == '진행 중'
+                ahead, gap = [e for e in fields if isinstance(e, ui.number)]
+                ahead.value, gap.value = 3, 45
+                await save()
+                await task
+                self.assertTrue(form.is_deleted)
+                self.assertEqual(view.state['goal_options']['extra'], opts)
+                view.toggle_edit()
+                self.assertNotIn('extra', view.cards)
+                self.assertEqual(view.grid._props['layout'], initial)
+                view.toggle_edit()
+                opts = dict(opts, hidden=False)
+                self.assertTrue(await view.save_options('extra', opts))
+                view.toggle_edit()
+            self.assertEqual(HomeRepository(self.db).dashboard()['goal_options']['extra'], opts)
+            card = view.cards['extra']
+            card.mount()
+            versions = card.data_versions()
+            self.data.save_goal(CaseGoalInput(goal='새 비공개목표', status='planned'))
+            self.assertNotEqual(versions, card.data_versions())
+            with patch('nicegui.ui.button', wraps=ui.button) as buttons:
+                await card.view.reload()
+                buttons.assert_called_once()
+                await buttons.call_args.kwargs['on_click']()
+            rendered = str([e._to_dict() for e in card.element.descendants()])
+            self.assertNotIn('비공개목표', rendered)
+            self.assertNotIn('가상학생', rendered)
+            self.assertIn('1개', rendered)
+            args = view.on_goals.await_args.args
+            self.assertEqual((args[0], *args[2:]), ('active', 3, 45))
+            journal = self.journal_view()
+            journal.open_case_tool = AsyncMock()
+            shell = SimpleNamespace(home_view=view, active_page='goal_list', counseling_view=journal,
+                                    counseling_tabs=ui.toggle(['logs']))
+            async def navigate(page):
+                shell.active_page = page
+                return True
+            shell.navigate = navigate
+            with patch('nicegui.ui.button', wraps=ui.button) as buttons:
+                await show_goals(shell, *args)
+                action, = [b.kwargs['on_click'] for b in buttons.call_args_list if b.args == ('사례 열기',)]
+            await action()
+            self.assertEqual(journal.selected_case.id, self.case.id)
+            self.assertEqual(journal.open_case_tool.await_args.kwargs['goal_id'], goal.id)
+            view.dispose()
         self.exercise(check)
 
     def test_followup_screen_and_dashboard(self):

@@ -11,8 +11,8 @@ import sqlite3
 from tempfile import TemporaryDirectory
 from typing import Literal
 
-from maeumnarae.core.case_models import case_record
-from maeumnarae.core.case_schema import CASE_TABLES, REPORT_CONTENT_TABLES, migrate_genograms
+from maeumnarae.core.case_models import GoalTemplate, case_record
+from maeumnarae.core.case_schema import CASE_TABLES, GOAL_TEMPLATE_SCHEMA, REPORT_CONTENT_TABLES, migrate_genograms
 from maeumnarae.core.database import (Database, DatabaseError, SCHEMA, SCHEMA_VERSION,
                                      GOOGLE_CALENDAR_SCHEMA, SCHOOL_CALENDAR_SCHEMA, LEGACY_IMPORT_SCHEMAS)
 from maeumnarae.core.google_api_schema import GOOGLE_API_TABLES, valid_google_api_schema
@@ -25,11 +25,12 @@ from maeumnarae.services.data_management.backup_names import backup_filename
 KINDS = {'personal': '사용자 개인 데이터', 'counseling_school': '상담 데이터 및 학교 정보'}
 PartialBackupKind = Literal['personal', 'counseling_school']
 PERSONAL = {'home_preferences', 'home_todos', 'home_widget_state', 'google_calendar_subscriptions',
-            'journal_pdf_templates', 'case_templates'}
+            'journal_pdf_templates', 'case_templates', 'goal_templates'}
 PERSONAL_SETTINGS = {'counselor_name', 'neis_api_key', 'counselor_role'}
 ONBOARDING = 'CREATE TABLE onboarding_state (id INTEGER PRIMARY KEY CHECK(id=1), step TEXT NOT NULL)'
 OPTIONAL_SCHEMAS = {'onboarding_state': ONBOARDING,
                     'journal_pdf_templates': TEMPLATE_SCHEMA,
+                    'goal_templates': GOAL_TEMPLATE_SCHEMA,
                     'school_calendar_cache': SCHOOL_CALENDAR_SCHEMA, **LEGACY_IMPORT_SCHEMAS}
 FORMAT = 'maeumnarae-partial-backup'
 
@@ -81,6 +82,8 @@ def _missing_case_tables(kind, version):
     missing = set(CASE_TABLES) if version < 12 else set()
     if version < 15:
         missing.add('student_genograms')
+    if version < 19:
+        missing.add('case_goal_changes')
     return missing if kind == 'full' else _tables(kind).intersection(missing)
 
 
@@ -175,6 +178,7 @@ def _unique_object(pairs):
 def _validate(data, kind):
     if isinstance(data, dict) and kind == 'personal':
         data.setdefault('journal_pdf_templates', None)
+        data.setdefault('goal_templates', None)
     # 이관 테이블을 포함하지 않던 기존 부분 백업도 복원할 수 있다.
     if isinstance(data, dict) and kind == 'counseling_school':
         for table in LEGACY_IMPORT_SCHEMAS:
@@ -222,6 +226,11 @@ def _insert(connection, table, values):
             case_record(table, values)
         except (ValueError, TypeError, RecursionError):
             raise DatabaseError('백업의 상담 사례 자료를 확인할 수 없습니다.') from None
+    if table == 'goal_templates':
+        try:
+            GoalTemplate.model_validate(values)
+        except ValueError:
+            raise DatabaseError('백업의 상담목표 서식을 확인할 수 없습니다.') from None
     if table == 'journal_pdf_templates':
         try:
             validate_file(values['kind'], values['filename'], values['content'])

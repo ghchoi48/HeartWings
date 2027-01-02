@@ -1,5 +1,6 @@
 """STEP 15 합성 부하 검사. 입력 DB를 받지 않고 임시 SQLCipher DB를 만들고 정리한다."""
 
+import asyncio
 import sys
 from contextlib import contextmanager
 from pathlib import Path
@@ -11,6 +12,8 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from maeumnarae.core.case_models import CaseReportInput, GoalCriteria
+from maeumnarae.core.dates import today_kst
+from maeumnarae.repositories.home.home_repo import HomeRepository
 from maeumnarae.core.live_database import issue_recovery_material, open_live_database
 from maeumnarae.core.models import StudentInput
 from maeumnarae.core.report_forms import FormData
@@ -25,7 +28,7 @@ from maeumnarae.services.case_management.intake import INTAKE
 from maeumnarae.services.data_management import backup_files, independent_backup
 from maeumnarae.services.reports.case_pdf import build_case_pdf
 from maeumnarae.services.reports.case_print_models import CasePrintRequest
-from maeumnarae.views.journals.case_management.goal_dialog import chart_options
+from maeumnarae.views.journals.case_management.goal_progress import chart_options
 from maeumnarae.views.journals.case_management.report_dialog import open_document
 
 PASSWORD = 'synthetic benchmark only'
@@ -126,6 +129,52 @@ def reads(db, label, operation):
     print(f'{label} transactions={sessions} reads={statements}')
 
 
+async def measure_goal_dialog(db, student, case, goal_id):
+    """실제 브라우저 없이 SQL 조회와 NiceGUI 서버 요소 구성·정리만 측정한다."""
+    from nicegui import Client, ui
+    from maeumnarae.repositories.journals.counseling_repo import CounselingRepository
+    from maeumnarae.views.journals.counseling_view import CounselingView
+
+    client = Client(ui.page('/measure-synthetic-goals'))
+
+    async def immediate(operation, *args, **kwargs):
+        return operation(*args, **kwargs)
+
+    async def open_goals():
+        with client.content:
+            await view.open_goals()
+
+    def resources():
+        elements = list(client.elements.values())
+        return (len(elements), sum(len(e._event_listeners) for e in elements),
+                sum(isinstance(e, ui.echart) for e in elements))
+
+    try:
+        with client.content, patch('nicegui.core.loop', asyncio.get_running_loop()), \
+                patch('nicegui.run.io_bound', immediate), patch('nicegui.ui.timer'):
+            view = CounselingView(StudentRepository(db), CounselingRepository(db))
+            view.build()
+            view.selected, view.selected_case = student, case
+            baseline = resources()
+            times = []
+            for _ in range(6):
+                start = perf_counter()
+                task = asyncio.create_task(open_goals())
+                await asyncio.sleep(0)
+                times.append((perf_counter() - start) * 1000)
+                dialog = view.report_dialog
+                assert len(dialog.cards) == 100 and resources()[2] == 0
+                await dialog.select(goal_id)
+                assert resources()[2] == 1
+                dialog.dialog.submit(None)
+                await task
+                assert resources() == baseline
+            print(f'NiceGUI server 100 goals n=6 first={times[0]:.2f}ms median={median(times):.2f}ms '
+                  f'after each close (elements, listeners, charts)={baseline}')
+    finally:
+        client.delete()
+
+
 def restore(path, kind):
     # 각 백업을 색인이 이미 있는 별도 대상에 실제 적용하고 재인증한다.
     target_path = path.parent / kind / 'test.db'
@@ -174,10 +223,21 @@ def run(db):
 
     def chart():
         points, = data.goal_history(goal.id).series()
-        return chart_options(points)['series'][0]['data']
+        return [item['value'] for item in chart_options(points)['series'][0]['data']]
+
+    home = HomeRepository(db)
+    day = today_kst()
+
+    def summary():
+        return home.goal_summary(day, 7, 30)
+
+    assert measure('goal cards first', data.goal_cards, 1)
+    assert measure('goal widget', summary, 5)['active'] == COUNTS['case_goals']
+    reads(db, 'goal widget', summary)
 
     for label, task, size in [
         ('list', lambda: cases.summaries(student.id), 3),
+        ('goal cards', data.goal_cards, 3),
         ('refs', lambda: refs.page('journal', limit=8), 8),
         ('graph', chart, 4),
         ('FTS', lambda: search.search(query), 10),
@@ -211,6 +271,22 @@ def run(db):
         measure(kind, lambda: independent_backup.create(db, path, PASSWORD, kind=kind), 1)
         print(f'{kind}={path.stat().st_size / 2**20:.1f}MiB')
         restore(path, kind)
+    # 복원 검증 뒤 한 사례에 합성 목표와 회기 외 평가를 집중시킨다.
+    with db.session(write=True) as con:
+        for i in range(97):
+            criteria = GoalCriteria(goal=f'추가 목표 {i}', evaluation='ten')
+            key = con.execute("""INSERT INTO case_goals(case_id,position,goal,method,baseline,target,scale,
+                status,revision,created_at,updated_at,author,evaluation)
+                SELECT id,?,?,'','','','','active',1,created_at,updated_at,author,'ten'
+                FROM counseling_cases WHERE id=?""", (i + 3, criteria.goal, case.id)).lastrowid
+            con.execute("""WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<100)
+                INSERT INTO case_goal_reviews(case_id,goal_id,reviewed_on,score,notes,criteria_json,
+                    revision,created_at,updated_at,author,evaluator)
+                SELECT case_id,id,date('2026-01-01','+'||i||' days'),i%11,'',?,1,created_at,updated_at,
+                    author,'client' FROM case_goals,seq WHERE id=?""", (criteria.model_dump_json(), key))
+    assert len(measure('100 goals 9712 reviews', data.goal_cards, 5)) == 100
+    reads(db, '100 goals 9712 reviews', data.goal_cards)
+    asyncio.run(measure_goal_dialog(db, student, case, goal.id))
 
 
 if __name__ == '__main__':

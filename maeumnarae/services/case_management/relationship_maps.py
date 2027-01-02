@@ -1,45 +1,35 @@
 """사례 도식 편집과 표시 규칙. 자동 배치는 좌표만 계산한다."""
 
 from collections import deque
-from dataclasses import dataclass, replace
-from math import cos, floor, pi, sin
+from math import cos, hypot, pi, sin
 
 from maeumnarae.core.relationship_maps import (
     CENTER, CENTERS, DIRECTION, KINSHIP, LIFE, QUALITY, RESOURCES, STRENGTH, SYMBOLS, TIES,
-    Ecomap, FamilyLink, Genogram, Member, Resource, ResourceLink, Vertex,
+    Ecomap, FamilyLink, Genogram, Member, Resource, Vertex,
 )
-
-
-GRID = 20
-
-
-def snap(point):
-    """화면 드래그의 Math.round와 같은 방향으로 반 칸을 반올림한다."""
-    x, y = point
-    return floor(x / GRID + .5) * GRID, floor(y / GRID + .5) * GRID
+from maeumnarae.services.case_management.relationship_layout import (
+    HEIGHT, WIDTH, family_layout, resource_layout, snap,
+)
 
 
 def joined(*parts):
     return ' · '.join(x for x in parts if x)
 
 
-def brief(node):
-    if isinstance(node, Member):
-        return joined(node.relationship, node.cohabitation)
-    return RESOURCES[node.category]
-
-
 def details(node):
     if isinstance(node, Resource):
-        return RESOURCES[node.category]
-    return joined(SYMBOLS[node.symbol] if node.symbol != 'unknown' else '',
+        return joined(RESOURCES[node.category], node.characteristics)
+    return joined(f'{node.age}세' if node.age is not None else '',
+                  f'출생 순서 {node.birth_order}번째' if node.birth_order else '',
+                  SYMBOLS[node.symbol] if node.symbol != 'unknown' else '',
                   LIFE[node.life] if node.life != 'unknown' else '',
                   node.relationship, node.cohabitation, node.characteristics)
 
 
 def connection(link):
     if isinstance(link, FamilyLink):
-        return joined(KINSHIP[link.kind], QUALITY[link.quality] if link.quality != 'unknown' else '')
+        return joined('가족 구조 ' + KINSHIP[link.kind] if link.kind != 'none' else '',
+                      '정서 ' + QUALITY[link.quality] if link.quality != 'none' else '')
     return joined(TIES[link.kind], '강도 ' + STRENGTH[link.strength], '방향 ' + DIRECTION[link.direction])
 
 
@@ -52,9 +42,14 @@ def display_copy(data, *, mask_personal, hide_name=False):
         if mask_personal or (hide_name and client):
             changes['name'] = '내담자' if client else ('구성원' if isinstance(node, Member) else '자원')
         if mask_personal and isinstance(node, Member):
-            changes.update(relationship='', cohabitation='', characteristics='')
+            changes.update(age=None, birth_order=None, relationship='', cohabitation='', characteristics='')
+        elif mask_personal:
+            changes['characteristics'] = ''
         nodes.append(node.model_copy(update=changes))
-    return data.model_copy(update={'nodes': tuple(nodes)})
+    updates = dict(nodes=tuple(nodes))
+    if mask_personal and isinstance(data, Genogram):
+        updates['households'] = ()
+    return data.model_copy(update=updates)
 
 
 def names(data):
@@ -89,19 +84,27 @@ class MapEditor:
             self.past.append(self.data)
             self.data = self.future.pop()
 
-    def put(self, item, *, client=None):
+    def _fixed_nodes(self):
+        # 기존 빈 좌표는 항목 수와 순서에 따라 달라진다. 목록 변경 전에 표시 위치를 고정한다.
+        current = positions(self.data)
+        return tuple(n if n.position is not None else n.model_copy(update={'position': current[n.id]})
+                     for n in self.data.nodes)
+
+    def put(self, item, *, client=None, relative=None):
         key = 'nodes' if isinstance(item, Vertex) else 'links'
         records = {obj.id: obj for obj in getattr(self.data, key)}
         records[item.id] = item
         changes = {key: tuple(records.values())}
-        if key == 'nodes' and item.position is not None and len(records) > len(self.data.nodes):
-            # 새 항목을 놓을 때 자동 배치된 기존 항목이 같이 움직이지 않게 한다.
-            current = positions(self.data)
-            if overlaps(item.position, current.values()):
+        if key == 'nodes' and len(records) > len(self.data.nodes):
+            if item.position is not None and overlaps(item.position, positions(self.data).values()):
                 raise ValueError('다른 항목과 겹칩니다. 조금 더 떨어진 위치를 선택하세요.')
-            changes[key] = tuple(n.model_copy(update={'position': current[n.id]})
-                                 for n in self.data.nodes) + (item,)
+            changes[key] = (*self._fixed_nodes(), item)
         if isinstance(item, Member):
+            if relative:
+                anchor, role = relative
+                start, end = (item.id, anchor) if role == 'parent' else (anchor, item.id)
+                link = FamilyLink(start=start, end=end, kind='parent' if role == 'child' else role, quality='none')
+                changes['links'] = (*self.data.links, link)
             if client:
                 changes['client'] = item.id
             elif client is False and item.id == self.data.client:
@@ -109,38 +112,100 @@ class MapEditor:
         self.change(**changes)
 
     def remove(self, key):
-        changes = dict(nodes=tuple(n for n in self.data.nodes if n.id != key),
-                       links=tuple(e for e in self.data.links if key not in (e.id, e.start, e.end)))
-        if isinstance(self.data, Genogram) and self.data.client == key:
-            changes['client'] = None
+        self.remove_many((key,))
+
+    def remove_many(self, keys):
+        selected = set(keys) - {CENTER}
+        remaining = self._fixed_nodes() if any(n.id in selected for n in self.data.nodes) else self.data.nodes
+        changes = dict(nodes=tuple(n for n in remaining if n.id not in selected),
+                       links=tuple(e for e in self.data.links if selected.isdisjoint((e.id, e.start, e.end))))
+        if isinstance(self.data, Genogram):
+            if self.data.client in selected:
+                changes['client'] = None
+            groups = {}
+            for group in self.data.households:
+                remaining = tuple(k for k in group if k not in selected)
+                if len(remaining) > 1:
+                    groups.setdefault(frozenset(remaining), remaining)
+            changes['households'] = tuple(groups.values())
         self.change(**changes)
+
+    def household(self, members, *, index=None):
+        groups = list(self.data.households)
+        if index is None:
+            groups.append(tuple(members))
+        elif members is None:
+            groups.pop(index)
+        else:
+            groups[index] = tuple(members)
+        self.change(households=tuple(groups))
+
+    def emotional(self, start, end, quality):
+        previous = next((e for e in self.data.links if {e.start, e.end} == {start, end}), None)
+        if quality == 'none' and previous and previous.kind == 'none':
+            self.remove(previous.id)
+        elif previous:
+            self.put(FamilyLink(**{**previous.model_dump(), 'quality': quality}))
+        else:
+            self.put(FamilyLink(start=start, end=end, kind='none', quality=quality))
+
+    def reverse_flow(self, key):
+        if isinstance(self.data, Ecomap):
+            edge = next((e for e in self.data.links if e.id == key), None)
+            if edge and edge.direction in ('forward', 'reverse'):
+                direction = 'reverse' if edge.direction == 'forward' else 'forward'
+                self.put(edge.model_copy(update={'direction': direction}))
 
     def append_rows(self, rows):
         if isinstance(self.data, Ecomap):
             rows = [Resource(name=row.name or row.relationship, category='family',
                              memo=joined(row.relationship, row.cohabitation)) for row in rows]
-        self.change(nodes=(*self.data.nodes, *rows))
+        if rows:
+            self.change(nodes=(*self._fixed_nodes(), *rows))
 
-    def arrange(self):
-        self.change(nodes=tuple(n.model_copy(update={'position': None}) for n in self.data.nodes))
+    def arrange(self, *, group_resources=True):
+        points = (family_layout(self.data) if isinstance(self.data, Genogram)
+                  else resource_layout(self.data, group_resources))
+        self.change(nodes=tuple(type(n).model_validate({**n.model_dump(), 'position': points[n.id]})
+                                for n in self.data.nodes))
 
     def move(self, key, dx, dy):
+        self.move_many((key,), dx, dy)
+
+    def move_many(self, keys, dx, dy):
+        """끌기 시작한 항목을 격자에 맞추고 기존 항목 간 간격을 보존한다."""
         current = positions(self.data)
-        node = next(n for n in self.data.nodes if n.id == key)
-        x, y = current[key]
-        target = snap((x + dx, y + dy))
-        if target == current[key]:
+        selected = set(keys)
+        if not keys or CENTER in selected or not selected <= current.keys():
+            raise ValueError('이동할 항목을 다시 선택하세요.')
+        x, y = current[keys[0]]
+        tx, ty = snap((x + dx, y + dy))
+        if (tx, ty) == (x, y):
             return
-        if overlaps(target, (p for k, p in current.items() if k != key)):
-            raise ValueError('다른 항목과 겹칩니다. 조금 더 떨어진 위치로 옮겨 주세요.')
-        self.put(type(node).model_validate({**node.model_dump(), 'position': target}))
+        fixed = [p for k, p in current.items() if k not in selected]
+        nodes = []
+        for node in self.data.nodes:
+            if node.id in selected:
+                a, b = current[node.id]
+                target = a + tx - x, b + ty - y
+                if overlaps(target, fixed):
+                    raise ValueError('다른 항목과 겹칩니다. 조금 더 떨어진 위치로 옮겨 주세요.')
+                node = type(node).model_validate({**node.model_dump(), 'position': target})
+            nodes.append(node)
+        # 이동으로 빈 자리가 생겨도 기존 자동 좌표의 다른 항목이 그곳으로 돌아가지 않게 한다.
+        if any(n.position is None for n in nodes):
+            after = positions(self.data.model_copy(update={'nodes': tuple(nodes)}))
+            if any(n.position is None and after[n.id] != current[n.id] for n in nodes):
+                nodes = [n if n.position is not None else n.model_copy(update={'position': current[n.id]}) for n in nodes]
+        self.change(nodes=tuple(nodes))
 
 
 def overlaps(point, others):
-    return any(abs(point[0] - x) < 164 and abs(point[1] - y) < 104 for x, y in others)
+    return any(abs(point[0] - x) < WIDTH+8 and abs(point[1] - y) < HEIGHT+8 for x, y in others)
 
 
-def _automatic(data):
+def _legacy_slots(data):
+    """기존 v1 문서에서 위치가 없던 항목의 화면 좌표를 재현한다."""
     if isinstance(data, Genogram):
         for offset in range(0, len(data.nodes), 4):
             row = data.nodes[offset:offset+4]
@@ -157,7 +222,7 @@ def _automatic(data):
 def positions(data):
     result = {CENTER: (0, 0)} if isinstance(data, Ecomap) else {}
     result.update((n.id, n.position) for n in data.nodes if n.position is not None)
-    for n, point in _automatic(data):
+    for n, point in _legacy_slots(data):
         if n.position is None:
             point = snap(point)
             while overlaps(point, result.values()):
@@ -166,30 +231,13 @@ def positions(data):
     return result
 
 
-LEGENDS = {
-    'genogram': '◇ 미지정   □ 남성   ○ 여성   이중선 내담자   × 사망   화살표 부모에서 자녀로   '
-                '굵은 선 친밀   점선 소원   붉은 파선 갈등',
-    'ecomap': '이중선 중심   화살표 관계 방향   굵기 관계 강도   청록선 지지   붉은 파선 갈등   회색선 미상',
-}
-
-
-@dataclass(frozen=True)
-class Wire:
-    link: FamilyLink | ResourceLink
-    path: tuple[tuple[float, float], ...]
-    caption: tuple[float, float]
-    label: str
-    tone: str
-    width: int
-    dashed: bool
-    forward: bool
-    reverse: bool
-
-    def arrows(self):
-        if self.forward:
-            yield arrow(self.path[-1], self.path[-2])
-        if self.reverse:
-            yield arrow(self.path[0], self.path[1])
+FAMILY_KEY = (
+    '□ 남성   ○ 여성   ◇ 미지정   이중 테두리 내담자   × 사망   점선 경계 동거 집단(같은 번호는 같은 집단)\n'
+    '구조  ─ 혼인   / 별거   // 이혼   재혼·기타는 글자 표시   ↓ 자녀   파선 화살표 입양   위쪽 가로선 형제자매   ? 미상'
+)
+EMOTION_KEY = ('정서  보라 실선 일반   두 줄 친밀   세 줄 밀착   점선 소원   붉은 지그재그 갈등   ‖ 단절   '
+               '세 줄과 지그재그 밀착과 갈등   청록 굵은 선 지지   일점쇄선 미상')
+FLOW_KEY = '이중 타원 중심   → 에너지·자원의 흐름   ↔ 양방향   화살표 없음 방향 미상'
 
 
 PORTS = {'top': (0, -48), 'right': (78, 0), 'bottom': (0, 48), 'left': (-78, 0)}
@@ -227,74 +275,36 @@ def port_path(link, points):
     return (start, a, *(q for p, q in zip(route, route[1:]) if p != q), end)
 
 
-def wire(link, points, captions):
-    """양 끝 기호 바깥에 선을 멈춘다. 같은 좌표계로 화면과 PDF를 그린다."""
-    x, y = points[link.start]
-    u, v = points[link.end]
-    dx, dy = u - x, v - y
-    inset = min(.45, 1 / max(abs(dx)/82, abs(dy)/52, 1))
-    start = x + dx*inset, y + dy*inset
-    end = u - dx*inset, v - dy*inset
-    path = (start, end)
-    # 같은 줄의 중간 구성원을 통과하면 연결 대상이 달라 보이므로 바깥으로 우회한다.
-    if link.start_side and link.end_side:
-        path = port_path(link, points)
-    elif dy == 0 and any(min(x, u) < a < max(x, u) and abs(b-y) < 52 for a, b in points.values()):
-        path = ((x, y-52), (x, y-80), (u, v-80), (u, v-52))
-    elif dx == 0 and any(min(y, v) < b < max(y, v) and abs(a-x) < 82 for a, b in points.values()):
-        path = ((x+82, y), (x+156, y), (u+156, v), (u+82, v))
-    if isinstance(link, FamilyLink):
-        label = joined('부모·자녀' if link.kind == 'parent' else KINSHIP[link.kind],
-                       QUALITY[link.quality] if link.quality != 'unknown' else '')
-        style = link.quality
-        width = 5 if style == 'close' else 2
-        forward, reverse = link.kind == 'parent', False
-    else:
-        label = joined(TIES[link.kind], STRENGTH[link.strength] if link.strength != 'unknown' else '')
-        style = link.kind
-        width = {'unknown': 2, 'weak': 1, 'medium': 3, 'strong': 6}[link.strength]
-        forward, reverse = link.direction in ('forward', 'both'), link.direction in ('reverse', 'both')
-    tone = 'conflict' if style in ('conflict', 'both') else 'support' if style in ('close', 'support') else 'plain'
-    (a, b), (c, d) = max(zip(path, path[1:]), key=lambda pair:
-                         abs(pair[0][0]-pair[1][0]) + abs(pair[0][1]-pair[1][1]))
-    mid = (a+c)/2, (b+d)/2 - (19 if abs(a-c) > abs(b-d) else 0)
-    # 겹칠 때는 기호나 앞서 놓은 설명을 가리지 않는 가까운 자리를 찾는다.
-    for offset in (0, 28, -28, 56, -56):
-        candidate = mid[0], mid[1]+offset
-        if all(abs(candidate[0]-px) > 142 or abs(candidate[1]-py) > 62 for px, py in points.values()) and all(
-                abs(candidate[0]-px) > 132 or abs(candidate[1]-py) > 25 for px, py in captions):
-            mid = candidate
-            break
-    captions.append(mid)
-    return Wire(link, path, mid, label, tone, width, style in ('distant', 'conflict', 'both'), forward, reverse)
+def stroke(points, tone='plain', width=2, dash=()):
+    return dict(points=points, tone=tone, width=width, dash=dash)
 
 
-def arrow(tip, origin):
-    x, y = tip
-    dx, dy = x - origin[0], y - origin[1]
-    scale = 12 / max(1, (dx*dx + dy*dy)**.5)
-    dx, dy = dx*scale, dy*scale
-    return [(x, y), (x-dx+dy*.5, y-dy-dx*.5), (x-dx-dy*.5, y-dy+dx*.5)]
+def segment(a, b):
+    dx, dy = b[0]-a[0], b[1]-a[1]
+    length = hypot(dx, dy)
+    ux, uy = dx/max(1, length), dy/max(1, length)
+
+    def point(distance, offset=0):
+        return (round(a[0]+distance*ux-offset*uy, 2), round(a[1]+distance*uy+offset*ux, 2))
+
+    return length, point
 
 
-def scene(data, *, interactive=False):
-    points = positions(data)
-    if not points:
-        return {}, [], 510, 240
-    captions = []
-    wires = [wire(e, points, captions) for e in data.links]
-    xs, ys = zip(*points.values(), *(point for w in wires for point in w.path))
-    left, right, top, bottom = min(xs), max(xs), min(ys), max(ys)
-    if interactive or CENTER in points:
+def diagram_bounds(points, edges):
+    """전체 보기와 PDF에 같은 여백을 둔다. 분기선·기호·동거 경계도 포함한다."""
+    xs, ys = zip(*points.values())
+    left, right = min(xs)-WIDTH/2-16, max(xs)+WIDTH/2+16
+    top, bottom = min(ys)-HEIGHT/2-28, max(ys)+HEIGHT/2+20
+    for edge in edges:
+        for line in edge['strokes']:
+            xs, ys = zip(*line['points'])
+            left, right = min(left, min(xs)-16), max(right, max(xs)+16)
+            top, bottom = min(top, min(ys)-16), max(bottom, max(ys)+16)
+        for tag in edge['tags']:
+            x, y = tag['at']
+            left, right = min(left, x-32), max(right, x+32)
+            top, bottom = min(top, y-22), max(bottom, y+22)
+    if CENTER in points:
         right, bottom = max(right, -left), max(bottom, -top)
         left, top = -right, -bottom
-    # 위치를 옮긴 기호와 우회선 설명까지 화면과 인쇄 영역에 포함한다.
-    pad_x = max(110, max((x-right+80 for x, y in captions), default=0))
-    pad_y = max(90, max((max(top-y, y-bottom)+20 for x, y in captions), default=0))
-
-    def shift(point):
-        return point[0]+pad_x-left, point[1]+pad_y-top
-
-    points = {key: shift(pt) for key, pt in points.items()}
-    wires = [replace(w, path=tuple(map(shift, w.path)), caption=shift(w.caption)) for w in wires]
-    return points, wires, right-left+2*pad_x, bottom-top+2*pad_y
+    return left, top, right-left, bottom-top

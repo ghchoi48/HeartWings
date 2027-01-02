@@ -10,7 +10,7 @@ from maeumnarae.repositories.journals.diagram_repo import read_diagram
 from maeumnarae.repositories.journals.case_report_repo import CaseReportRepository
 from maeumnarae.services.case_management.closing import outcome
 from maeumnarae.services.case_management.followups import STATUSES
-from maeumnarae.services.case_management.goals import GoalHistory, criteria_text, STATUSES as GOAL_STATUS
+from maeumnarae.services.case_management.goals import criteria_text, STATUSES as GOAL_STATUS
 from maeumnarae.services.case_management.intake import student_summary
 from maeumnarae.services.reports.case_print_models import (
     Block, CasePrintRequest, CaseSnapshot, Document, map_document, report_document,
@@ -101,8 +101,7 @@ class CasePrintRepository(CaseReportRepository):
         for n, history in enumerate(histories, 1):
             goal = history.goal
             if key == 'charts':
-                records = tuple(p for p in history.records if p.status in (None, 'completed'))
-                for points in GoalHistory(goal, records).series():
+                for points in history.for_summary().series():
                     criteria = points[0].review.criteria
                     if not criteria.bounds or not any(p.review.score is not None for p in points):
                         continue

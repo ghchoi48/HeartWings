@@ -29,6 +29,7 @@ from maeumnarae.core.desktop import ICON_PATH, configure_logging, configure_nati
 from maeumnarae.views.settings.display_settings import DEFAULT_PRIMARY, DisplaySettings
 from maeumnarae.core.app_fonts import register_fonts
 from maeumnarae.views.shell.update_notification import StartupUpdateCheck
+from maeumnarae.views.journals.case_management.relationship_x6 import register_x6
 
 
 SIDEBAR_WIDTH = 192
@@ -57,6 +58,7 @@ def register_page(path: Path, *, native_window: bool = False, keyslots: bool = T
     app.add_static_files('/app-cursors', str(RESOURCE_ROOT / 'cursors'))
     app.add_static_files('/home-assets', str(RESOURCE_ROOT / 'home'))
     app.add_static_files('/calendar-v7', str(RESOURCE_ROOT / 'fullcalendar-7.1.5'))
+    register_x6()
 
     update_check = StartupUpdateCheck()
     for name in ('icon.ico', 'icon-dark.ico', 'logo.png', 'logo-dark.png'):

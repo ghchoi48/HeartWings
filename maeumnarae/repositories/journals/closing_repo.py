@@ -60,10 +60,6 @@ class ClosingRepository(CaseReferenceRepository):
                 items.append((item, legacy.created_at, ()) if locations else item)
             return items
 
-    def goal_histories(self):
-        with self._session() as con:
-            return self._goal_histories(con, lambda: None)
-
     def summary(self):
         with self._session() as con:
             now = datetime.now(KST)

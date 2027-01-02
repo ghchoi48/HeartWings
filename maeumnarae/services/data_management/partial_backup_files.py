@@ -99,6 +99,7 @@ def read_rows(source, kind, operation, *, authenticated_metadata=None):
     if isinstance(manifest, dict) and kind == 'personal':
         # 서식 기능 이전에 만든 개인 백업은 등록된 서식이 없는 상태로 복원한다.
         manifest.setdefault('journal_pdf_templates', None)
+        manifest.setdefault('goal_templates', None)
     missing = legacy._missing_case_tables(kind, metadata['schema_version'])
     if (not isinstance(manifest, dict) or set(manifest) != legacy._tables(kind) - missing
             or any(value is not True and not (value is None and table in legacy.OPTIONAL_SCHEMAS)

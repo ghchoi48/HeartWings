@@ -392,7 +392,7 @@ class BackupTests(DatabaseTest):
         ddl = tuple(sql.replace(schema.REVIEW_COLUMN + ', ', '').replace(
                         'template_id TEXT, template_version', 'status TEXT, template_id TEXT, template_version')
                     if sql.startswith(tuple(f'CREATE TABLE {t} ' for t in schema.REPORT_CONTENT_TABLES)) else sql
-                    for sql in schema.SCHEMA if sql != schema.GENOGRAM_SCHEMA)
+                    for sql in schema.SCHEMA if sql != schema.GENOGRAM_SCHEMA and sql not in schema.GOAL_CHANGE_SCHEMA)
         columns = restore_source.full_columns(12)
         with patch.multiple(schema, SCHEMA_VERSION=12, SCHEMA=ddl, GOOGLE_API_SCHEMA=()), \
                 patch.object(live, 'SCHEMA_VERSION', 12), patch.object(backup_keys, 'SCHEMA_VERSION', 12), \

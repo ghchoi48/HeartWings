@@ -129,10 +129,12 @@ class AppLayout:
                                           lambda: self.navigate('students'),
                                           calendar_window=self.calendar_window,
                                           on_calendar=lambda: self.navigate('calendar'),
+                                          on_goals=self.open_goal_list,
                                           is_active=lambda: self.active_page == 'home',
                                           on_open_schedule=self.open_schedule, on_open_linked=self.open_linked_schedule)
                 self.home_view.build(self.counselor_name)
             self.panels['search'] = ui.column().classes('w-full')
+            self.panels['goal_list'] = ui.column().classes('w-full')
             self.panels['students'] = ui.column().classes('w-full')
             self.panels['counseling'] = ui.column().classes('w-full')
             self.panels['groups'] = ui.column().classes('w-full')
@@ -146,7 +148,7 @@ class AppLayout:
             self.panels['statistics'] = ui.column().classes('w-full')
             for name, panel in self.panels.items():
                 panel.classes(f'app-page page-{name}')
-                if name not in ('home', 'settings', 'statistics', 'calendar', 'search'):
+                if name not in ('home', 'settings', 'statistics', 'calendar', 'search', 'goal_list'):
                     panel.classes('scrollable-card-page')
         self._show_page('home')
         with content:
@@ -183,6 +185,7 @@ class AppLayout:
             if self.search_page.active:
                 self.search_page.lock()
             self.panels['search'].clear()
+            self.panels['goal_list'].clear()
             self.panels['settings'].clear()
             await self.clear_transcripts()
             self.calendar_window.stop()
@@ -364,6 +367,8 @@ class AppLayout:
             self.search_page.deactivate()
             self.panels['search'].clear()
         previous_page = self.active_page
+        if previous_page == 'goal_list':
+            self.panels['goal_list'].clear()
         self.active_page = page
         self.home_view.update_widgets()
         for name, panel in self.panels.items():
@@ -382,6 +387,15 @@ class AppLayout:
                 button.props('aria-current=page')
             else:
                 button.props(remove='aria-current')
+
+    async def open_goal_list(self, metric, day, ahead, gap):
+        from maeumnarae.views.journals.case_management.goal_list import show_goals
+        db = self.students.database
+        if self.active_page != 'home' or db.is_locked or self.home_view.editing:
+            return
+        if await self.navigate('goal_list'):
+            with self.panels['goal_list']:
+                await show_goals(self, metric, day, ahead, gap)
 
     async def open_student_counseling(self, student_id: int) -> bool:
         """학생 관리에서 선택한 학생의 상담 사례와 심리검사를 함께 연다."""

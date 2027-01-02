@@ -2,7 +2,7 @@
 
 import hashlib
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -128,10 +128,11 @@ class DatabaseTest(TestCase):
 
 class MigrationTests(DatabaseTest):
     def test_v11_and_fresh_database_share_one_case_schema(self):
-        self.assertEqual(schema.SCHEMA_VERSION, 18)
-        self.assertEqual(schema.BACKUP_SCHEMA_VERSIONS, tuple(range(9, 19)))
-        self.assertEqual(set(full_columns(15)) - set(full_columns(11)), set(files.CASE_LABELS))
-        self.assertEqual(len(CASE_TABLES), 11)
+        self.assertEqual(schema.SCHEMA_VERSION, 19)
+        self.assertEqual(schema.BACKUP_SCHEMA_VERSIONS, tuple(range(9, 20)))
+        self.assertEqual(set(full_columns(19)) - set(full_columns(11)), set(files.CASE_LABELS))
+        self.assertEqual(set(full_columns(19)) - set(full_columns(18)), {'case_goal_changes'})
+        self.assertEqual(len(CASE_TABLES), 12)
         self.assertEqual(sum(sql.startswith('CREATE TABLE ') for sql in CASE_SCHEMA), len(CASE_TABLES))
         self.assertTrue(all(sql.startswith('CREATE ') for sql in CASE_SCHEMA))
         fresh = self.open(legacy=True)
@@ -142,6 +143,53 @@ class MigrationTests(DatabaseTest):
                 return [(kind, name, table, ' '.join((sql or '').split()).replace(' )', ')'))
                         for kind, name, table, sql in con.execute(query)]
             self.assertEqual(objects(left), objects(right))
+
+    def test_goal_change_v18_upgrade_and_older_backups(self):
+        from maeumnarae.services.data_management import database_maintenance, partial_backup_files
+
+        tables = ('case_goals', 'case_goal_reviews')
+        old_schema = tuple(sql for sql in schema.SCHEMA if sql not in schema.GOAL_CHANGE_SCHEMA)
+        for legacy in (True, False):
+            name = f'goals18-{legacy}'
+            with patch.object(schema, 'SCHEMA_VERSION', 18), patch.object(live, 'SCHEMA_VERSION', 18):
+                old = self.open(name, legacy=legacy)
+                seed(old)
+                repo = CaseDataRepository(old, CaseRepository(old).summaries(1)[-1])
+                goal = repo.save_goal(CaseGoalInput(goal='기존목표', evaluation='ten', direction='lower', target='0'))
+                review = repo.save_review(GoalReviewInput(goal_id=goal.id, reviewed_on='2026-01-01',
+                                                           counseling_id=1, evaluator='client', score=0))
+                with old.session(write=True) as con:
+                    con.execute("UPDATE case_goals SET goal='예전수정',revision=2")
+                    self.assertFalse(con.execute("SELECT 1 FROM sqlite_master WHERE name='case_goal_changes'").fetchone())
+                before = snapshot(old, tables)
+                if legacy:
+                    with patch.multiple(partial_backup, COLUMNS=full_columns(18), SCHEMA_VERSION=18), \
+                            patch.multiple(independent_backup, SCHEMA=old_schema, SCHEMA_VERSION=18), \
+                            patch.object(database_maintenance, 'SCHEMA_VERSION', 18), \
+                            patch.object(partial_backup_files, 'SCHEMA_VERSION', 18):
+                        paths = [files.create_local_backup(old),
+                                 files.create_local_backup(old, kind='counseling_school'), self.root / 'goals18.db']
+                        paths[-1].write_bytes(partial_backup.create_partial_backup(old, 'counseling_school'))
+                old.lock()
+            upgraded = self.open(name, legacy=legacy, create=False)
+            self.integrity(upgraded)
+            self.assertEqual(snapshot(upgraded, tables), before)
+            repo = CaseDataRepository(upgraded, CaseRepository(upgraded).summaries(1)[-1])
+            self.assertFalse(repo.goal_detail(goal.id)[0].changes)
+            repo.save_goal(CaseGoalInput(goal='업그레이드 후'), goal.id, revision=2, reason='기록 시작')
+            self.assertEqual(repo.reviews(goal.id), [review])
+            change, = repo.goal_detail(goal.id)[0].changes
+            self.assertEqual(change.before.goal, '예전수정')
+            if legacy:
+                for path, kind in zip(paths, ('full', 'counseling_school', 'counseling_school')):
+                    plan = files.prepare_restore(upgraded, path, PASSWORD, expected_kind=kind)
+                    try:
+                        self.integrity(plan.candidate)
+                        self.assertEqual(snapshot(plan.candidate, tables), before)
+                        self.assertIn('목표 변경 이력 1건', plan.summary['description'])
+                        self.assertFalse(snapshot(plan.candidate, ['case_goal_changes'])['case_goal_changes'])
+                    finally:
+                        plan.close()
 
     def test_incomplete_v12_cannot_be_opened_as_current(self):
         for legacy in (True, False):
@@ -807,6 +855,8 @@ class BackupTests(DatabaseTest):
                                             status='revised', direction='lower', indicator='늦은 횟수'))
         repo.save_review(GoalReviewInput(goal_id=goal.id, reviewed_on='2026-01-01', evaluator='client',
                                          score=0, intervention='개입', change='변화', next_plan='다음 계획'))
+        repo.save_goal(goal.model_copy(update={'target': '1'}), goal.id, revision=1, reason='기준 조정')
+        repo.save_goal(CaseGoalInput(goal='세부과제'), goal.id, revision=2, action='subgoal')
         original = reports.get('intake', 'legacy_html')
         reports.save_draft(original.model_copy(update={'html': '자유서식 임시표식'}), 'a', base_revision=1)
         cases = CaseRepository(source)
@@ -817,6 +867,8 @@ class BackupTests(DatabaseTest):
         for kind in ('full', 'counseling_school', 'personal'):
             with self.subTest(kind=kind):
                 target = self.target(kind)
+                current = CaseDataRepository(target, CaseRepository(target).list(1)[1])
+                current.save_goal(CaseGoalInput(goal='대상표식 수정'), 1, revision=1, reason='대상 변경 사유')
                 before = snapshot(target, tables)
                 path = independent_backup.create(source, self.root / f'{kind}.mnbak', PASSWORD, kind=kind)
                 plan = files.prepare_restore(target, path, PASSWORD, expected_kind=kind)
@@ -1013,7 +1065,8 @@ class BackupTests(DatabaseTest):
     def test_reject_invalid_report_or_link_and_rollback(self):
         source = self.open(legacy=True)
         seed(source)
-        populate(source, '원본표식')
+        repo, _ = populate(source, '원본표식')
+        repo.save_goal(CaseGoalInput(goal='후속 목표'), 1, revision=1, action='successor')
         target = self.target('target')
         before = snapshot(target, CASE_TABLES)
         path = files.create_local_backup(source, kind='counseling_school')
@@ -1021,6 +1074,8 @@ class BackupTests(DatabaseTest):
         for table, field, bad in (('case_reports', 'data_json', '{"values":{},"values":{},"definition":[]}'),
                                   ('case_reports', 'schema_version', 9),
                                   ('case_goal_reviews', 'counseling_id', 2),
+                                  ('case_goal_changes', 'related_goal_id', 1),
+                                  ('case_goal_changes', 'changes_json', '{"evaluation":"custom"}'),
                                   ('case_evidence', 'test_id', 2)):
             with self.subTest(table=table, field=field):
                 position = 1 if table == 'case_evidence' else 0
@@ -1069,6 +1124,258 @@ class GoalTests(DatabaseTest):
     def score(self, score=None, **fields):
         return GoalReviewInput(goal_id=self.goal.id, reviewed_on='2026-01-01', score=score, **fields)
 
+    def test_goal_widget_summary_matches_list_and_uses_one_query(self):
+        from contextlib import nullcontext
+        from maeumnarae.core.dates import today_kst
+        from maeumnarae.repositories.home.home_repo import HomeRepository
+
+        home = HomeRepository(self.db)
+        day = today_kst()
+        old = day - timedelta(days=30)
+        before = self.db.topic_versions(('goals',))
+        # 기본 자료의 계획 중 목표에는 검토일을 두지 않는다.
+        self.repo.save_goal(self.value.model_copy(update={'review_on': None}), self.goal.id, revision=1)
+        def add(name, **fields):
+            return self.repo.save_goal(CaseGoalInput(goal=name, set_on=old, **fields))
+
+        zero = add('영점', evaluation='ten', review_on=day)
+        text = add('서술', evaluation='narrative', review_on=day + timedelta(days=7))
+        blank = add('변화만', review_on=day - timedelta(days=1))
+        missing = add('검토일 없음')
+        add('새 목표', status='planned', review_on=day + timedelta(days=8))
+        add('달성 시점 불명', status='achieved')
+        ended = add('이력 있음')
+        self.repo.save_goal(CaseGoalInput(goal=ended.goal, status='achieved', set_on=old), ended.id, revision=1)
+        for goal, fields in [(zero, dict(score=0)), (text, dict(notes='기록')), (blank, dict(change='변화'))]:
+            self.repo.save_review(GoalReviewInput(goal_id=goal.id, reviewed_on=day, **fields))
+        self.assertNotEqual(before, self.db.topic_versions(('goals',)))
+        queries = []
+        with self.db.session() as con, patch.object(self.db, 'session', return_value=nullcontext(con)):
+            con.set_trace_callback(queries.append)
+            counts = home.goal_summary(day, 7, 30)
+            con.set_trace_callback(None)
+        self.assertEqual(len(queries), 1)
+        self.assertEqual(counts, dict(active=4, upcoming=2, past=1, achieved=1, unrated=2))
+        for metric, expected in counts.items():
+            rows = home.goal_summary(day, 7, 30, metric)
+            self.assertEqual(len(rows), expected)
+            if metric == 'unrated':
+                self.assertEqual({r['id'] for r in rows}, {blank.id, missing.id})
+            if metric == 'achieved':
+                self.assertEqual(rows[0]['id'], ended.id)
+        self.assertEqual(home.goal_summary(day, 6, 31)['unrated'], 0)
+        self.assertEqual(home.goal_summary(day, 6, 31)['upcoming'], 1)
+        self.assertEqual(home.goal_summary(day + timedelta(days=30), 7, 30)['achieved'], 0)
+
+    def test_goal_change_edit_preserves_evaluation_and_excludes_private_history(self):
+        search = SearchRepository(self.db)
+        search.rebuild()
+        review = self.repo.save_review(self.score(0, evaluator='client', counseling_id=1))
+        before = snapshot(self.db, ('case_goal_reviews',))
+        self.assertEqual(self.repo.save_goal(self.value, self.goal.id, revision=1), self.goal)
+        self.assertFalse(self.repo.goal_detail(self.goal.id)[0].changes)
+        revised = self.value.model_copy(update=dict(goal='목표수정표식', direction='lower', target='0'))
+        updated = self.repo.save_goal(revised, self.goal.id, revision=1, reason='  변경사유표식  ')
+        self.assertEqual(updated.revision, 2)
+        change, = self.repo.goal_detail(updated.id)[0].changes
+        self.assertEqual((change.before, change.after), (self.value, revised))
+        self.assertEqual(set(change.changed_fields), {'goal', 'direction', 'target'})
+        self.assertEqual((change.reason, change.changed_at), ('변경사유표식', updated.updated_at))
+        self.assertEqual(self.repo.reviews(updated.id), [review])
+        self.assertEqual(snapshot(self.db, ('case_goal_reviews',)), before)
+        self.assertNotIn(change.reason, self.repo.goal_history(updated.id).report_text())
+        for _ in range(2):
+            self.assertTrue(search.search('목표수정표식'))
+            self.assertFalse(search.search('변경사유표식'))
+            search.rebuild()
+        with self.assertRaises(ConflictError):
+            self.repo.save_goal(self.value, updated.id, revision=1, action='successor')
+        with self.assertRaises(ValueError):
+            self.repo.save_goal(self.value, updated.id, revision=2, reason='가' * 501)
+        self.assertEqual(self.repo.goal_detail(updated.id)[0].changes, (change,))
+        self.assertEqual(self.repo.goals(), [updated])
+
+    def test_goal_change_links_cascades_and_atomicity(self):
+        original = self.goal
+        child = self.repo.save_goal(CaseGoalInput(goal='손 들기'), original.id, revision=1,
+                                    action='subgoal', reason='세분화')
+        self.assertIn(original, self.repo.goals())
+        successor = self.repo.save_goal(CaseGoalInput(goal='발표하기'), original.id, revision=1,
+                                        action='successor', reason='합의')
+        ended = next(g for g in self.repo.goals() if g.id == original.id)
+        self.assertEqual((ended.status, ended.revision), ('ended', 2))
+        follow, sub = self.repo.goal_detail(original.id)[0].changes
+        self.assertEqual((follow.action, follow.related_goal_id), ('successor', successor.id))
+        self.assertEqual((sub.action, sub.related_goal_id), ('subgoal', child.id))
+        self.assertEqual(self.repo.goal_detail(child.id)[0].changes, (sub,))
+        self.assertEqual(self.repo.goal_detail(successor.id)[0].changes, (follow,))
+        self.assertTrue(all(card.linked for card in self.repo.goal_cards()))
+        for goal in (ended, child, successor):
+            with self.assertRaises(ConflictError):
+                self.repo.delete_goal(goal.id, goal.revision)
+        with self.db.session(write=True) as con:
+            con.execute("""CREATE TRIGGER fail_change BEFORE INSERT ON case_goal_changes
+                           BEGIN SELECT RAISE(ABORT, 'rollback'); END""")
+        tables = ('case_goals', 'case_goal_changes', 'case_goal_reviews')
+        before = snapshot(self.db, tables)
+        with self.assertRaises(ConflictError):
+            self.repo.save_goal(self.value, child.id, revision=1, action='successor')
+        self.assertEqual(snapshot(self.db, tables), before)
+        with self.db.session(write=True) as con:
+            con.execute('DROP TRIGGER fail_change')
+        other = CaseDataRepository(self.db, self.other)
+        parent = other.save_goal(self.value)
+        other.save_goal(self.value, parent.id, revision=1, action='subgoal')
+        DeletionRepository(self.db).delete('case', self.case.id)
+        self.assertEqual(len(snapshot(self.db, tables)['case_goal_changes']), 1)
+        DeletionRepository(self.db).delete('student', 1)
+        self.assertFalse(any(snapshot(self.db, tables).values()))
+        self.integrity(self.db)
+
+    def test_goal_change_db_rejects_invalid_edges(self):
+        child = self.repo.save_goal(self.value, self.goal.id, revision=1, action='subgoal')
+        other = CaseDataRepository(self.db, self.other)
+        foreign = other.save_goal(self.value)
+        with self.assertRaises(ConflictError):
+            other.save_goal(self.value, self.goal.id, revision=1, action='successor')
+        for source, target in [(self.goal.id, self.goal.id), (child.id, self.goal.id), (self.goal.id, foreign.id)]:
+            with self.subTest(source=source, target=target), self.assertRaises(ConflictError):
+                with self.db.session(write=True) as con:
+                    con.execute("""INSERT INTO case_goal_changes
+                        (case_id,goal_id,related_goal_id,action,changed_at,reason,before_json,changes_json)
+                        SELECT case_id,?,?,action,changed_at,reason,before_json,changes_json
+                        FROM case_goal_changes""", (source, target))
+        with self.assertRaises(ConflictError):
+            with self.db.session(write=True) as con:
+                con.execute("UPDATE case_goal_changes SET reason='변경'")
+        self.assertEqual(len(self.repo.goal_detail(self.goal.id)[0].changes), 1)
+
+    def test_active_histories_batch_and_latest_by_evaluator(self):
+        from contextlib import nullcontext
+        from maeumnarae.services.case_management.goals import compare
+
+        self.assertFalse(self.repo.goal_histories(active_only=True))
+        other = CaseDataRepository(self.db, self.other)
+        other.save_goal(CaseGoalInput(goal='다른 사례'))
+        goals = [self.repo.save_goal(CaseGoalInput(goal=f'목표{n}', position=5-n, evaluation='ten',
+                                                   direction='higher')) for n in range(6)]
+        for goal in goals[1:]:
+            for who, score in [('client', 0), ('counselor', 9), ('client', 3), ('client', None), ('unknown', 5)]:
+                self.repo.save_review(GoalReviewInput(goal_id=goal.id, reviewed_on='2026-01-01',
+                                                      evaluator=who, score=score))
+        for status in ('scheduled', 'cancelled'):
+            entry = self.journals.create(self.entry.model_copy(update={'status': status}))
+            self.repo.save_review(GoalReviewInput(goal_id=goals[1].id, reviewed_on='2026-01-02',
+                                                  counseling_id=entry.id, evaluator='client', score=10))
+        queries = []
+        with self.db.session() as con, patch.object(self.db, 'session', return_value=nullcontext(con)):
+            con.set_trace_callback(queries.append)
+            histories = self.repo.goal_histories(active_only=True)
+            results = [h.current_evaluations() for h in histories]
+            con.set_trace_callback(None)
+        self.assertEqual(len(queries), 3)  # 사례 확인, 목표, 회기 번호를 포함한 평가
+        self.assertEqual([h.goal for h in histories], goals[::-1])
+        self.assertEqual(self.repo.goals(active_only=True), goals[::-1])
+        self.assertEqual(self.repo.goal_histories(), ClosingRepository(self.db, self.case).goal_histories())
+        self.assertIn(self.goal, self.repo.goals())
+        self.assertFalse(results[-1])
+        self.assertIsNone(compare(histories[0].records))
+        for result in results[:-1]:
+            self.assertEqual(set(result), {'client', 'counselor'})
+            client = result['client']
+            self.assertEqual((client.initial.result, client.latest.result), ('0', '3'))
+            self.assertEqual(client.change_text, '3점 증가 · 개선 방향')
+            self.assertEqual(result['counselor'].latest.result, '9')
+            self.assertIsNone(result['counselor'].delta)
+
+    def test_snapshot_changes_split_series_and_manual_achievement(self):
+        from maeumnarae.services.case_management.closing import goal_rows
+
+        goal, value = self.goal, self.value
+        self.repo.save_review(self.score(0, evaluator='client'))
+        for n, update in enumerate([dict(goal='발표'), dict(method='관찰'), dict(direction='lower'),
+                                    dict(scale='주간'), dict(target='0'), dict(indicator='질문 횟수')], 1):
+            value = value.model_copy(update=update)
+            goal = self.repo.save_goal(value, goal.id, revision=goal.revision)
+            self.assertFalse(self.repo.goal_history(goal.id).current_evaluations())
+            self.repo.save_review(self.score(n, evaluator='client'))
+        self.repo.save_review(self.score(0, evaluator='client'))
+        history = self.repo.goal_history(goal.id)
+        result = history.current_evaluations()['client']
+        self.assertEqual((result.delta, result.change_text), (-6, '6점 감소 · 개선 방향'))
+        self.assertEqual(history.goal.status, 'planned')
+        self.assertEqual(history.records[0].review.criteria.goal, self.value.goal)
+        self.repo.save_goal(value.model_copy(update=dict(status='achieved', intervention='연습')),
+                            goal.id, revision=goal.revision)
+        _, rows = goal_rows(self.repo.goal_history(goal.id))
+        self.assertEqual([row['achieved'] for row in rows], [''] * 6 + ['달성'])
+        self.assertEqual(rows[-1]['change'], '-6')
+
+    def test_change_direction_and_non_numeric_results(self):
+        for method, direction, scores, expected in [
+                ('frequency', 'lower', (0, 2), '2회 증가 · 개선 방향과 반대'),
+                ('ten', None, (3, 1), '2점 감소'), ('ten', 'lower', (0, 0), '변화 없음'),
+                ('binary', None, (0, 1), ''), ('narrative', None, (None, None), '')]:
+            goal = self.repo.save_goal(CaseGoalInput(goal=method, evaluation=method, direction=direction))
+            for n, score in enumerate(scores):
+                self.repo.save_review(GoalReviewInput(goal_id=goal.id, reviewed_on='2026-01-02',
+                                                      score=score, evaluator='other', notes=f'관찰{n}'))
+            result = self.repo.goal_history(goal.id).current_evaluations()['other']
+            self.assertEqual(result.change_text, expected)
+            if method == 'narrative':
+                self.assertEqual(result.latest.result, '관찰1')
+        legacy = self.repo.save_goal(CaseGoalInput(goal='기존 자료'))
+        self.repo.save_review(GoalReviewInput(goal_id=legacy.id, reviewed_on='2026-01-02',
+                                              score=0, evaluator='client'))
+        self.assertFalse(self.repo.goal_history(legacy.id).current_evaluations())
+
+    def test_journal_history_cutoff_uses_session_time_then_id(self):
+        start = self.entry.starts_at
+        self.repo.save_review(self.score(0, counseling_id=1, evaluator='client'))
+        for status in ('scheduled', 'cancelled'):
+            skip = self.journals.create(self.entry.model_copy(update=dict(status=status)))
+            self.repo.save_review(self.score(2, counseling_id=skip.id, evaluator='client'))
+        current = self.journals.create(self.entry)
+        self.repo.save_review(self.score(4, counseling_id=current.id, evaluator='client'))
+        future = self.journals.create(self.entry)
+        self.repo.save_review(self.score(9, counseling_id=future.id, evaluator='client'))
+        self.repo.save_review(self.score(10, evaluator='client').model_copy(
+            update={'reviewed_on': (start + timedelta(days=1)).date()}))
+        _, edits, recent, previous = self.repo.journal_goal_context(current, start)
+        self.assertEqual([r.score for r in edits], [4])
+        self.assertEqual((previous.id, previous.number), (1, 1))
+        self.assertEqual([r.score for r in previous.reviews], [0])
+        self.assertIn('0점', next(iter(recent.values()))['client'][2])
+        self.assertNotIn('9점', str(recent))
+        _, _, recent, previous = self.repo.journal_goal_context(self.entry, start)
+        self.assertIsNone(previous)
+        self.assertFalse(recent)
+        _, _, _, previous = self.repo.journal_goal_context(future, start)
+        self.assertEqual((previous.id, previous.number), (current.id, 2))
+        with self.assertRaises(NotFoundError):
+            self.repo.journal_goal_context(self.journals.get(2), start)
+
+    def test_previous_plans_use_only_immediately_preceding_completed_session(self):
+        start = self.entry.starts_at
+        self.assertFalse(self.repo.previous_plans(start, entry=self.entry))
+        plans = [self.repo.save_review(self.score(counseling_id=self.entry.id, evaluator=who, next_plan=plan))
+                 for who, plan in [('client', '발표 연습'), ('counselor', '한 번 질문하기')]]
+        self.repo.save_review(self.score(counseling_id=self.entry.id, notes='계획 없음'))
+        self.repo.save_review(self.score(next_plan='회기 외'))
+        self.repo.save_goal(CaseGoalInput(goal='현재 목표'), self.goal.id, revision=1)
+        for status in ('scheduled', 'cancelled'):
+            entry = self.journals.create(self.entry.model_copy(update={'status': status}))
+            self.repo.save_review(self.score(counseling_id=entry.id, next_plan='제외'))
+        self.assertEqual(self.repo.previous_plans(start), plans)
+        current = self.journals.create(self.entry.model_copy(update={'follow_up': '일지 후속 조치'}))
+        self.assertEqual(self.repo.previous_plans(start, entry=current), plans)
+        later = start + timedelta(hours=1)
+        self.assertEqual(self.repo.previous_plans(later, entry=current), plans)
+        self.assertFalse(self.repo.previous_plans(later))  # 직전 회기에 계획이 없으면 더 거슬러 올라가지 않는다.
+        self.assertFalse(self.repo.previous_plans(start - timedelta(minutes=1)))
+        with self.assertRaises(NotFoundError):
+            self.repo.previous_plans(later, entry=self.journals.get(2))
+
     def test_criteria_history_scale_boundaries_and_manual_status(self):
         from maeumnarae.services.case_management.goals import STATUSES
         with self.assertRaises(ValueError):
@@ -1114,10 +1421,34 @@ class GoalTests(DatabaseTest):
             points, = self.repo.goal_history(goal.id).series()
             self.assertEqual(measured(points)[0].result, result)
 
+    def test_goal_chart_separates_ranges_directions_and_missing_scores(self):
+        from maeumnarae.views.journals.case_management.goal_progress import chart_options, periods
+
+        goal = self.goal
+        for limit, direction in [(5, 'lower'), (10, 'lower'), (10, 'higher')]:
+            value = CaseGoalInput(goal='수업 참여', evaluation='custom', scale_min=-2,
+                                  scale_max=limit, target='0', direction=direction)
+            goal = self.repo.save_goal(value, goal.id, revision=goal.revision)
+            for score in (4, None, 0):
+                self.repo.save_review(self.score(score, evaluator='client', intervention='상담'))
+        history, sessions = self.repo.goal_detail(goal.id)
+        groups = periods(history.records)
+        self.assertEqual([len(group) for group in groups], [3, 3, 3])
+        for left, right in zip(groups, groups[1:]):
+            with self.assertRaises(ValueError):
+                chart_options(left + right)
+        options = chart_options(groups[0], sessions)
+        self.assertEqual((options['yAxis']['min'], options['yAxis']['max']), (-2, 5))
+        self.assertTrue(all('회기 외' in label for label in options['xAxis']['data']))
+        series, = options['series']
+        self.assertEqual([item and item['value'] for item in series['data']], [4, None, 0])
+        self.assertFalse(series['connectNulls'])
+        self.assertEqual(history.current_evaluations()['client'].change_text, '4점 감소 · 개선 방향과 반대')
+
     def test_series_sessions_missing_values_and_shared_reference(self):
         from maeumnarae.repositories.journals.case_reference_repo import CaseReferenceRepository
         from maeumnarae.services.case_management.goals import measured
-        from maeumnarae.views.journals.case_management.goal_dialog import chart_options
+        from maeumnarae.views.journals.case_management.goal_progress import chart_options
         refs = CaseReferenceRepository(self.db, self.case)
         item, = refs.page('goal')
         previous = refs.snapshot(item)
@@ -1137,7 +1468,7 @@ class GoalTests(DatabaseTest):
         self.assertIn('취소', points[2].when)
         self.assertEqual([p.review.score for p in measured(points)], [0, 6])
         series, = chart_options(points)['series']
-        self.assertEqual(series['data'], [0, None, None, 6])
+        self.assertEqual([d['value'] if d else None for d in series['data']], [0, None, None, 6])
         self.assertEqual(series['markLine']['data'], [{'yAxis': 8}])
         self.assertFalse(series['connectNulls'])
         self.assertNotEqual(previous.fingerprint, refs.snapshot(item).fingerprint)

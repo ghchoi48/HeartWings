@@ -11,6 +11,7 @@ from maeumnarae.widgets.scheduled_journals import ScheduledJournals
 from maeumnarae.widgets.school_timetable import SchoolTimetable
 from maeumnarae.widgets.calendar import CalendarWidget
 from maeumnarae.widgets.followups import Followups
+from maeumnarae.widgets.goals import Goals
 
 WIDGETS = {widget.kind: widget for widget in (Today, DigitalClock, TodoList, TeacherSearch, Meal, Memo, Weather,
-                                           ScheduledJournals, Followups, SchoolTimetable, CalendarWidget)}
+                                           ScheduledJournals, Followups, Goals, SchoolTimetable, CalendarWidget)}

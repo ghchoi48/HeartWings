@@ -202,6 +202,9 @@ class HomeRepository:
         converted = dashboard.migrate(layout, {}, self.normalize_layout)
         state = self.dashboard()
         state['instances'] = converted['instances']
+        if 'goal_options' in state:
+            state['goal_options'] = {k: v for k, v in state['goal_options'].items()
+                                     if state['instances'].get(k) == 'goals'}
         desktop = converted['layouts']['24']
         for key, cards in state['layouts'].items():
             if key == '24':
@@ -251,6 +254,10 @@ class HomeRepository:
                 for key, grade, classroom, status in rows:
                     classes[key] = format_enrollment(grade, classroom, None, status).replace(' · ', ' ')
             return [(entry, classes.get(entry.owner_id, '') if entry.student_name else '') for entry in entries]
+
+    def goal_summary(self, today, ahead, gap, metric=None, offset=0):
+        from maeumnarae.repositories.home.goal_summary import query_goals
+        return query_goals(self.database, today, ahead, gap, metric, offset)
 
     def pending_followups(self) -> list[PendingFollowup]:
         with self.database.session() as con:

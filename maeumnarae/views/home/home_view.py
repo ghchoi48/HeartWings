@@ -37,12 +37,13 @@ WELCOME_MESSAGES = (
 
 class HomeView:
     def __init__(self, repository, teachers, on_students, *, on_calendar=None, on_open_schedule=None,
-                 on_open_linked=None, is_active=None, calendar_window=None):
+                 on_open_linked=None, is_active=None, calendar_window=None, on_goals=None):
         self.repository = repository
         self.teachers = teachers
         self.on_students = on_students
         self.navigation = (on_calendar, on_open_schedule, on_open_linked)
         self.calendar_window = calendar_window
+        self.on_goals = on_goals
         self.is_active = is_active or (lambda: True)
         self.welcome_message = choice(WELCOME_MESSAGES)
         self.state = None
@@ -153,12 +154,15 @@ class HomeView:
         if self.columns is None:
             return
         cards = layout.layout_for_columns(self.state['layouts'], self.columns)
+        cards = [item for item in cards if item['id'] in self.cards]
         self.grid._props.update(columns=self.columns, layout=cards, editing=self.editing,
                                 serial=self.serial, revision=self.state['revision'])
         self.grid.update()
 
     def render(self):
-        instances = self.state['instances']
+        settings = self.state.get('goal_options', {})
+        instances = {key: kind for key, kind in self.state['instances'].items()
+                     if self.editing or not settings.get(key, {}).get('hidden')}
         for ident in self.cards.keys() - instances.keys():
             self.cards.pop(ident).delete()
         with self.grid:
@@ -166,8 +170,12 @@ class HomeView:
                 if ident not in self.cards:
                     context = WidgetContext(ident, self.repository, self.teachers, *self.navigation,
                                             self.is_active, self.requests.fetch, calendar_window=self.calendar_window,
-                                            hide_names=self.privacy.value)
+                                            hide_names=self.privacy.value, on_goals=self.on_goals,
+                                            save_options=partial(self.save_options, ident))
                     self.cards[ident] = WidgetCard(WIDGETS[kind], context, self.remove)
+                if kind == 'goals':
+                    self.cards[ident].view.configure(settings.get(ident))
+                    self.cards[ident].update()
         self.serial += 1
         self.update_grid()
         self.edit_button.text = '편집 완료' if self.editing else '위젯 편집'
@@ -221,10 +229,18 @@ class HomeView:
             ui.notify('배치 정보를 확인해 주세요.', type='negative')
             self.render()
 
+    async def save_options(self, ident, options):
+        if not self.editing or self.busy or ident not in self.cards:
+            return False
+        state = deepcopy(self.state)
+        state.setdefault('goal_options', {})[ident] = options
+        return await self.commit(state)
+
     async def remove(self, ident):
         if self.editing and not self.busy and ident in self.cards:
             state = deepcopy(self.state)
             del state['instances'][ident]
+            state.get('goal_options', {}).pop(ident, None)
             for columns, cards in state['layouts'].items():
                 state['layouts'][columns] = [card for card in cards if card['id'] != ident]
             await self.commit(state)

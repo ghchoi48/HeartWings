@@ -7,7 +7,7 @@ from maeumnarae.core.counseling_targets import TARGET_CATEGORIES, normalize_targ
 from maeumnarae.core.dates import KST
 from maeumnarae.core.report_forms import ReportForm
 from maeumnarae.services.case_management.goals import (
-    EVALUATORS, STATUSES, GoalHistory, measure, measured, value_text,
+    EVALUATORS, STATUSES, GoalHistory, compare, criteria_key, measure, value_text,
 )
 
 REASONS = dict(achieved='상담 목표 달성', agreed='합의 종결', requested='내담자 희망',
@@ -124,32 +124,33 @@ def outcome(goal, points):
     if criteria.target:
         labels.append('목표값 · ' + value_text(criteria, criteria.target))
     labels.extend(x for x in (criteria.agreed_goal, criteria.indicator) if x)
-    readings = measured(points)
+    result = compare(points)
     change = _observations(points, 'change')
     scores = ''
-    if readings and criteria.bounds:
+    if result and criteria.bounds:
         scores = '\n'.join(f'{p.when} = {p.review.score if p.review.score is not None else "미평가"}' for p in points)
-        if len(readings) > 1 and criteria.evaluation != 'binary':
-            delta = readings[-1].review.score - readings[0].review.score
-            change = f'{delta:+d}\n{change}'.strip()
-    achieved = '달성' if goal.status == 'achieved' and goal.goal == criteria.goal else ''
-    if readings and criteria.evaluation == 'binary':
-        achieved = readings[-1].result
+        if result.delta is not None:
+            change = f'{result.delta:+d}\n{change}'.strip()
+    achieved = '달성' if goal.status == 'achieved' and criteria_key(goal) == criteria_key(criteria) else ''
+    if result and criteria.evaluation == 'binary':
+        achieved = result.latest.result
+    initial = result.initial if result else None
+    final = result.latest if result and result.has_multiple else None
     return dict(goal=criteria.goal, criteria='\n'.join(labels),
-                initial=f'{readings[0].when} · {readings[0].result}' if readings else '',
-                final=f'{readings[-1].when} · {readings[-1].result}' if len(readings) > 1 else '',
+                initial=f'{initial.when} · {initial.result}' if initial else '',
+                final=f'{final.when} · {final.result}' if final else '',
                 change=change, achieved=achieved,
                 evidence='\n'.join(filter(None, (criteria.evidence, _observations(points, 'notes')))), points=scores)
 
 
 def goal_rows(history: GoalHistory):
     """완료 회기와 별도 평가만 사용한다. 척도·주체가 다르면 비교하지 않는다."""
-    goal = history.goal
-    records = tuple(p for p in history.records if p.status in (None, 'completed'))
+    history = history.for_summary()
+    goal, records = history.goal, history.records
     plan = dict(goal=goal.goal,
                 intervention='\n'.join(filter(None, (goal.intervention, _observations(records, 'intervention')))),
                 progress='\n'.join(filter(None, ('목표 상태 · ' + STATUSES[goal.status], _observations(records, 'change')))))
-    rows = [outcome(goal, points) for points in GoalHistory(goal, records).series()]
+    rows = [outcome(goal, points) for points in history.series()]
     if not rows:
         rows.append(dict(goal=goal.goal, criteria='비교 가능한 평가 없음', initial=goal.baseline,
                          final='', change='', achieved='달성' if goal.status == 'achieved' else '',

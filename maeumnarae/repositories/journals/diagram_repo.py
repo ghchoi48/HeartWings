@@ -38,7 +38,7 @@ class _DiagramStore:
             row = con.execute('SELECT family_members FROM students WHERE id=?', (self.student_id,)).fetchone()
             if not row:
                 raise NotFoundError('학생을 다시 선택하세요.')
-            return [Member(name=m.name, relationship=m.relationship,
+            return [Member(name=m.name, relationship=m.relationship, age=m.age,
                            cohabitation='동거' if m.lives_together else '비동거')
                     for m in _FAMILY.validate_json(row[0]) if m.name or m.relationship]
 

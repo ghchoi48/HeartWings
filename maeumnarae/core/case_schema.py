@@ -7,6 +7,13 @@ _REVISION = 'revision INTEGER NOT NULL CHECK(revision >= 1)'
 _STAMP = f'{_REVISION}, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, author TEXT NOT NULL'
 _JOURNAL = 'counseling_id INTEGER REFERENCES counseling(id) ON DELETE SET NULL'
 
+# 일지 PDF 서식과 같이 첫 저장 시에만 만드는 개인 설정 표다.
+GOAL_TEMPLATE_SCHEMA = """CREATE TABLE IF NOT EXISTS goal_templates (
+    template_id TEXT PRIMARY KEY NOT NULL, template_version INTEGER NOT NULL CHECK(template_version>=1),
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE, area TEXT NOT NULL, goal TEXT NOT NULL,
+    indicator TEXT NOT NULL, intervention TEXT NOT NULL, evaluation TEXT NOT NULL, direction TEXT
+)"""
+
 # 현재 자유서식 본문은 counseling_cases에만 있다. 과거본과 임시본만 별도 HTML을 가진다.
 _REPORT_FIELDS = f"""{_KIND}, {_FORMAT},
     template_id TEXT, template_version INTEGER, schema_version INTEGER, data_json TEXT"""
@@ -88,6 +95,15 @@ CASE_TABLES = {
         {_STAMP}, evaluator TEXT NOT NULL DEFAULT 'unknown', change TEXT NOT NULL DEFAULT '',
         intervention TEXT NOT NULL DEFAULT '', next_plan TEXT NOT NULL DEFAULT '',
         FOREIGN KEY(case_id,goal_id) REFERENCES case_goals(case_id,id) ON DELETE CASCADE""",
+    'case_goal_changes': """
+        id INTEGER PRIMARY KEY AUTOINCREMENT, case_id INTEGER NOT NULL, goal_id INTEGER NOT NULL,
+        related_goal_id INTEGER UNIQUE, action TEXT NOT NULL CHECK(action IN ('edit','successor','subgoal')),
+        changed_at TEXT NOT NULL, reason TEXT NOT NULL CHECK(length(reason)<=500),
+        before_json TEXT NOT NULL CHECK(json_valid(before_json) AND json_type(before_json)='object'),
+        changes_json TEXT NOT NULL CHECK(json_valid(changes_json) AND json_type(changes_json)='object'),
+        CHECK((action='edit')=(related_goal_id IS NULL)), CHECK(goal_id<related_goal_id),
+        FOREIGN KEY(case_id,goal_id) REFERENCES case_goals(case_id,id) ON DELETE CASCADE,
+        FOREIGN KEY(case_id,related_goal_id) REFERENCES case_goals(case_id,id) ON DELETE CASCADE""",
     'case_followups': f"""
         id INTEGER PRIMARY KEY AUTOINCREMENT, {_CASE}, planned_on TEXT, plan TEXT NOT NULL,
         {_JOURNAL} UNIQUE, {_STAMP}, request_key TEXT, method TEXT NOT NULL DEFAULT '',
@@ -111,7 +127,7 @@ CASE_TABLES = {
 def _guards():
     # 복원과 직접 SQL도 동일한 소유 관계를 지켜야 한다.
     for table in CASE_TABLES:
-        if table not in ('case_templates', 'case_report_drafts'):
+        if table not in ('case_templates', 'case_report_drafts', 'case_goal_changes'):
             yield f"""CREATE TRIGGER {table}_owner BEFORE UPDATE OF case_id ON {table}
                 WHEN OLD.case_id IS NOT NEW.case_id
                 BEGIN SELECT RAISE(ABORT, 'Case cannot change'); END"""
@@ -129,8 +145,22 @@ def _guards():
             BEGIN SELECT RAISE(ABORT, 'Invalid case test'); END"""
 
 
+# 연결 대상은 항상 새로 발급한 더 큰 목표 ID다. 복원 시에도 자기 연결과 순환을 허용하지 않는다.
+GOAL_CHANGE_SCHEMA = (
+    f"CREATE TABLE case_goal_changes ({CASE_TABLES['case_goal_changes']})",
+    'CREATE INDEX case_goal_changes_source ON case_goal_changes(case_id,goal_id,id)',
+    """CREATE TRIGGER case_goal_changes_fixed BEFORE UPDATE ON case_goal_changes
+        BEGIN SELECT RAISE(ABORT, 'Goal change cannot be rewritten'); END""",
+    """CREATE TRIGGER case_goal_keep_links BEFORE DELETE ON case_goals
+        WHEN EXISTS(SELECT 1 FROM counseling_cases WHERE id=OLD.case_id) AND EXISTS(
+            SELECT 1 FROM case_goal_changes WHERE case_id=OLD.case_id AND related_goal_id IS NOT NULL
+            AND (goal_id=OLD.id OR related_goal_id=OLD.id))
+        BEGIN SELECT RAISE(ABORT, 'Goal has links'); END""",
+)
+
 CASE_SCHEMA = (
-    *(f'CREATE TABLE {table} ({columns})' for table, columns in CASE_TABLES.items()),
+    *(f'CREATE TABLE {table} ({columns})' for table, columns in CASE_TABLES.items() if table != 'case_goal_changes'),
+    *GOAL_CHANGE_SCHEMA,
     'CREATE INDEX case_consultations_source ON case_consultations(consultation_id)',
     'CREATE UNIQUE INDEX case_template_default ON case_templates(kind) WHERE is_default=1',
     'CREATE UNIQUE INDEX case_followups_request ON case_followups(case_id,request_key)',

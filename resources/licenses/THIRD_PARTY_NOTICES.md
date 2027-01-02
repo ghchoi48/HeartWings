@@ -10,6 +10,8 @@
 
 FullCalendar Standard 7.1.5와 Breezy 테마 및 한국어 로캘을 로컬로 배포합니다. Preact, @full-ui/headless-calendar 및 Temporal 관련 패키지의 고지를 함께 수록합니다. [라이선스 원문](libraries/fullcalendar-7.1.5.txt)
 
+AntV X6 3.1.8의 공식 UMD 번들을 변경 없이 로컬로 배포합니다. [라이선스 원문](libraries/x6-3.1.8.txt)에 X6, dom-align, lodash-es, Mousetrap, tslib 및 빌드용 utility-types의 고지를 수록합니다.
+
 ## 캘린더
 
 구글 계정 연결과 일정 통신에는 기존 [HTTPX](libraries/httpx.txt), 반복 일정 계산에는 [python-dateutil](libraries/python-dateutil.txt)을 사용합니다. 시간대 자료 [tzdata 2026.6](libraries/tzdata.txt)의 저작권 표시와 Apache License 2.0 원문을 포함합니다. 주소 구독에 사용한 라이브러리와 동봉 소스는 [캘린더 라이브러리 안내](GOOGLE_CALENDAR_SOURCES.md)에서 확인할 수 있습니다.

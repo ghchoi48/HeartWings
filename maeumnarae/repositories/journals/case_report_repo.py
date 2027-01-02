@@ -3,10 +3,13 @@
 import json
 from contextlib import contextmanager
 from datetime import datetime
+from uuid import uuid4
 
 from maeumnarae.core.case_models import (
-    HTML_FIELDS, CaseReport, CaseReportInput, CaseTemplate, CaseTemplateInput, ReportDraft, VersionNote, case_record,
+    HTML_FIELDS, CaseReport, CaseReportInput, CaseTemplate, CaseTemplateInput, GoalTemplate, GoalTemplateInput,
+    ReportDraft, VersionNote, case_record,
 )
+from maeumnarae.core.case_schema import GOAL_TEMPLATE_SCHEMA
 from maeumnarae.core.database import ConflictError, Database, NotFoundError
 from maeumnarae.core.report_forms import FormData
 from maeumnarae.repositories.journals.case_data_repo import insert, require_change, stamp
@@ -203,9 +206,7 @@ class CaseReportRepository(ReportDraftRepository):
             return self.get_in_session(con, kind, mode)
 
 
-class CaseTemplateRepository:
-    """개인 서식은 빈 정의만 보관한다. 작성한 문서와 외래 키를 공유하지 않는다."""
-
+class _PersonalTemplates:
     def __init__(self, database: Database):
         self.database = database
         self.generation = database.session_generation
@@ -216,6 +217,43 @@ class CaseTemplateRepository:
             if self.database.session_generation != self.generation:
                 raise ConflictError('DB가 변경되었습니다. 서식 관리를 다시 열어 주세요.')
             yield con
+
+
+class GoalTemplateRepository(_PersonalTemplates):
+    def list(self) -> list[GoalTemplate]:
+        with self._session() as con:
+            if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='goal_templates'").fetchone():
+                return []
+            return [GoalTemplate.model_validate(dict(row)) for row in con.execute(
+                'SELECT * FROM goal_templates ORDER BY area,name')]
+
+    def save(self, value: GoalTemplateInput, original: GoalTemplate | None = None) -> GoalTemplate:
+        data = GoalTemplateInput.model_validate(value.model_dump()).model_dump()
+        key = original.template_id if original else uuid4().hex
+        with self._session(write=True) as con:
+            con.execute(GOAL_TEMPLATE_SCHEMA)
+            if con.execute('SELECT 1 FROM goal_templates WHERE name=? AND template_id<>?',
+                           (data['name'], key)).fetchone():
+                raise ConflictError('같은 이름의 내 서식이 있습니다. 다른 이름을 입력하세요.')
+            if original is None:
+                insert(con, 'goal_templates', dict(data, template_id=key, template_version=1))
+            else:
+                data.update(template_id=key, version=original.template_version)
+                require_change(con.execute("""UPDATE goal_templates SET name=:name,area=:area,goal=:goal,
+                    indicator=:indicator,intervention=:intervention,evaluation=:evaluation,direction=:direction,
+                    template_version=template_version+1 WHERE template_id=:template_id AND template_version=:version""",
+                                           data))
+            row = con.execute('SELECT * FROM goal_templates WHERE template_id=?', (key,)).fetchone()
+            return GoalTemplate.model_validate(dict(row))
+
+    def delete(self, template: GoalTemplate):
+        with self._session(write=True) as con:
+            require_change(con.execute('DELETE FROM goal_templates WHERE template_id=? AND template_version=?',
+                                       (template.template_id, template.template_version)))
+
+
+class CaseTemplateRepository(_PersonalTemplates):
+    """개인 서식은 빈 정의만 보관한다. 작성한 문서와 외래 키를 공유하지 않는다."""
 
     def list(self) -> list[CaseTemplate]:
         with self._session() as con:

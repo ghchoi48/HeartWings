@@ -1,4 +1,4 @@
-"""소스 또는 frozen 실행 파일의 XLSB 또는 임시 합성 DB와 고지를 검증한다."""
+"""소스 또는 frozen 실행 파일의 XLSB, 임시 합성 DB, 관계도 및 고지를 검증한다."""
 import argparse
 import hashlib
 from importlib.metadata import version
@@ -93,9 +93,42 @@ def verify_keyslots() -> dict:
                 tzdata=tzdata.__version__, cryptography=cryptography.__version__, openssl=backend.openssl_version_text())
 
 
+def verify_relationship_maps() -> dict:
+    """사용자 DB를 열지 않고 번들 파일, 두 표시 모델과 한글 PDF를 검사한다."""
+    import pypdfium2 as pdfium
+
+    from maeumnarae.core.paths import PROJECT_ROOT, RESOURCE_ROOT
+    from maeumnarae.core.relationship_maps import CENTER, Ecomap, FamilyLink, Genogram, Member, Resource, ResourceLink
+    from maeumnarae.services.reports.case_pdf import build_case_pdf
+    from maeumnarae.services.reports.case_print_models import CasePrintRequest, CaseSnapshot, Document
+    from maeumnarae.views.journals.case_management.relationship_x6 import X6_PATH, graph_data
+
+    script = RESOURCE_ROOT / X6_PATH / 'x6.min.js'
+    component = PROJECT_ROOT / 'maeumnarae/views/journals/case_management/relationship_x6.js'
+    notice = next(n for n in third_party_notices()['libraries'] if n['name'] == 'AntV X6')
+    if X6_PATH != 'x6-' + notice['version'] or not notice['text'] or not component.stat().st_size:
+        raise ValueError('관계도 구성 요소 또는 라이선스 고지를 확인하세요.')
+    family = Genogram(nodes=[Member(id='a', name='합성가족'), Member(id='b')],
+                      links=[FamilyLink(start='a', end='b', kind='parent')])
+    network = Ecomap(nodes=[Resource(id='r', category='school', name='합성기관')],
+                     links=[ResourceLink(start=CENTER, end='r', kind='both', direction='both')])
+    for data in (family, network):
+        view = graph_data(data)
+        if len(view['nodes']) != 2 or not view['edges'][0]['strokes']:
+            raise ValueError('관계도 변환을 확인하세요.')
+        doc = Document(data.kind, (), relationship_map=data)
+        content = build_case_pdf(CaseSnapshot(CasePrintRequest(target=data.kind), (doc,), '', ()))
+        with pdfium.PdfDocument(content) as pdf:
+            page = pdf[0]
+            if data.nodes[0].name not in page.get_textpage().get_text_bounded():
+                raise ValueError('관계도 한글 출력을 확인하세요.')
+    return dict(status='passed', frozen=bool(getattr(sys, 'frozen', False)), x6=notice['version'],
+                sha256=hashlib.sha256(script.read_bytes()).hexdigest())
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--verify-distribution', type=Path, required=True, metavar='XLSB')
+    parser.add_argument('--verify-distribution', type=Path, required=True, metavar='XLSB|keyslots|relationship-maps')
     parser.add_argument('--verification-report', type=Path, required=True)
     parser.add_argument('--school-year', type=int, default=2026)
     parser.add_argument('--period-times', default='{"1":"09:00"}', help='교시별 시작 시간 JSON')
@@ -103,6 +136,8 @@ def main() -> int:
     try:
         if str(args.verify_distribution) == 'keyslots':
             result = verify_keyslots()
+        elif str(args.verify_distribution) == 'relationship-maps':
+            result = verify_relationship_maps()
         else:
             result = verify(args.verify_distribution, args.school_year, json.loads(args.period_times))
         code = 0

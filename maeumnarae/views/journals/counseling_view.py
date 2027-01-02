@@ -21,7 +21,7 @@ from maeumnarae.views.journals.journal_card import journal_card
 from maeumnarae.views.journals.journal_list import JournalList
 
 from nicegui import run, ui
-from maeumnarae.views.shared.confirm_dialog import confirm_discard
+from maeumnarae.views.shared.confirm_dialog import confirm_discard, dialog_host
 from maeumnarae.views.journals.journal_draft import add_draft_action
 from maeumnarae.views.shared.rich_text_editor import rich_text_editor
 from maeumnarae.views.journals.journal_selection import JournalSelection
@@ -236,7 +236,7 @@ class CounselingView:
                     self.editor_footer = ui.column().classes('journal-footer w-full gap-2')
                     self.clear_editor()
 
-    async def select_student(self, student_id: int | None) -> None:
+    async def select_student(self, student_id: int | None, *, preferred_case=None) -> None:
         """상담 대상의 최신 프로필을 읽고 다른 학생의 이전 일지를 즉시 숨긴다."""
         if not await self.confirm_editor_discard():
             return
@@ -279,7 +279,7 @@ class CounselingView:
         self.selected = student
         self.student_heading.text = f'{student.name} · {student.enrollment_label}'
         self.add_case.enable()
-        await self.load_cases()
+        await self.load_cases(preferred_id=preferred_case)
 
     async def after_case_deleted(self):
         self.clear_editor()
@@ -446,7 +446,7 @@ class CounselingView:
     async def open_followups(self):
         await self.open_case_tool(FollowupDialog)
 
-    async def open_case_tool(self, tool):
+    async def open_case_tool(self, tool, *, add_goal=False, goal_id=None):
         case = self.selected_case
         if not case or self.report_open or self.editor_saving or not self.selected or case.student_id != self.selected.id:
             return
@@ -459,20 +459,28 @@ class CounselingView:
 
         def active():
             return (self.report_request == request and not client.is_deleted and not database.is_locked
-                    and generation == database.session_generation and self.selected_case == case)
+                    and generation == database.session_generation and self.selected_case == case
+                    and self.selected is not None and self.selected.id == case.student_id)
 
         followups_changed = False
         try:
-            with client.content:
+            with dialog_host(client.content):
                 screen = self.report_dialog = tool(database, case, active)
-            await screen.load()
-            if active() and await screen.dialog and active():
-                if tool is FollowupDialog:
-                    followups_changed = True
+                if add_goal:
+                    screen.add_only = True
+                    await screen.edit()
+                elif tool is GoalDialog and goal_id is not None:
+                    await screen.load(selected=goal_id)
                 else:
-                    panel = self.journal_goals
-                    if panel and (panel.loaded or panel.loading):
-                        await panel.refresh_choices()
+                    await screen.load()
+                result = await screen.dialog if active() else None
+                if result and active():
+                    if tool is FollowupDialog:
+                        followups_changed = True
+                    else:
+                        panel = self.journal_goals
+                        if panel and (panel.loaded or panel.loading):
+                            await panel.reload(added_id=result if add_goal else None)
         finally:
             self.report_open = False
             if self.report_dialog and not self.report_dialog.dialog.is_deleted:
@@ -681,6 +689,7 @@ class CounselingView:
                     field.enable()
 
         save_button.on_click(save)
+        await goals.reload()
 
     async def open_record(self, entry_id: int) -> None:
         """캘린더에서 전달받은 일지의 학생을 선택하고 기존 편집기를 연다."""
@@ -769,6 +778,8 @@ class CounselingView:
                 fields['counseling_target'].on_value_change(update_areas)
             for warning in field_warnings:
                 ui.label(warning).classes('text-sm text-amber-700')
+            continuation = ui.column().classes('w-full min-w-0 gap-1')
+            continuation.set_visibility(False)
             with ui.grid(columns='minmax(0, 2fr) minmax(0, 1fr)').classes('w-full items-stretch gap-4'):
                 with ui.column().classes('w-full min-w-0 gap-3'):
                     ui.label('상담 내용').classes('min-h-[32px] flex items-center font-semibold')
@@ -785,7 +796,18 @@ class CounselingView:
                         placeholder='비밀 메모를 입력하세요.',
                     ).classes('w-full grow app-primary-soft').props("""min-height=142px :toolbar='[["bold", "italic", "underline", "strike"], ["unordered", "ordered"], ["indent", "outdent"], ["link"], ["left", "center", "right"], ["undo", "redo"]]'""")
             fields['follow_up'] = ui.textarea('후속 조치', value=initial['follow_up']).props('outlined rows=2 maxlength=20000').classes('w-full')
-            self.journal_goals = JournalGoals(self.counseling.database, self.selected_case, entry)
+            case = self.selected_case
+            request = self.editor_request
+
+            def current():
+                selected = self.selected_case
+                return (request == self.editor_request and selected is not None and self.selected is not None
+                        and self.selected.id == case.student_id == selected.student_id
+                        and selected.id == case.id and selected.created_at == case.created_at)
+
+            self.journal_goals = JournalGoals(self.counseling.database, case, entry, fields, continuation,
+                                              current=current,
+                                              register=partial(self.open_case_tool, GoalDialog, add_goal=True))
             with ui.row().classes('w-full items-center gap-2'):
                 files = attachment_button(self.counseling.database, 'counseling', entry.id if entry else None)
                 add_draft_action(fields['content_markdown'], '개인상담', files)
@@ -793,7 +815,7 @@ class CounselingView:
                     self.transcripts.journal_buttons('개인상담', files)
 
         async def cancel():
-            if await self.confirm_editor_discard():
+            if current() and await self.confirm_editor_discard() and current():
                 self.clear_editor()
 
         with self.editor_footer:

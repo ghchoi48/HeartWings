@@ -3,7 +3,7 @@
 from typing import Annotated, Literal
 from uuid import uuid4
 
-from pydantic import ConfigDict, Field, model_validator
+from pydantic import ConfigDict, Field, model_serializer, model_validator
 
 from maeumnarae.core.models import InputModel
 from maeumnarae.core.report_forms import Identifier, MAX_JSON_BYTES, Positive, Text, VersionOne
@@ -11,12 +11,16 @@ from maeumnarae.core.report_forms import Identifier, MAX_JSON_BYTES, Positive, T
 TITLES = {'genogram': '가계도', 'ecomap': '생태도'}
 CENTER = 'center'
 CENTERS = {'client': '내담자', 'family': '가족'}
-RESOURCES = dict(school='학교', friend='친구', family='가족', community='지역사회', medical='의료기관',
-                 counseling='상담기관', other='기타')
-KINSHIP = dict(unknown='미상', parent='부모 → 자녀', married='혼인', divorced='이혼', separated='별거',
-               sibling='형제자매', other='기타')
-QUALITY = dict(unknown='미상', close='친밀', conflict='갈등', distant='소원', support='지지')
-TIES = dict(unknown='미상', support='지지', conflict='갈등', both='지지와 갈등')
+RESOURCES = dict(family='가족', school='학교', friend='친구', teacher='교사', community='지역사회',
+                 medical='의료기관', counseling='상담기관', welfare='복지기관', leisure='여가 및 취미',
+                 online='온라인 관계망', other='기타')
+KINSHIP = dict(none='구조 관계 없음', parent='부모 → 자녀', married='혼인', divorced='이혼', separated='별거',
+               sibling='형제자매', remarried='재혼', adopted='양부모 → 입양 자녀', other='기타', unknown='미상')
+QUALITY = dict(none='정서 관계 없음', normal='일반', close='친밀', fused='밀착', distant='소원', conflict='갈등',
+               cutoff='정서적 단절', fused_conflict='밀착과 갈등', support='지지', unknown='미상')
+PARENT_KINDS = {'parent', 'adopted'}
+PARTNER_KINDS = {'married', 'remarried', 'divorced', 'separated'}
+TIES = dict(normal='일반', support='지지', conflict='갈등', both='지지와 갈등', unknown='미상')
 STRENGTH = dict(unknown='미상', weak='약함', medium='보통', strong='강함')
 DIRECTION = dict(unknown='미상', forward='시작 → 끝', reverse='시작 ← 끝', both='양방향')
 SYMBOLS = dict(unknown='미지정', male='남성', female='여성')
@@ -44,11 +48,23 @@ class Vertex(Item):
 
 
 class Member(Vertex):
+    age: int | None = Field(default=None, strict=True, ge=0, le=150)
+    birth_order: int | None = Field(default=None, strict=True, ge=1, le=100)
     symbol: Literal['unknown', 'male', 'female'] = 'unknown'
     life: Literal['unknown', 'alive', 'deceased'] = 'unknown'
     relationship: Text = ''
     cohabitation: Text = ''
     characteristics: Text = ''
+
+    @model_serializer(mode='wrap')
+    def omit_missing_numbers(self, serialize):
+        # 확장 필드가 없을 때 기존 형식과 1 MiB 경계의 원본 크기를 유지한다.
+        data = serialize(self)
+        if self.age is None:
+            data.pop('age', None)
+        if self.birth_order is None:
+            data.pop('birth_order', None)
+        return data
 
     @model_validator(mode='before')
     @classmethod
@@ -60,7 +76,16 @@ class Member(Vertex):
 
 
 class Resource(Vertex):
-    category: Literal['school', 'friend', 'family', 'community', 'medical', 'counseling', 'other']
+    category: Literal['school', 'friend', 'family', 'teacher', 'community', 'medical', 'counseling',
+                      'welfare', 'leisure', 'online', 'other']
+    characteristics: Text = ''
+
+    @model_serializer(mode='wrap')
+    def omit_empty_characteristics(self, serialize):
+        data = serialize(self)
+        if not self.characteristics:
+            data.pop('characteristics', None)
+        return data
 
 
 class Link(Item):
@@ -71,12 +96,20 @@ class Link(Item):
 
 
 class FamilyLink(Link):
-    kind: Literal['unknown', 'parent', 'married', 'divorced', 'separated', 'sibling', 'other'] = 'unknown'
-    quality: Literal['unknown', 'close', 'conflict', 'distant', 'support'] = 'unknown'
+    kind: Literal['none', 'unknown', 'parent', 'married', 'divorced', 'separated', 'sibling',
+                  'remarried', 'adopted', 'other'] = 'unknown'
+    quality: Literal['none', 'unknown', 'normal', 'close', 'fused', 'conflict', 'distant',
+                     'cutoff', 'fused_conflict', 'support'] = 'unknown'
+
+    @model_validator(mode='after')
+    def check_layers(self):
+        if self.kind == self.quality == 'none':
+            raise ValueError('가족 구조 또는 정서 관계를 선택하세요.')
+        return self
 
 
 class ResourceLink(Link):
-    kind: Literal['unknown', 'support', 'conflict', 'both'] = 'unknown'
+    kind: Literal['unknown', 'normal', 'support', 'conflict', 'both'] = 'unknown'
     strength: Literal['unknown', 'weak', 'medium', 'strong'] = 'unknown'
     direction: Literal['unknown', 'forward', 'reverse', 'both'] = 'unknown'
 
@@ -107,7 +140,7 @@ class _MapData(InputModel):
             if pair in pairs:
                 raise ValueError('이미 연결된 두 대상입니다. 기존 연결을 수정하세요.')
             pairs.add(pair)
-            if link.kind == 'parent':
+            if link.kind in PARENT_KINDS:
                 parents[link.end].append(link.start)
         # 부모 관계만 방향을 갖는 비순환 그래프다. 지지 관계의 순환은 허용한다.
         visited, path = set(), set()
@@ -137,6 +170,27 @@ class Genogram(_MapData):
     nodes: tuple[Member, ...] = Field(default=(), max_length=100)
     links: tuple[FamilyLink, ...] = Field(default=(), max_length=400)
     client: Identifier | None = None
+    households: tuple[tuple[Identifier, ...], ...] = Field(default=(), max_length=100)
+
+    @model_validator(mode='after')
+    def check_households(self):
+        keys = {n.id for n in self.nodes}
+        seen = set()
+        for members in self.households:
+            group = frozenset(members)
+            if len(group) < 2 or len(group) != len(members) or not group <= keys:
+                raise ValueError('동거 집단에 서로 다른 구성원을 두 명 이상 선택하세요.')
+            if group in seen:
+                raise ValueError('이미 같은 동거 집단이 있습니다.')
+            seen.add(group)
+        return self
+
+    @model_serializer(mode='wrap')
+    def omit_missing_households(self, serialize):
+        data = serialize(self)
+        if not self.households:
+            data.pop('households', None)
+        return data
 
 
 class Ecomap(_MapData):

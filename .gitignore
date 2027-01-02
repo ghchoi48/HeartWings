@@ -22,6 +22,9 @@
 !/docs/case-management/
 /docs/case-management/*
 !/docs/case-management/*.md
+!/docs/development/
+/docs/development/*
+!/docs/development/counseling-goals-ux.md
 !/docs/google-calendar-sync/
 /docs/google-calendar-sync/*
 !/docs/google-calendar-sync/*.md
@@ -76,9 +79,12 @@
 !/tests/test_followups.py
 !/tests/test_report_history.py
 !/tests/test_case_templates.py
+!/tests/test_goal_templates.py
 !/tests/test_case_pdf.py
 !/tests/test_formulation_diagram.py
 !/tests/test_relationship_maps.py
+!/tests/test_relationship_layout.py
+!/tests/test_relationship_x6.py
 !/tests/test_report_ai.py
 !/tests/test_case_integration.py
 !/tests/test_global_search.py

@@ -35,7 +35,7 @@ from maeumnarae.services.case_management.templates import BlankTemplate, export_
 from maeumnarae.services.data_management import backup_files, independent_backup
 from maeumnarae.services.reports.case_pdf import build_case_pdf
 from maeumnarae.services.reports.case_print_models import CasePrintRequest
-from maeumnarae.views.journals.case_management.goal_dialog import chart_options
+from maeumnarae.views.journals.case_management.goal_progress import chart_options
 from maeumnarae.views.journals.case_management.report_dialog import open_document
 from maeumnarae.views.journals.case_progress import transition
 from tests.test_case_management import DatabaseTest, PASSWORD, seed, snapshot
@@ -100,7 +100,8 @@ class CaseIntegrationTests(DatabaseTest):
             data.save_review(GoalReviewInput(goal_id=goal.id, counseling_id=entry.id, score=score,
                                             evaluator='client', reviewed_on=start.date()))
         history = data.goal_history(goal.id)
-        self.assertEqual(chart_options(history.series()[0])['series'][0]['data'], [0, 3, 7])
+        series, = chart_options(history.series()[0])['series']
+        self.assertEqual([d['value'] for d in series['data']], [0, 3, 7])
         self.assertEqual([ai.preview(r).text for r in ai.candidates('journal')],
                          [f'공개회기표식{n}' for n in (2, 1, 0)])
         second = refs.save(CaseReportInput.from_form(form.updated(dict(current='개념화수정표식'))), revision=1)

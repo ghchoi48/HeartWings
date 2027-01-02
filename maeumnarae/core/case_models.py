@@ -2,7 +2,7 @@
 
 import json
 from datetime import date, datetime
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 
 from pydantic import ConfigDict, Field, StrictBool, StrictInt, TypeAdapter, model_validator
 
@@ -270,6 +270,30 @@ class CaseTemplate(CaseTemplateInput, AuthoredRecord):
 
 GoalText = Annotated[str, Field(max_length=2000)]
 ScaleLimit = Annotated[StrictInt, Field(ge=-(2**31), le=2**31 - 1)]
+GoalArea = Literal['교우관계', '의사소통', '정서조절', '불안과 긴장', '학교 적응', '자기이해', '학습 동기', '갈등 해결', '도움 요청', '기타']
+GOAL_AREAS = get_args(GoalArea)
+
+
+class GoalTemplateInput(InputModel):
+    """개인 서식의 허용 항목만 정의한다. 목표나 사례의 원본 모델은 받지 않는다."""
+    name: str = Field(min_length=1, max_length=100)
+    area: GoalArea
+    goal: str = Field(min_length=1, max_length=2000)
+    indicator: GoalText = ''
+    intervention: GoalText = ''
+    evaluation: Literal['narrative', 'ten', 'custom', 'binary', 'frequency'] = 'narrative'
+    direction: Literal['higher', 'lower'] | None = None
+
+    @model_validator(mode='after')
+    def check_direction(self):
+        if self.evaluation in ('narrative', 'binary') and self.direction is not None:
+            raise ValueError('수치로 평가할 때만 개선 방향을 설정하세요.')
+        return self
+
+
+class GoalTemplate(GoalTemplateInput):
+    template_id: str = Field(pattern=r'^[a-f0-9]{32}$')
+    template_version: Positive
 
 
 class GoalCriteria(InputModel):
@@ -321,6 +345,34 @@ class CaseGoalInput(GoalCriteria):
 
 class CaseGoal(CaseGoalInput, CaseStamp):
     id: Positive
+
+
+class GoalChange(InputModel):
+    id: Positive
+    case_id: Positive
+    goal_id: Positive
+    related_goal_id: Positive | None
+    action: Literal['edit', 'successor', 'subgoal']
+    changed_at: datetime
+    reason: str = Field(max_length=500)
+    before: CaseGoalInput
+    after: CaseGoalInput
+
+    @property
+    def changed_fields(self):
+        return tuple(key for key in CaseGoalInput.model_fields
+                     if getattr(self.before, key) != getattr(self.after, key))
+
+    @model_validator(mode='after')
+    def check_change(self):
+        if self.changed_at.utcoffset() is None:
+            raise ValueError('변경 시각의 시간대를 확인하세요.')
+        if self.action == 'edit':
+            if self.related_goal_id is not None or not self.changed_fields:
+                raise ValueError('수정된 목표 내용을 확인하세요.')
+        elif self.related_goal_id is None or self.related_goal_id <= self.goal_id:
+            raise ValueError('새로 만든 목표에만 연결할 수 있습니다.')
+        return self
 
 
 class GoalReviewInput(InputModel):
@@ -413,13 +465,20 @@ _RECORDS = {
     'case_consultations': CaseConsultation,
     'case_states': CaseState, 'case_reports': CaseReport, 'case_report_versions': CaseReport,
     'case_report_drafts': ReportDraft, 'case_templates': CaseTemplate, 'case_goals': CaseGoal,
-    'case_goal_reviews': GoalReview, 'case_followups': Followup, 'case_evidence': CaseEvidence,
+    'case_goal_reviews': GoalReview, 'case_goal_changes': GoalChange,
+    'case_followups': Followup, 'case_evidence': CaseEvidence,
 }
 
 
 def case_record(table, row):
     """저장소 조회 및 복원용. 현재 자유서식의 본문은 호출자가 기존 열에서 읽는다."""
     data = dict(row)
+    if table == 'case_goal_changes':
+        before = decode_json(data.pop('before_json'))
+        changes = decode_json(data.pop('changes_json'))
+        if not isinstance(before, dict) or before.keys() != CaseGoalInput.model_fields.keys() or not isinstance(changes, dict):
+            raise ValueError('목표 변경 이력의 항목을 확인하세요.')
+        data.update(before=before, after={**before, **changes})
     if 'review_json' in data:
         review = data.pop('review_json')
         if review is not None:

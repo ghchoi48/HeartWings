@@ -1,6 +1,7 @@
 """STEP 13-B · 합성 자료로 두 도식의 편집·소유·복원 및 실제 PDF 출력을 검사한다."""
 
 import asyncio
+import json
 from contextlib import closing, nullcontext
 from types import SimpleNamespace
 from unittest import TestCase
@@ -26,11 +27,12 @@ from maeumnarae.repositories.reports.case_print_repo import CasePrintRepository
 from maeumnarae.repositories.search_repo import SearchRepository
 from maeumnarae.repositories.shared.deletion_repo import DeletionRepository
 from maeumnarae.services.case_management.intake import INTAKE
-from maeumnarae.services.case_management.relationship_maps import PORTS, MapEditor, positions, scene
+from maeumnarae.services.case_management.relationship_maps import PORTS, MapEditor, positions
 from maeumnarae.services.data_management import backup_files, independent_backup
 from maeumnarae.services.reports.case_pdf import build_case_pdf
 from maeumnarae.services.reports.case_print_models import CasePrintRequest
-from maeumnarae.views.journals.case_management.relationship_canvas import svg
+from maeumnarae.views.journals.case_management.relationship_x6 import graph_data
+from maeumnarae.services.reports.relationship_maps import Overview
 from maeumnarae.views.journals.case_management.relationship_dialog import RelationshipDialog
 from maeumnarae.views.students.student_view import StudentView
 from tests.test_case_management import DatabaseTest, LEGACY_TABLES, PASSWORD, seed, snapshot
@@ -78,7 +80,7 @@ class MapTests(TestCase):
             edit = MapEditor(data)
             edit.put(new)
             self.assertEqual(positions(edit.data), {start: (0, 0), 'next': new.position})
-            self.assertEqual(svg(edit.data).count('class="port"'), 8)
+            self.assertEqual(len(graph_data(edit.data)['nodes']), 2)
             edit.undo()
             self.assertEqual(edit.data, data)
             edit.redo()
@@ -87,16 +89,14 @@ class MapTests(TestCase):
                     edge = link(start=start, end='next', start_side=first, end_side=last)
                     updated = edit.data.updated(links=[edge])
                     restored = type(data).model_validate_json(updated.model_dump_json())
-                    for interactive in (False, True):
-                        points, wires, width, height = scene(restored, interactive=interactive)
-                        x, y = points[start]
-                        u, v = points['next']
-                        path = wires[0].path
-                        self.assertEqual(path[0], (x+dx, y+dy))
-                        self.assertEqual(path[-1], (u+du, v+dv))
-                        self.assertTrue(all(0 <= a <= width and 0 <= b <= height for a, b in path))
-                        if interactive:
-                            self.assertEqual((u-width/2, v-height/2), new.position)
+                    path = graph_data(restored)['edges'][0]['path']
+                    self.assertEqual(path[0], dict(x=dx, y=dy))
+                    self.assertEqual(path[-1], dict(x=360+du, y=-140+dv))
+                    pdf = Overview(restored, str)
+                    self.assertEqual(pdf.edges[0]['path'], path)
+                    for pt in path:
+                        self.assertTrue(0 <= (pt['x']-pdf.left)*pdf.scale <= pdf.width)
+                        self.assertTrue(0 <= (pt['y']-pdf.top)*pdf.scale <= pdf.height)
 
     def test_legacy_generation_does_not_affect_layout_or_output(self):
         original = family()
@@ -106,7 +106,7 @@ class MapTests(TestCase):
         data = Genogram.model_validate(old)
         self.assertEqual(data, original)
         self.assertNotIn('generation', data.model_dump_json())
-        self.assertNotIn('세대', svg(data))
+        self.assertNotIn('세대', str(graph_data(data)))
         self.assertEqual(positions(data)['c'], (10, 300))
 
     def test_invalid_pair_direction_cycle_and_unsupported_input(self):
@@ -150,15 +150,13 @@ class MapTests(TestCase):
     def test_same_row_link_avoids_unrelated_person_and_center_stays_fixed(self):
         graph = Genogram(nodes=[Member(id=k) for k in 'abc'], links=[
             FamilyLink(start='a', end='c', kind='married')])
-        points, wires, width, height = scene(graph)
-        self.assertGreater(len(wires[0].path), 2)
-        x, y = wires[0].caption
-        self.assertTrue(0 < x < width and 0 < y < height)
-        self.assertLess(y, points['b'][1] - 48)
+        path = graph_data(graph)['edges'][0]['path']
+        self.assertGreater(len(path), 2)
+        self.assertLess(path[1]['y'], positions(graph)['b'][1] - 48)
         edit = MapEditor(eco())
         edit.move('school', 600, 10)
-        points, _, width, height = scene(edit.data)
-        self.assertEqual(points[CENTER], (width/2, height/2))
+        center = graph_data(edit.data)['nodes'][0]
+        self.assertEqual((center['x'], center['y'], center['fixed']), (0, 0, True))
 
     def test_position_only_layout_symbol_escaping_and_directions(self):
         edit = MapEditor(family())
@@ -168,22 +166,26 @@ class MapTests(TestCase):
         edit.arrange()
         points = positions(edit.data)
         self.assertEqual(points['a'][1], points['b'][1])
-        self.assertEqual(points['a'][1], points['c'][1])
+        self.assertLess(points['a'][1], points['c'][1])
         self.assertEqual(edit.data.links, old.links)
         with self.assertRaises(ValueError):
             edit.move('a', points['b'][0] - points['a'][0], 0)
-        edit.put(Member(name='<svg/onload=bad>', memo='메모표식'))
-        raw = svg(edit.data)
-        self.assertIn('&lt;svg', raw)
-        self.assertNotIn('<svg/onload', raw)
-        self.assertNotIn('메모표식', raw)
-        points, wires, width, height = scene(eco())
-        self.assertEqual(len(set(points.values())), len(RESOURCES) + 1)
-        self.assertTrue(all(78 < x < width-78 and 48 < y < height-48 for x,y in points.values()))
-        self.assertEqual((wires[0].forward, wires[0].reverse), (True, True))
-        self.assertEqual((wires[1].forward, wires[1].reverse), (False, True))
-        self.assertGreater(wires[0].width, wires[1].width)
-        self.assertTrue(wires[1].dashed)
+        edit.put(Member(name='<svg/>', memo='메모표식'))
+        view = graph_data(edit.data)
+        self.assertIn('<svg/>', view['nodes'][-1]['label'])
+        self.assertNotIn('메모표식', str(view))
+        data = eco()
+        self.assertEqual(len(set(positions(data).values())), len(RESOURCES) + 1)
+        pdf = Overview(data, str)
+        self.assertEqual(pdf.edges, graph_data(data)['edges'])
+        for x, y in pdf.points.values():
+            self.assertTrue(78 < x-pdf.left < pdf.width/pdf.scale-78)
+            self.assertTrue(48 < y-pdf.top < pdf.height/pdf.scale-48)
+        first, second = (e['strokes'] for e in pdf.edges)
+        self.assertEqual(sum(bool(s.get('filled')) for s in first), 2)
+        self.assertEqual(sum(bool(s.get('filled')) for s in second), 1)
+        self.assertGreater(first[0]['width'], second[0]['width'])
+        self.assertGreater(len(second[0]['points']), 2)
 
 
 class DiagramStoreTests(DatabaseTest):
@@ -236,6 +238,37 @@ class DiagramStoreTests(DatabaseTest):
             repo.get('genogram')
         self.assertFalse(snapshot(self.db, ['student_genograms'])['student_genograms'])
 
+    def test_v1_json_open_without_write_then_edit_and_reopen(self):
+        # 현재 모델의 직렬화기를 거치지 않은 X6 이전 원본.
+        family_v1 = dict(version=1, kind='genogram', client='b', nodes=[
+            dict(id='a', name=' 합성가족 ', symbol='female', life='deceased', generation=-1,
+                 source=[3, 1], position=[-231, 20], memo='가족메모', characteristics='특성'),
+            dict(id='b', name='내담자', relationship='자녀', position=[110, 270])],
+            links=[dict(id='ab', start='a', end='b', kind='parent', quality='conflict',
+                        start_side='bottom', end_side='left')])
+        eco_v1 = dict(version=1, kind='ecomap', center='family', nodes=[
+            dict(id='r', name='합성기관', category='community', memo='자원메모', position=[275, -111])],
+            links=[dict(id='link', start='r', end=CENTER, kind='both', strength='weak',
+                        direction='reverse', start_side='left', end_side='right')])
+        other = DiagramRepository(self.db, self.other)
+        for table, raw, model in [('student_genograms', family_v1, Genogram), ('case_diagrams', eco_v1, Ecomap)]:
+            with self.subTest(kind=raw['kind']):
+                self.repo.save(model(), revision=0)
+                with self.db.session(write=True) as con:
+                    con.execute(f'UPDATE {table} SET data_json=?', (json.dumps(raw, ensure_ascii=False),))
+                before = snapshot(self.db, [table])
+                original = self.repo.get(raw['kind'])
+                editor = MapEditor(original.data)
+                view = graph_data(editor.data)
+                self.assertEqual(view['edges'][0]['id'], raw['links'][0]['id'])
+                self.assertEqual(snapshot(self.db, [table]), before)
+                first = editor.data.nodes[0]
+                editor.put(first.model_copy(update=dict(name='새 이름')))
+                saved = self.repo.save(editor.data, revision=original.revision)
+                raw['nodes'][0]['name'] = '새 이름'
+                self.assertEqual(self.repo.get(raw['kind']).data, model.model_validate(raw))
+                self.assertEqual(other.get(raw['kind']), saved if model is Genogram else None)
+
     def test_v14_genogram_moves_to_student(self):
         saved = self.repo.save(family(), revision=0)
         with self.db.session(write=True) as con:
@@ -278,13 +311,30 @@ class DiagramStoreTests(DatabaseTest):
             self.repo.get('genogram')
 
     def test_search_encrypted_reopen_and_partial_restore_scopes(self):
-        saved = self.repo.save(family(), revision=0)
-        self.repo.save(eco(), revision=0)
+        data = family()
+        a, b, child = data.nodes
+        adopted = data.links[1].model_copy(update=dict(kind='adopted', quality='fused_conflict'))
+        data = data.updated(nodes=(a, b, child.model_copy(update=dict(age=14, birth_order=1))), households=[['b', 'c']],
+                            links=(data.links[0], adopted, data.links[2]))
+        editor = MapEditor(data)
+        editor.arrange()
+        saved = self.repo.save(editor.data, revision=0)
+        self.assertEqual(saved.data, editor.data)
+        network = eco()
+        first, *rest = network.nodes
+        extra = ResourceLink(start='online', end='teacher', kind='normal', direction='forward')
+        network = network.updated(nodes=(first.model_copy(update={'characteristics': '자원특성표식'}), *rest),
+                                  links=(*network.links, extra))
+        editor = MapEditor(network)
+        editor.arrange()
+        network = editor.data
+        self.repo.save(network, revision=0)
         SearchRepository(self.db).rebuild()
         self.assertFalse(SearchRepository(self.db).search('메모표식'))
         self.db.lock()
         reopened = self.open(create=False)
         self.assertEqual(DiagramRepository(reopened, self.case).get('genogram'), saved)
+        self.assertEqual(DiagramRepository(reopened, self.case).get('ecomap').data, network)
         expected = snapshot(reopened, ['case_diagrams', 'student_genograms'])
         for kind in ('full', 'personal', 'counseling_school'):
             with self.subTest(kind=kind):
@@ -358,6 +408,27 @@ class DiagramStoreTests(DatabaseTest):
         rendered = self.prints.snapshot(CasePrintRequest(**options))
         self.assertNotIn('표식', repr(rendered.documents))
 
+    def test_vector_output_and_narrow_frame(self):
+        for data in (family(), eco()):
+            with self.subTest(kind=data.kind):
+                self.repo.save(data, revision=0)
+                overview = Overview(data, str)
+                width, height = overview.wrap(180, 600)
+                self.assertLessEqual(width, 180.001)
+                self.assertAlmostEqual(width/height, overview.logical_size[0]/overview.logical_size[1])
+                self.assertEqual(overview.wrap(180, 1), (width, height))
+                request = CasePrintRequest(target=data.kind)
+                with pdfium.PdfDocument(build_case_pdf(self.prints.snapshot(request))) as pdf:
+                    page = pdf[0]
+                    types = [obj.type for obj in page.get_objects()]
+                    self.assertIn(pdfium.raw.FPDF_PAGEOBJ_PATH, types)
+                    self.assertNotIn(pdfium.raw.FPDF_PAGEOBJ_IMAGE, types)
+                    self.assertEqual(page.render(grayscale=True).to_pil().mode, 'L')
+                    with closing(page.get_textpage()) as text:
+                        legend = text.get_text_bounded()
+                    self.assertIn('밀착과 갈등' if data.kind == 'genogram' else '지지와 갈등', legend)
+                    self.assertNotIn('보라 실선', legend)
+
     def test_long_label_and_manual_position_keep_full_printed_details(self):
         self.repo.save(Genogram(nodes=[Member(name='긴' * 3100 + '마지막', position=(-29000, 800)),
                                        Member(name='다른끝', position=(25000, 0))]), revision=0)
@@ -365,6 +436,43 @@ class DiagramStoreTests(DatabaseTest):
         self.assertIn('마지막', text)
         self.assertIn('다른끝', text)
         self.assertGreaterEqual(text.count('긴'), 3100)
+
+    def test_ecomap_details_masking_and_compound_relation_print(self):
+        resource = Resource(id='a', name='기관표식', category='welfare', characteristics='상세표식', memo='메모표식')
+        data = Ecomap(nodes=[resource], links=[ResourceLink(start='a', end=CENTER, kind='both',
+                                                           direction='both', strength='strong')])
+        self.repo.save(data, revision=0)
+        rendered = self.printed(target='ecomap')
+        masked = self.printed(target='ecomap', mask_personal=True)
+        for value in ['복지기관', '지지와 갈등', '양방향', '강함']:
+            self.assertIn(value, rendered)
+            self.assertIn(value, masked)
+        self.assertIn('상세표식', rendered)
+        self.assertNotIn('메모표식', rendered)
+        self.assertNotIn('표식', masked)
+        self.assertEqual(self.repo.get('ecomap').data, data)
+
+    def test_optional_family_age_and_private_household_print(self):
+        students = StudentRepository(self.db)
+        students.update_family(1, FamilyInput(family_members=[
+            FamilyMember(name='가족가', relationship='부', age=48, contact='비공개연락처'),
+            FamilyMember(name='가족나', relationship='모'), FamilyMember(name='아동', age=0)]))
+        members = self.repo.family_members()
+        self.assertEqual([m.age for m in members], [48, None, 0])
+        a, b, c = [n.id for n in members]
+        data = Genogram(nodes=members, client=c, households=[(a, c)], links=[
+            FamilyLink(start=a, end=b, kind='remarried', quality='close'),
+            FamilyLink(start=a, end=c, kind='adopted', quality='fused_conflict'),
+            FamilyLink(start=b, end=c, kind='parent', quality='cutoff')])
+        self.repo.save(data, revision=0)
+        text = self.printed(target='genogram')
+        for value in ['48세', '0세', '동거 1', '입양', '재혼', '밀착과 갈등', '단절']:
+            self.assertIn(value, text)
+        self.assertNotIn('비공개연락처', text)
+        masked = self.printed(target='genogram', mask_personal=True)
+        for value in ['48세', '0세', '동거 1', '가족가', '가족나', '아동']:
+            self.assertNotIn(value, masked)
+        self.assertEqual(self.repo.get('genogram').data, data)
 
     def test_student_profile_and_case_open_separate_maps(self):
         async def check():
@@ -413,6 +521,144 @@ class DiagramStoreTests(DatabaseTest):
                 client.delete()
         asyncio.run(check())
 
+    def test_x6_connect_reverse_and_retarget(self):
+        async def check():
+            client = Client(ui.page('/x6-link-edit'))
+            try:
+                with client.content, patch('nicegui.core.loop', asyncio.get_running_loop()), patch('nicegui.ui.timer'), \
+                        patch('nicegui.run.io_bound', immediate):
+                    for data, owner in [(family(), StudentRepository(self.db).get(1)), (eco(), self.case)]:
+                        screen = RelationshipDialog(self.db, owner, lambda: True)
+                        await screen.load()
+                        screen.editor.change(nodes=data.nodes)
+                        screen.refresh()
+                        graph = screen.graph
+                        a, b, c = [n.id for n in data.nodes[:3]]
+                        if isinstance(data, Ecomap):
+                            a = CENTER
+
+                        async def command(action, **fields):
+                            args = dict(frame=graph.props['diagram']['frame'], action=action, **fields)
+                            await graph._on_action(SimpleNamespace(args=args))
+
+                        def apply(start, end):
+                            with ui.column() as controls:
+                                submit = screen.form.call_args.args[1]()
+                            choices = [e for e in controls.descendants() if isinstance(e, ui.select)]
+                            choices[0].value, choices[1].value = start, end
+                            submit()
+                            screen.refresh()
+
+                        with patch.object(screen, 'form'):
+                            await command('connect', start=a, end=b, start_side='right', end_side='top')
+                            self.assertFalse(screen.editor.data.links)
+                            apply(a, b)
+                            edge, = screen.editor.data.links
+                            self.assertEqual((edge.start_side, edge.end_side), ('right', 'top'))
+                            await command('connect', start=b, end=a, start_side='bottom', end_side='left')
+                            self.assertEqual(screen.form.call_args.args[2], edge)
+                            apply(b, a)
+                            reversed_edge, = screen.editor.data.links
+                            self.assertEqual((reversed_edge.id, reversed_edge.start_side, reversed_edge.end_side),
+                                             (edge.id, 'top', 'right'))
+                            await command('edit', key=edge.id)
+                            apply(a, c)
+                            changed, = screen.editor.data.links
+                            self.assertEqual((changed.id, changed.start, changed.end), (edge.id, a, c))
+                            self.assertIsNone(changed.start_side)
+                            self.assertIsNone(changed.end_side)
+                            screen.history(False)
+                            self.assertEqual(screen.editor.data.links, (reversed_edge,))
+            finally:
+                client.delete()
+        asyncio.run(check())
+
+    def test_x6_round_trip_preserves_owners_fields_and_ports(self):
+        async def check():
+            client = Client(ui.page('/x6-round-trip'))
+            try:
+                with client.content, patch('nicegui.core.loop', asyncio.get_running_loop()), patch('nicegui.ui.timer'), \
+                        patch('nicegui.run.io_bound', immediate):
+                    for data, owner in [(family(), StudentRepository(self.db).get(1)), (eco(), self.case)]:
+                        first, *rest = data.nodes
+                        first = first.model_copy(update=dict(name='긴 표시 이름을 그대로 유지', source=(3, 2),
+                                                             memo='비공개', position=(-900, -900)))
+                        link, *links = data.links
+                        link = link.model_copy(update=dict(start_side='top', end_side='left'))
+                        original = data.updated(nodes=(first, *rest), links=(link, *links))
+                        self.repo.save(original, revision=0)
+                        screen = RelationshipDialog(self.db, owner, lambda: True)
+                        await screen.load()
+                        graph = screen.graph
+                        payload = graph.props['diagram']
+                        self.assertEqual([e['id'] for e in payload['edges']], [e.id for e in original.links])
+                        self.assertEqual(payload['edges'][0]['start_side'], 'top')
+                        self.assertEqual(payload['edges'][0]['end_side'], 'left')
+                        self.assertNotIn('비공개', str(payload))
+                        self.assertFalse(screen.dirty)
+                        graph._on_move(SimpleNamespace(args=dict(frame=payload['frame'], key=first.id, dx=-40, dy=20)))
+                        self.assertTrue(screen.dirty)
+                        self.assertEqual(len(screen.editor.past), 1)
+                        screen.history(False)
+                        self.assertEqual(screen.editor.data, original)
+                        self.assertFalse(screen.dirty)
+                        screen.history(True)
+                        screen.dialog.open()
+                        with patch.object(graph, 'settled', AsyncMock(return_value=False)):
+                            await screen.save()
+                            await screen.close()
+                            self.assertTrue(screen.live())
+                            self.assertEqual(self.repo.get(data.kind).revision, 1)
+                        with patch.object(graph, 'settled', AsyncMock(return_value=True)):
+                            await screen.save()
+                        expected = original.updated(nodes=(first.model_copy(update=dict(position=(-940, -880))), *rest))
+                        self.assertEqual(self.repo.get(data.kind).data.model_dump(), expected.model_dump())
+                        self.assertEqual(screen.editor.saved, expected)
+                        with patch('maeumnarae.views.journals.case_management.relationship_dialog.confirm_discard',
+                                   AsyncMock(return_value=True)):
+                            await graph._on_action(SimpleNamespace(args=dict(frame=graph.props['diagram']['frame'],
+                                                                            action='delete', keys=[first.id, link.id])))
+                        self.assertNotIn(first.id, positions(screen.editor.data))
+                        self.assertFalse(any(first.id in (e.start, e.end) for e in screen.editor.data.links))
+                        screen.history(False)
+                        self.assertEqual(screen.editor.data, expected)
+                        screen.dialog.close()
+            finally:
+                client.delete()
+        asyncio.run(check())
+
+    def test_switch_owner_while_loading(self):
+        async def check():
+            client = Client(ui.page('/map-switch'))
+            try:
+                with client.content, patch('nicegui.core.loop', asyncio.get_running_loop()), patch('nicegui.ui.timer'):
+                    students = StudentRepository(self.db)
+                    for original, other in [(students.get(1), students.get(2)), (self.case, self.other)]:
+                        active = original
+                        old = RelationshipDialog(self.db, original, lambda: active is original)
+                        new = RelationshipDialog(self.db, other, lambda: active is other)
+                        pending = asyncio.Future()
+
+                        async def read(method, kind):
+                            if method == old.repo.get:
+                                return await pending
+                            return method(kind)
+
+                        with patch('nicegui.run.io_bound', read):
+                            loading = asyncio.create_task(old.load())
+                            await asyncio.sleep(0)
+                            active = other
+                            await new.load()
+                            pending.set_result(SimpleNamespace(data=family() if old.student else eco(), revision=1))
+                            await loading
+                        self.assertIsNone(old.editor)
+                        self.assertIsNone(old.graph)
+                        self.assertFalse(new.editor.data.nodes)
+                        self.assertFalse(new.dirty)
+            finally:
+                client.delete()
+        asyncio.run(check())
+
     def test_screen_preserves_unsaved_changes_and_rejects_late_response(self):
         async def check():
             client = Client(ui.page('/case_map_test'))
@@ -422,12 +668,14 @@ class DiagramStoreTests(DatabaseTest):
                     screen = RelationshipDialog(self.db, StudentRepository(self.db).get(1), lambda: True)
                     await screen.load()
                     with patch.object(screen, 'node') as add:
-                        screen.interact(SimpleNamespace(args=dict(x=-230, y=140)))
+                        await screen.graph_action('add', dict(x=-230, y=140))
                         add.assert_called_once_with(position=(-220, 140))
-                        screen.interact(SimpleNamespace(args=dict(x=99999, y=0)))
+                        await screen.graph_action('add', dict(x=99999, y=0))
                         add.assert_called_once()
                     screen.editor.put(Member(id='a', name='상담자 입력'))
-                    screen.interact(SimpleNamespace(args=dict(key='a', dx=30, dy=20)))
+                    screen.refresh()
+                    frame = screen.graph.props['diagram']['frame']
+                    screen.graph._on_move(SimpleNamespace(args=dict(frame=frame, key='a', dx=30, dy=20)))
                     self.assertTrue(screen.dirty)
                     with patch.object(screen, 'discard', AsyncMock(return_value=False)):
                         await screen.close()
@@ -441,7 +689,9 @@ class DiagramStoreTests(DatabaseTest):
                     self.assertTrue(screen.ready())
                     screen.toggle_list()
                     self.assertTrue(screen.view.visible)
-                    self.assertIn('상담자 입력', screen.tree.content)
+                    self.assertIn('상담자 입력', screen.graph.props['diagram']['nodes'][0]['label'])
+                    self.assertFalse(hasattr(screen, 'legacy'))
+                    self.assertEqual(screen.graph.props['diagram']['nodes'][0]['symbol'], 'unknown')
                     self.assertFalse(screen.dirty)
                     screen.editor.put(Member(name='미저장'))
                     self.repo.save(family(), revision=1)
