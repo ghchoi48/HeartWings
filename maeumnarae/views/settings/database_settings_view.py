@@ -159,7 +159,7 @@ def build_database_settings(database: Database, on_roster_import=None, *,
                             ui.label('일지 PDF 서식, 위젯 메모·할 일·배치 등 위젯 데이터, NEIS 인증키, Google 캘린더 연결 및 저장된 일정, 사용자 캘린더와 그 일정이 삭제됩니다.').classes('text-sm text-red-700')
                             ui.label('학생·교사 명부와 상담 기록, 기존 일지의 작성자 이름은 유지됩니다. Google 원본 캘린더는 삭제하지 않습니다.').classes('text-sm text-slate-600')
                             ui.label('필요한 개인 데이터는 먼저 백업해 주세요. 기존 비밀번호와 복구 키는 유지됩니다.').classes('text-sm text-slate-600')
-                            new_counselor = ui.input('새 상담교사 이름').props('outlined maxlength=100 required').classes('w-full')
+                            new_counselor = ui.input('* 새 상담교사 이름').props('outlined maxlength=100 required').classes('w-full')
                             soft_confirm = ui.checkbox('위 항목을 삭제하고 새 상담교사 이름으로 변경하겠습니다.')
                             with ui.row().classes('w-full justify-end gap-2'):
                                 soft_cancel = ui.button('취소', on_click=lambda: soft_dialog.close() if not busy else None).props('flat')

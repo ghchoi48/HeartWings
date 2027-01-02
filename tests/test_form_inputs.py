@@ -6,7 +6,9 @@ from unittest import TestCase
 from nicegui import Client, ui
 
 from maeumnarae.views.shared.form_inputs import DateInput, password_input, period_days
+from maeumnarae.views.shared.school_picker import build_school_picker
 from maeumnarae.views.shared.time_inputs import storage_time, time_input
+from maeumnarae.views.students.enrollment_fields import bind_grade_state
 
 
 class FormInputTests(TestCase):
@@ -14,6 +16,27 @@ class FormInputTests(TestCase):
         client = Client(ui.page('/test-form-inputs'))
         self.addCleanup(client.delete)
         self.enterContext(client.content)
+
+    def test_enrollment_labels_follow_status_without_duplicate_markers(self):
+        status = ui.select(['재학', '졸업'], value='재학')
+        grade = ui.select([1, 2], label='학년')
+        classroom = ui.input('반')
+        refresh = bind_grade_state(status, grade, classroom)
+        for value, prefix in [('재학', '* '), ('졸업', ''), ('재학', '* ')]:
+            status.value = value
+            refresh()
+            for control, label in [(grade, '학년'), (classroom, '반')]:
+                self.assertEqual(control.label, prefix + label)
+                self.assertEqual(control.props['aria-required'], str(bool(prefix)).lower())
+
+    def test_school_name_marker_tracks_registration_and_school_level(self):
+        for required, prefix in [(True, '* '), (False, '')]:
+            level = ui.select(['중학교', 'Wee센터'], value='중학교')
+            fields = {'school_level': level}
+            build_school_picker(fields, lambda: '', required=required)
+            self.assertEqual(fields['school_name'].label, prefix + '학교명')
+            level.value = 'Wee센터'
+            self.assertEqual(fields['school_name'].label, prefix + '센터명')
 
     def test_single_date_picker_keeps_iso_in_change_events(self):
         events = []

@@ -95,7 +95,7 @@ async def connect(service, previous):
     with google_dialog('구글 계정 다시 연결' if previous else '구글 계정 연결') as dialog:
         ui.label('브라우저에서 구글 일정 조회와 변경을 허용해 주세요. 마음나래는 선택한 캘린더만 동기화합니다.')
         ui.label('오프라인 일정과 상담 기록은 전송하지 않습니다.').classes('text-sm')
-        label = ui.input('계정 별명', value=previous.label if previous else '', placeholder='예: 학교 업무').props(
+        label = ui.input('* 계정 별명', value=previous.label if previous else '', placeholder='예: 학교 업무').props(
             'outlined maxlength=80').classes('w-full')
         with ui.row().classes('w-full justify-end'):
             ui.button('취소', on_click=lambda: dialog.submit(None)).props('flat')

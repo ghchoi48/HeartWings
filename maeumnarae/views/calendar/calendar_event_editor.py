@@ -52,10 +52,10 @@ async def open_event_editor(repository, calendars, selected, on_change, entry=No
         with ui.context.client.content:
             with ui.dialog().props('persistent') as dialog, ui.card().classes('event-dialog w-full max-w-4xl p-6 max-h-[90vh] overflow-y-auto'):
                 heading = ui.label('일정 수정' if entry else '일정 추가').classes('text-xl font-bold')
-                target = ui.select(options, label='캘린더', value=entry.calendar_id if entry else default_calendar).props('outlined').classes('w-full')
+                target = ui.select(options, label='* 캘린더', value=entry.calendar_id if entry else default_calendar).props('outlined').classes('w-full')
                 if entry:
                     target.disable()
-                title = ui.input('일정 제목', value=entry.title if entry else '').props('outlined maxlength=200').classes('w-full')
+                title = ui.input('* 일정 제목', value=entry.title if entry else '').props('outlined maxlength=200').classes('w-full')
                 end_time = selected_end if initial_range else local + timedelta(minutes=entry.duration_minutes if entry else 60)
                 times = EventTimeFields(local, end_time, entry.all_day if entry else bool(initial_range and selected_all_day))
                 day, start, end, end_day = times.day, times.start, times.end, times.end_day

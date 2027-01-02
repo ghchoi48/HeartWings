@@ -167,6 +167,7 @@ class ScoreEditor:
                 up = row_button('arrow_upward', '위로 이동', lambda: self.move(point, -1))
                 down = row_button('arrow_downward', '아래로 이동', lambda: self.move(point, 1))
                 row_button('delete_outline', '점수 행 삭제', lambda: self.remove(point))
+        label.bind_label_from(score, 'value', lambda value: '* 회기 또는 날짜' if (value or '').strip() else '회기 또는 날짜')
         point = Point(line, row, label, score, up, down)
         self.points.append(point)
         label.on_value_change(self.edit_table)

@@ -309,22 +309,22 @@ class ReferencePanel:
         self.recent = [entry] + [prev for prev in self.recent if prev != entry][:4]
         message.text = '필요한 문구만 남겨 주세요. 원자료는 바뀌지 않습니다.'
         with self.region:
-            self.target = ui.select({}, label='삽입 대상').props('outlined dense').classes('w-full')
+            self.target = ui.select({}, label='* 삽입 대상').props('outlined dense').classes('w-full')
             self.target.on_value_change(self.choose)
             with ui.expansion('원문 보기', icon='article').classes('w-full'):
                 ui.label(original).classes('whitespace-pre-wrap break-all select-text max-h-64 overflow-auto')
             if self.hypotheses and item.source in ('journal', 'test', 'intake'):
                 with ui.expansion('가설에 근거만 연결', icon='add_link').classes('w-full') as self.link_box:
-                    self.link_target = ui.select({}, label='가설 선택').props('outlined dense').classes('w-full')
-                    self.role = ui.select(EVIDENCE_ROLES, label='기록의 관계', value='related').props(
+                    self.link_target = ui.select({}, label='* 가설 선택').props('outlined dense').classes('w-full')
+                    self.role = ui.select(EVIDENCE_ROLES, label='* 기록의 관계', value='related').props(
                         'outlined dense').classes('w-full')
                     self.link_button = ui.button('근거 연결', icon='add_link',
                                                  on_click=lambda: self.attach(ticket, snapshot, message))
                     ui.label('아래 문구는 복사하지 않고 원본 위치를 연결합니다.').classes('text-sm')
                     ui.separator()
-            excerpt = ui.textarea('삽입할 문구', value=original).props('outlined rows=5').classes('w-full')
+            excerpt = ui.textarea('* 삽입할 문구', value=original).props('outlined rows=5').classes('w-full')
             self.method = ui.select({'append': '항목 끝에 추가', 'cursor': '커서 위치에 삽입', 'replace': '선택한 문장 교체'},
-                                    value='append', label='삽입 방법').props('outlined dense').classes('w-full')
+                                    value='append', label='* 삽입 방법').props('outlined dense').classes('w-full')
             self.add = ui.button('본문에 삽입', icon='add', on_click=lambda: self.insert(
                 ticket, snapshot.item, original, excerpt, message, snapshot=snapshot, action=self.method.value))
             self.feedback = ui.label().classes('text-sm empty:hidden').props('role=status')

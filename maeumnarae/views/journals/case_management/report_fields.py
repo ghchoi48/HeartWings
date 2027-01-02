@@ -260,7 +260,7 @@ def field_control(field, value, *, closing=False):
 
 
 def field_heading(field, guide: Guide | None, expandable, *, markable=False):
-    title = field.label + (' (필수)' if field.required else '')
+    title = f'* {field.label}' if field.required else field.label
     if guide is None and not expandable and not markable:
         ui.label(title).classes('font-medium')
         return

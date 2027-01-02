@@ -29,7 +29,7 @@ class GoalFields:
     def __init__(self, goal, candidate):
         self.goal = goal
         self.fields = f = {}
-        f['goal'] = field(ui.input('목표명 (필수)', value=goal.goal if goal else '')).props('maxlength=2000')
+        f['goal'] = field(ui.input('* 목표명', value=goal.goal if goal else '')).props('maxlength=2000')
         if candidate:
             with ui.expansion('사례개념화의 목표·계획 참고', icon='description').classes('w-full'):
                 ui.label(candidate).classes('whitespace-pre-wrap break-all')
@@ -41,14 +41,14 @@ class GoalFields:
             for key in ('set_on', 'review_on'):
                 day = getattr(goal, key, today_kst() if key == 'set_on' else None)
                 f[key] = field(DateInput(GOAL_FIELDS[key], value=day.isoformat() if day else None)).props('clearable')
-            f['status'] = field(ui.select(STATUSES, label='목표 상태', value=goal.status if goal else 'planned'))
+            f['status'] = field(ui.select(STATUSES, label='* 목표 상태', value=goal.status if goal else 'planned'))
             choices = dict(METHODS)
             if goal and goal.evaluation == 'legacy':
                 choices['legacy'] = '기존 척도 미지정'
-            f['evaluation'] = field(ui.select(choices, label='평가 방식', value=goal.evaluation if goal else 'narrative'))
+            f['evaluation'] = field(ui.select(choices, label='* 평가 방식', value=goal.evaluation if goal else 'narrative'))
             for key, label in (('scale_min', '최솟값'), ('scale_max', '최댓값')):
                 number = getattr(goal, key, None)
-                f[key] = field(ui.input(label, value=str(number) if number is not None else ''))
+                f[key] = field(ui.input(f'* {label}', value=str(number) if number is not None else ''))
             f['direction'] = field(ui.select(DIRECTIONS, label='개선 방향', value=getattr(goal, 'direction', None)))
             f['scale'] = field(ui.input('척도 설명 또는 관찰 기간', value=getattr(goal, 'scale', '')))
             f['baseline'] = field(ui.input('시작 수준', value=getattr(goal, 'baseline', '')))
@@ -103,7 +103,7 @@ class ReviewFields:
         with ui.element('div').classes(GRID):
             if original or not journal:
                 day = original.reviewed_on if original else today_kst()
-                f['reviewed_on'] = field(DateInput('평가일', value=day.isoformat()))
+                f['reviewed_on'] = field(DateInput('* 평가일', value=day.isoformat()))
             else:
                 ui.label('평가일은 상담 날짜로 저장됩니다.').classes('text-sm self-center')
             who = original.evaluator if original and original.evaluator != 'unknown' else None

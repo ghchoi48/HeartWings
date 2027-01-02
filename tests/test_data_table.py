@@ -29,19 +29,35 @@ class DataTableTests(IsolatedAsyncioTestCase):
                     self.assertIn('grid-cols-1', grid.classes)
                     self.assertIn('lg:grid-cols-[3fr_7fr]', grid.classes)
 
-    async def test_page_size_keeps_sort_and_search(self):
+    async def test_person_lists_use_native_page_size_and_inline_filters(self):
+        from maeumnarae.views.journals.consultation_view import ConsultationView
+
+        with self.client.content, patch('nicegui.ui.timer'):
+            for view, options, label in (
+                (StudentList(Mock()), {'risk_group_filter': True, 'show_reset': False}, '위험관리군'),
+                (StudentList(Mock()), {'special_education_filter': True, 'show_reset': False}, '일지 있음'),
+                (ConsultationView(Mock()), {}, '전출자 제외'),
+            ):
+                with self.subTest(label=label):
+                    view.build(**options)
+                    table = view.table
+                    self.assertFalse(any('table-reset' in e.classes for e in table.slots['top']))
+                    self.assertEqual(table.props['rows-per-page-options'], [10, 20, 30])
+                    self.assertFalse(any(isinstance(e, ui.select) for e in table.descendants()))
+                    search = next(e for e in table.slots['top'] if isinstance(e, ui.input))
+                    filters = [e.text for e in search.slots['append'] if isinstance(e, ui.checkbox)]
+                    self.assertEqual(filters, [label])
+
+    async def test_student_search_binds_to_sortable_table(self):
         with self.client.content:
             students = StudentList(Mock())
-            students.build(autoload=False, risk_group_filter=True)
+            students.build(autoload=False)
             table = students.table
+            self.assertTrue(any('table-reset' in e.classes for e in table.slots['top']))
             self.assertIn('pagination', table.slots)
             self.assertTrue(all(column['sortable'] for column in table.columns))
             search = next(element for element in self.client.elements.values() if isinstance(element, ui.input))
-            size = next(element for element in self.client.elements.values() if isinstance(element, ui.select))
             search.value = '가상'
-            table.pagination = dict(page=3, rowsPerPage=10, sortBy='name', descending=True)
-            size.value = 20
-            self.assertEqual(table.pagination, dict(page=1, rowsPerPage=20, sortBy='name', descending=True))
             self.assertEqual(table.filter, '가상')
 
     async def test_unpaged_table_has_no_page_controls(self):

@@ -34,7 +34,7 @@ async def choose_journal_link(options, transcript_title):
         update_form()
 
     def update_kind():
-        subject.set_label(subject_labels.get(kind.value, '대상'))
+        subject.set_label('* ' + subject_labels.get(kind.value, '대상'))
         subject.set_options(subjects.get(kind.value, {}), value=None)
         subject.set_enabled(kind.value is not None)
         update_subject()
@@ -48,11 +48,11 @@ async def choose_journal_link(options, transcript_title):
     with ui.dialog().props('persistent') as dialog, ui.card().classes('w-full max-w-xl p-6 gap-4'):
         ui.label('상담 일지 연결').classes('text-xl font-bold')
         kind = ui.toggle(list(subject_labels)).props('aria-label="일지 종류"')
-        subject = ui.select({}, label='대상', with_input=True).props('outlined').classes('w-full')
-        journal = ui.select({}, label='일지', with_input=True).props('outlined').classes('w-full')
-        case = ui.select({}, label='사례', with_input=True).props('outlined').classes('w-full')
-        law = ui.select(['학교폭력예방법', '교원지위법'], label='새 특별교육의 관련 법령').props('outlined').classes('w-full')
-        title = ui.input('새 일지 제목', value=transcript_title).props('outlined maxlength=200').classes('w-full')
+        subject = ui.select({}, label='* 대상', with_input=True).props('outlined').classes('w-full')
+        journal = ui.select({}, label='* 일지', with_input=True).props('outlined').classes('w-full')
+        case = ui.select({}, label='* 사례', with_input=True).props('outlined').classes('w-full')
+        law = ui.select(['학교폭력예방법', '교원지위법'], label='* 새 특별교육의 관련 법령').props('outlined').classes('w-full')
+        title = ui.input('* 새 일지 제목', value=transcript_title).props('outlined maxlength=200').classes('w-full')
         with ui.row().classes('w-full items-center justify-end'):
             ui.button('취소', on_click=dialog.close).props('flat')
             save = ui.button('저장', on_click=submit)

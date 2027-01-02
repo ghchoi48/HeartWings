@@ -15,7 +15,7 @@ import re
 from maeumnarae.core.database import DatabaseError
 from maeumnarae.core.models import StudentInput, TeacherInput, ConsultationInput, CounselingInput, PsychologicalTestInput, EducationEventInput
 from maeumnarae.repositories.data_management.legacy_import_repo import ALREADY_IMPORTED, LegacyImportRepository
-from maeumnarae.services.data_management.legacy_import import MAX_BYTES, read_rows, period_key, DESTINATIONS, SPECIAL_LAWS, text, excel_day
+from maeumnarae.services.data_management.legacy_import import MAX_BYTES, read_rows, destination, period_key, DESTINATIONS, SPECIAL_LAWS, text, excel_day
 
 
 def correction_text(label, value):
@@ -78,12 +78,12 @@ class LegacyImportView:
         self.loading = ui.linear_progress().props('indeterminate').classes('w-full')
         self.loading.set_visibility(False)
         with ui.column().classes('w-full gap-4') as self.file_section:
-            self.year = ui.number('자료의 학년도', value=current_school_year(), min=1900, max=9999, step=1).props('outlined').classes('w-full max-w-xs')
+            self.year = ui.number('* 자료의 학년도', value=current_school_year(), min=1900, max=9999, step=1).props('outlined').classes('w-full max-w-xs')
             with ui.column().classes('w-full items-center rounded-xl border-2 border-dashed border-slate-200 bg-slate-50 p-6 gap-3'):
                 ui.icon('upload_file', size='36px').classes('text-primary')
                 ui.label('울산형 엑셀 파일을 선택해 주세요').classes('text-base font-semibold')
                 ui.label('XLSB 파일 1개 · 최대 10MB').classes('text-sm text-slate-500')
-                self.upload = SecureUpload(label='파일 선택', auto_upload=True, max_files=1,
+                self.upload = SecureUpload(label='* 파일 선택', auto_upload=True, max_files=1,
                     max_file_size=MAX_BYTES, on_upload=self.receive,
                     on_rejected=lambda: ui.notify('10MB 이하의 XLSB 파일 하나를 선택하세요.', type='warning')).props('accept=.xlsb flat bordered').classes('w-full max-w-lg')
                 self.upload.on('removed', self.remove_file)
@@ -128,7 +128,7 @@ class LegacyImportView:
             for key in sorted(periods, key=lambda key: priority.get(key, len(display_order))):
                 if key and key not in self.period_inputs:
                     label = f'{key} 교시' if key.isdigit() else key
-                    control = time_input(f'{label} 시작 시간', value=self.saved_periods.get(key, '')).props('outlined').classes('w-full')
+                    control = time_input(f'* {label} 시작 시간', value=self.saved_periods.get(key, '')).props('outlined').classes('w-full')
                     control.on_value_change(self.period_changed)
                     self.period_inputs[key] = control
 
@@ -355,10 +355,10 @@ class LegacyImportView:
                     for message in errors.get(key, []):
                         ui.label(message).classes('text-red-700')
                     state['excluded'] = ui.checkbox('이 행 제외', value=key in self.excluded)
-                    state['route'] = (ui.select(['자동'] + DESTINATIONS, label='등록할 일지',
+                    state['route'] = (ui.select(['자동'] + DESTINATIONS, label='* 등록할 일지',
                         value=self.destinations.get(key[1], '자동')).classes('w-full') if sheet == '상담대장' else None)
                     if state['route'] is not None:
-                        state['law'] = ui.select(SPECIAL_LAWS, label='특별교육 근거 법률',
+                        state['law'] = ui.select(SPECIAL_LAWS, label='* 특별교육 근거 법률',
                             value=self.special_laws.get(key[1])).classes('w-full')
                         state['law'].bind_visibility_from(state['route'], 'value', lambda value: value == '특별교육')
                     messages = ' '.join(errors.get(key, []))
@@ -379,6 +379,41 @@ class LegacyImportView:
                     inputs(important)
                     with ui.expansion('그 밖의 원본 항목', icon='unfold_more').classes('w-full'):
                         inputs([label for label in row if label not in important])
+
+                    teacher_keys = set()
+                    if sheet == '인적사항등록':
+                        for number, log in self.rows['상담대장']:
+                            log_key = ('상담대장', number)
+                            if log_key in self.excluded:
+                                continue
+                            values = log | self.corrections.get(log_key, {})
+                            if destination(values, self.destinations.get(number)) == '교사 자문':
+                                teacher_keys.add(text(values['사례번호']))
+
+                    def mark_required():
+                        if sheet == '인적사항등록':
+                            required = {'사례번호', '성명/집단명'}
+                            if text(controls['사례번호'].value) not in teacher_keys:
+                                required.add('성별/인원')
+                                if text(controls['성별/인원'].value) in ('남', '여', '남자', '여자', '기타'):
+                                    required.update(('학년', '반'))
+                        else:
+                            values = {key: control.value for key, control in controls.items()}
+                            route = state['route'].value
+                            if route == '자동':
+                                route = destination(values)
+                            required = {'교시'}
+                            if route != '교육/행사':
+                                required.add('사례번호')
+                        for label, control in controls.items():
+                            control.set_label(f'* {label}' if label in required else label)
+
+                    if state['route'] is not None:
+                        state['route'].on_value_change(mark_required)
+                    for label in ('사례번호', '성별/인원', '대분류', '중분류', '상담구분'):
+                        if label in controls:
+                            controls[label].on_value_change(mark_required)
+                    mark_required()
 
             async def apply():
                 nonlocal errors

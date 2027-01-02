@@ -31,12 +31,6 @@ from maeumnarae.views.reports.journal_print_view import print_dialog
 
 PAGE_SIZE = 10
 STATUS_LABELS = {'scheduled': '예약', 'completed': '완료', 'cancelled': '취소'}
-FIELD_LABELS = {
-    'school_year': '학년도', 'gender': '성별', 'risk_group': '위험·관심군',
-    'name': '이름', 'student_number': '번호', 'grade': '학년', 'classroom': '반', 'birth_date': '생년월일', 'student_contact': '학생 연락처', 'guardian_contact': '보호자 연락처', 'notes': '학생 메모', 'nickname': '별명',
-}
-
-
 def student_form_input(values: dict) -> StudentInput:
     """선택 항목의 빈 문자열을 정규화하고 모델에서 입력을 검증한다."""
     data = dict(values)
@@ -80,7 +74,8 @@ class StudentView:
             ui.label('학생 관리').classes('text-3xl font-bold text-slate-800')
             with ui.element('div').classes('w-full grid grid-cols-1 lg:grid-cols-[3fr_7fr] items-stretch gap-6'):
                 self.student_list = StudentList(self.students, on_select=self.load_profile, page_size=PAGE_SIZE)
-                self.student_list.build(autoload=False, risk_group_filter=True, on_add=lambda: self.open_editor())
+                self.student_list.build(autoload=False, risk_group_filter=True, show_reset=False,
+                                        on_add=lambda: self.open_editor())
                 bind_current_row(self.student_list.table, self)
                 self.detail = ui.column().classes('w-full min-w-0 gap-4')
                 self.show_empty_detail()
@@ -426,12 +421,12 @@ class StudentView:
             ui.label('학년도를 바꾸어 저장하면 해당 학년도의 학적을 추가하거나 수정합니다. 다른 학년도 이력은 유지됩니다.').classes('text-sm text-slate-500')
             with ui.column().classes('w-full gap-3'):
                 with ui.row().classes('w-full flex-nowrap items-start'):
-                    fields['name'] = ui.input('이름 (필수)', value=initial.get('name') or '').props('outlined aria-required=true').classes('flex-1 min-w-0')
+                    fields['name'] = ui.input('* 이름', value=initial.get('name') or '').props('outlined aria-required=true').classes('flex-1 min-w-0')
                     fields['nickname'] = ui.input('별명', value=initial.get('nickname') or '').props('outlined').classes('flex-1 min-w-0')
                     fields['gender'] = ui.select(['남', '여', '기타'], label='성별',
                                                  value=initial.get('gender')).props('outlined clearable').classes('flex-1 min-w-0')
                 with ui.row().classes('w-full flex-nowrap items-start'):
-                    fields['school_year'] = ui.number('학년도 (필수)', value=initial.get('school_year', current_school_year()),
+                    fields['school_year'] = ui.number('* 학년도', value=initial.get('school_year', current_school_year()),
                                                       min=1900, max=9999, step=1, precision=0).props('outlined aria-required=true').classes('flex-1 min-w-0')
                     grade = initial.get('grade', 1)
                     fields['grade'] = ui.select(grade_options, label='학년',
@@ -513,21 +508,10 @@ class StudentView:
                     cancel.enable()
 
             with ui.row().classes('w-full flex-nowrap items-end justify-end'):
-                fields['status'] = ui.select(ENROLLMENT_STATUSES, label='학적 상태',
+                fields['status'] = ui.select(ENROLLMENT_STATUSES, label='* 학적 상태',
                                              value=initial.get('status', '재학')).props('outlined').classes('w-32 mr-auto')
-                bind_grade_state(fields['status'], fields['grade'])
+                bind_grade_state(fields['status'], fields['grade'], fields['classroom'])
 
-                def update_required():
-                    status = fields['status'].value
-                    for key, required in [('grade', is_grade_applicable(status)), ('classroom', status == '재학')]:
-                        control = fields[key]
-                        control.label = FIELD_LABELS[key] + (' (필수)' if required else '')
-                        control.props['aria-required'] = str(required).lower()
-                        if not required:
-                            control.error = None
-
-                fields['status'].on_value_change(update_required)
-                update_required()
                 for control in fields.values():
                     control.on_value_change(lambda event: setattr(event.sender, 'error', None))
                 cancel = ui.button('취소', on_click=lambda: dialog.submit(None)).props('flat')

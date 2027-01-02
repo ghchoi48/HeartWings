@@ -8,13 +8,13 @@ from maeumnarae.core.models import SchoolSettings
 from maeumnarae.services.school.neis import OFFICES, NeisError, find_schools
 
 
-def build_counselor_fields(fields: dict, settings: SchoolSettings):
+def build_counselor_fields(fields: dict, settings: SchoolSettings, *, required=False):
     with ui.grid(columns=2).classes('w-full gap-4 items-start'):
-        fields['counselor_name'] = ui.input('담당자 이름', value=settings.counselor_name).props(
+        fields['counselor_name'] = ui.input('* 담당자 이름' if required else '담당자 이름', value=settings.counselor_name).props(
             'outlined maxlength=100 hide-hint hint="실명으로 입력해 주세요. 일지 인쇄 시 작성자 이름으로 사용됩니다."'
         ).classes('w-full min-w-0 counselor-name')
         fields['counselor_role'] = ui.select(
-            ['전문상담교사', '전문상담사'], value=settings.counselor_role, label='담당자 구분',
+            ['전문상담교사', '전문상담사'], value=settings.counselor_role, label='* 담당자 구분',
         ).props('outlined hide-hint hint="NEIS 내보내기에 적용됩니다."').classes('w-full min-w-0')
 
 
@@ -51,7 +51,7 @@ async def _pick_school(office_code: str, school_level: str, school_name: str, ap
     with ui.dialog() as dialog, ui.card().classes('w-full max-w-xl max-h-[85vh] flex-nowrap'):
         ui.label('학교 찾기').classes('text-xl font-bold')
         with ui.row().classes('w-full flex-nowrap items-center'):
-            query = ui.input('학교명', value=school_name).props('outlined autofocus maxlength=100').classes('flex-1')
+            query = ui.input('* 학교명', value=school_name).props('outlined autofocus maxlength=100').classes('flex-1')
             query.on('keydown.enter', search)
             search_button = ui.button('검색', icon='search', on_click=search)
         message = ui.label().props('role=status').classes('text-sm text-slate-500')
@@ -64,7 +64,7 @@ async def _pick_school(office_code: str, school_level: str, school_name: str, ap
             dialog.delete()
 
 
-def build_school_picker(fields: dict, api_key: Callable[[], str]) -> ui.button:
+def build_school_picker(fields: dict, api_key: Callable[[], str], *, required=False) -> ui.button:
     async def open_search():
         office_code = fields['neis_office_code'].value
         school_level = fields['school_level'].value
@@ -80,7 +80,8 @@ def build_school_picker(fields: dict, api_key: Callable[[], str]) -> ui.button:
         level = fields['school_level']
         search_button = ui.button('학교 찾기', icon='search', on_click=open_search).props('outline').classes('shrink-0')
         fields['school_name'] = name = ui.input('학교명').props('outlined maxlength=100').classes('flex-1 min-w-0')
-        name.bind_label_from(level, 'value', backward=lambda value: '센터명' if value == 'Wee센터' else '학교명')
+        name.bind_label_from(level, 'value', backward=lambda value: ('* ' if required else '') + (
+            '센터명' if value == 'Wee센터' else '학교명'))
         name.bind_enabled_from(level, 'enabled', backward=lambda enabled: enabled and level.value == 'Wee센터')
         level.on_value_change(lambda e: name.set_enabled(level.enabled and e.value == 'Wee센터'))
         fields['neis_school_code'] = ui.input('나이스 학교 코드').props('outlined').classes('flex-1 min-w-0').disable()

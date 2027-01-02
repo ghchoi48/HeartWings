@@ -343,6 +343,10 @@
 .field-picker .q-date__calendar-weekdays > div { font-size: var(--type-small); color: var(--app-muted); opacity: 1; }
 .field-picker .q-date__calendar-days { font-size: var(--input-label-size); }
 .field-picker .q-date__calendar-days .q-btn { font-weight: 400; font-size: inherit; }
+.date-picker .q-date__calendar-days .q-date__today {
+    box-shadow: none;
+    border: 1px dashed color-mix(in srgb, currentColor 50%, transparent);
+}
 .field-picker .q-date__calendar-item--in:nth-child(7n+1) .q-btn--flat { color: var(--app-destructive); }
 .field-picker .q-date__calendar-item--in:nth-child(7n) .q-btn--flat { color: var(--app-info); }
 .field-picker .q-date__calendar-item--fill { visibility: inherit; color: var(--app-muted); }

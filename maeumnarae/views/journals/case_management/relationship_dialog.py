@@ -335,7 +335,7 @@ class RelationshipDialog:
         def build():
             if node.source:
                 ui.label('접수 면접 %d판 · %d행에서 복사한 항목입니다. 원본과 자동 동기화하지 않습니다.' % node.source)
-            controls = {'name': field(ui.textarea('표시 이름', value=node.name)).props('rows=1 autogrow')}
+            controls = {'name': field(ui.textarea('표시 이름' if original else '* 표시 이름', value=node.name)).props('rows=1 autogrow')}
             if family:
                 client = ui.checkbox('내담자로 지정', value=self.editor.data.client == node.id)
                 if self.editor.data.client not in (None, node.id):
@@ -373,8 +373,8 @@ class RelationshipDialog:
             endpoints = (None if family else CENTER), None
 
         def build():
-            start = choice('시작', labels, endpoints[0])
-            end = choice('끝', labels, endpoints[1])
+            start = choice('* 시작', labels, endpoints[0])
+            end = choice('* 끝', labels, endpoints[1])
             kind = choice('관계', KINSHIP if family else TIES, original.kind if original else 'unknown')
             if family:
                 ui.label('부모·자녀 관계는 시작에 부모, 끝에 자녀를 지정하세요.').classes('text-sm')

@@ -119,7 +119,7 @@ class ClosingTools:
                 labels = {f.id: f.label for f in self.view.form.fields()}
                 options = {k: labels[self.roles[k]] for k in ('referral', 'initial_concern') if k in self.roles}
                 destination = ui.select(options, value=target if target in options else next(iter(options)),
-                                        label='삽입 위치').props('outlined dense')
+                                        label='* 삽입 위치').props('outlined dense')
             ui.button('문구 추가', on_click=lambda: self.append(
                 kind, item, destination.value if destination else target, excerpt, location)).props('flat')
 

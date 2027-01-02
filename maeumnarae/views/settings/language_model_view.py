@@ -202,8 +202,8 @@ def _draft_prompt_settings():
         ui.label('문구는 이 컴퓨터에 저장되므로 학생 이름이나 상담 내용은 입력하지 마세요.'
                  ).classes('text-sm text-slate-500')
         instructions, suffix = draft_prompts.load(kind)
-        system = ui.textarea('작성 지침', value=instructions).props('outlined rows=10').classes('w-full')
-        request = ui.textarea('자료 뒤에 붙는 요청 문구', value=suffix).props('outlined rows=3').classes('w-full')
+        system = ui.textarea('* 작성 지침', value=instructions).props('outlined rows=10').classes('w-full')
+        request = ui.textarea('* 자료 뒤에 붙는 요청 문구', value=suffix).props('outlined rows=3').classes('w-full')
         with ui.row().classes('w-full items-center justify-end gap-2'):
             status = ui.label().classes('text-sm text-slate-600 mr-auto').props('role=status')
             ui.button('기본값 불러오기', on_click=reset).props('flat')

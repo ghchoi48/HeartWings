@@ -10,7 +10,7 @@ from maeumnarae.views.shared.recovery_download import PdfDelivery, create_recove
 
 
 def _secret(label):
-    return password_input(label).props(
+    return password_input(f'* {label}').props(
         'outlined autocomplete=off').classes('w-full')
 
 
@@ -64,7 +64,7 @@ def build_recovery_settings(db):
             'verify': '기록한 복구 키가 현재 등록된 키와 일치하는지 확인합니다.',
         }[kind])
         history.set_visibility(kind in ('remove', 'issue') and db.has_recovery_key)
-        password.set_label('보관한 복구 키' if kind in ('verify', 'export') else '현재 비밀번호')
+        password.set_label('* 보관한 복구 키' if kind in ('verify', 'export') else '* 현재 비밀번호')
         apply.set_text({'rotate': '새 복구 키 PDF 받기', 'issue': '복구 키 PDF 받기', 'export': '복구 키 PDF 저장', 'remove': '복구 키 제거',
                         'verify': '확인'}[kind])
         dialog.open()

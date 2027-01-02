@@ -200,7 +200,7 @@ class ReportDialog:
                     ui.tooltip().bind_text_from(self.heading, 'text')
                 ui.label(student).classes('text-sm truncate w-full text-slate-600').tooltip(student)
             self.title = ui.input(value=self.initial_title).props(
-                'outlined dense prefix="사례명" aria-label="사례명" maxlength=200'
+                'outlined dense prefix="* 사례명" aria-label="사례명" maxlength=200'
             ).classes('widget-field flex-1 min-w-0')
             with ui.column().classes('writer-status gap-0 text-slate-600'):
                 self.state = ui.label().classes('text-sm').props('role=status')

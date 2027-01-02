@@ -5,7 +5,7 @@ from inspect import isawaitable
 
 from nicegui import events, run, ui
 
-from maeumnarae.views.shared.data_table import data_table, person_page_size
+from maeumnarae.views.shared.data_table import data_table
 from maeumnarae.views.shared.scroll_card import scroll_card
 from maeumnarae.views.shared.search_fields import search_input
 
@@ -29,6 +29,7 @@ class StudentList:
     def build(self, *, autoload: bool = True,
               special_education_filter: bool = False,
               risk_group_filter: bool = False,
+              show_reset: bool = True,
               on_add: Callable[[], Awaitable[None] | None] | None = None) -> None:
         """현재 컨테이너에 목록 카드를 만들고 기본적으로 최초 조회를 예약한다."""
         with scroll_card(card_classes='student-list h-full'):
@@ -49,15 +50,21 @@ class StudentList:
             }).props(
                 'loading-label="학생 목록을 불러오는 중입니다." '
                 'no-data-label="등록된 학생이 없습니다" no-results-label="검색 결과가 없습니다"')
+            self.table.props['rows-per-page-options'] = sorted({10, 20, 30, self.page_size})
             with self.table.add_slot('top'):
                 search = search_input('학생 검색', with_icon=False, placeholder='이름, 별명, 성별, 학년, 반').props(
                     'outlined dense clearable').classes('table-search').bind_value(self.table, 'filter')
                 filters = []
-                if risk_group_filter:
-                    filters.append(ui.checkbox('위험관리군', on_change=self._change_risk_group_filter).props('dense').tooltip(
-                        '위험군, 고위험군, 관심군(일반·우선) 학생만 표시합니다.'))
-                if special_education_filter:
-                    filters.append(ui.checkbox('일지 있음', on_change=self._change_special_education_filter).props('dense'))
+                if risk_group_filter or special_education_filter:
+                    with search.add_slot('append'):
+                        if risk_group_filter:
+                            risk = ui.checkbox('위험관리군', on_change=self._change_risk_group_filter)
+                            risk.tooltip('위험군, 고위험군, 관심군(일반·우선) 학생만 표시합니다.')
+                            filters.append(risk)
+                        if special_education_filter:
+                            filters.append(ui.checkbox('일지 있음', on_change=self._change_special_education_filter))
+                        for checkbox in filters:
+                            checkbox.props('dense').classes('field-filter')
 
                 def reset_filters():
                     search.value = ''
@@ -65,8 +72,8 @@ class StudentList:
                         checkbox.value = False
                     self.table.pagination = {**self.table.pagination, 'page': 1}
 
-                ui.button('필터 초기화', on_click=reset_filters).props('flat dense').classes('table-reset')
-                person_page_size(self.table, '페이지당 학생 수')
+                if show_reset:
+                    ui.button('필터 초기화', on_click=reset_filters).props('flat dense').classes('table-reset')
             self.table.on('rowClick', self._select_student,
                           js_handler='(event, row) => emit(row.id)')
         if autoload:

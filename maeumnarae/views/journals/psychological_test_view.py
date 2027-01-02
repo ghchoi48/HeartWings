@@ -178,16 +178,16 @@ class PsychologicalTestView:
             title_options = list(TEST_NAMES)
             if entry and entry.title not in title_options:
                 title_options.append(entry.title)
-            title = search_select(title_options, label='검사명 (필수)', value=entry.title if entry else None,
+            title = search_select(title_options, label='* 검사명', value=entry.title if entry else None,
                               with_input=True, new_value_mode='add-unique',
                               on_change=lambda event: title_text.update(value=event.value or '')).props(
                 'outlined maxlength=200 placeholder="검사명의 일부를 입력하거나 직접 작성하세요"').classes('w-full')
             # Enter로 확정하지 않은 직접 입력도 저장 및 미저장 변경 감지에 포함한다.
             title.on('input-value', lambda event: title_text.update(value=event.args or ''))
-            target = ui.select({'학생': '학생', '보호자(학부모)': '학부모'}, label='대상',
+            target = ui.select({'학생': '학생', '보호자(학부모)': '학부모'}, label='* 대상',
                                value=entry.target if entry else '학생').props('outlined').classes('w-full')
             with ui.row().classes('w-full items-start'):
-                test_date = DateInput('검사일 (필수)', value=(entry.test_date if entry else now.date()).isoformat()).props('outlined').classes('grow min-w-40')
+                test_date = DateInput('* 검사일', value=(entry.test_date if entry else now.date()).isoformat()).props('outlined').classes('grow min-w-40')
                 test_time = time_input('시각', value=entry.test_time if entry else now.strftime('%H:%M')).props('outlined').classes('w-40')
                 duration = ui.number('시간(분)', value=entry.duration_minutes if entry else default_duration_minutes(self.repository.database, fallback=60),
                                      min=1, max=1440, step=1).props('outlined').classes('w-36')

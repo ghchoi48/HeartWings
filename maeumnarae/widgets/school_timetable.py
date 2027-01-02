@@ -112,9 +112,9 @@ class SchoolTimetable(BuiltinWidget):
                             return
                         row = row or dict(label='', start='', end='')
                         with rows_box, ui.row().classes('w-full items-center flex-nowrap gap-2') as container:
-                            label = ui.input('교시/활동', value=row['label']).props('outlined maxlength=30').classes('flex-1 min-w-0')
-                            start = time_input('시작 시각', value=row['start']).props('outlined').classes('flex-1 min-w-0')
-                            end = time_input('종료 시각', value=row['end']).props('outlined').classes('flex-1 min-w-0')
+                            label = ui.input('* 교시/활동', value=row['label']).props('outlined maxlength=30').classes('flex-1 min-w-0')
+                            start = time_input('* 시작 시각', value=row['start']).props('outlined').classes('flex-1 min-w-0')
+                            end = time_input('* 종료 시각', value=row['end']).props('outlined').classes('flex-1 min-w-0')
                             item = (label, start, end)
 
                             def remove():

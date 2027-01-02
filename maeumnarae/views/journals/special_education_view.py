@@ -152,7 +152,7 @@ class SpecialEducationView(CounselingView):
             ui.label('특별교육').classes('text-3xl font-bold text-slate-800')
             with ui.element('div').classes('w-full grid grid-cols-1 lg:grid-cols-[3fr_7fr] items-start gap-6'):
                 self.student_list = StudentList(self.students, on_select=self.select_student)
-                self.student_list.build(special_education_filter=True)
+                self.student_list.build(special_education_filter=True, show_reset=False)
                 bind_current_row(self.student_list.table, self)
                 with scroll_card():
                     with ui.row().classes('w-full items-center justify-between'):
@@ -197,8 +197,8 @@ class SpecialEducationView(CounselingView):
                     ui.label('특별 교육 정보 수정' if case else '새 특별 교육').classes('text-2xl font-bold')
                     ui.label(student.name).classes('text-slate-500')
                     with ui.row().classes('w-full flex-nowrap items-start gap-4'):
-                        title = ui.input('특별교육명', value=case.title if case else '').props('outlined maxlength=200').classes('flex-1 min-w-0')
-                        law = ui.select(['학교폭력예방법', '교원지위법'], label='관련 법령',
+                        title = ui.input('* 특별교육명', value=case.title if case else '').props('outlined maxlength=200').classes('flex-1 min-w-0')
+                        law = ui.select(['학교폭력예방법', '교원지위법'], label='* 관련 법령',
                                         value=case.law if case else None).props('outlined').classes('flex-1 min-w-0')
                         case_number = ui.input('사례번호', value=case.case_number if case else '').props('outlined maxlength=100').classes('flex-1 min-w-0')
                     message = ui.label().classes('text-sm text-red-700')
@@ -278,14 +278,14 @@ class SpecialEducationView(CounselingView):
             fields['category'] = ui.input(value=initial['category'])
             fields['category'].set_visibility(False)
             with ui.grid(columns=5).classes('w-full gap-4 items-start'):
-                fields['starts_on'] = DateInput('교육 날짜', value=local_start.date().isoformat()).props('outlined').classes('w-full min-w-0')
-                fields['starts_time'] = time_input('시간', value=local_start.time().isoformat()).props('outlined').classes('w-full min-w-0')
-                fields['duration_minutes'] = ui.number('교육 시간 (분)', value=initial['duration_minutes'], min=1, max=1440, step=1).props('outlined').classes('w-full min-w-0')
+                fields['starts_on'] = DateInput('* 교육 날짜', value=local_start.date().isoformat()).props('outlined').classes('w-full min-w-0')
+                fields['starts_time'] = time_input('* 시간', value=local_start.time().isoformat()).props('outlined').classes('w-full min-w-0')
+                fields['duration_minutes'] = ui.number('* 교육 시간 (분)', value=initial['duration_minutes'], min=1, max=1440, step=1).props('outlined').classes('w-full min-w-0')
                 target = normalize_target(initial.get('counseling_target', ''))
                 fields['counseling_target'] = ui.select(
                     TARGET_LABELS, label='교육 대상', value=target if target in TARGET_LABELS else None,
                 ).props('outlined clearable').classes('w-full min-w-0')
-                fields['status'] = ui.select(STATUSES, label='교육 상태', value=initial['status']).props('outlined').classes('w-full min-w-0')
+                fields['status'] = ui.select(STATUSES, label='* 교육 상태', value=initial['status']).props('outlined').classes('w-full min-w-0')
             if target and target not in TARGET_LABELS:
                 ui.label(f'기존 교육 대상: {target}. 교육 대상을 다시 선택해 주세요.').classes('text-sm text-amber-700')
             with ui.column().classes('w-full gap-3'):

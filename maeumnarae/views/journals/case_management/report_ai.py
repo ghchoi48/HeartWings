@@ -56,13 +56,13 @@ class ReportAI:
                 self.task = ui.select({'draft': '한 항목 초안', **TASKS[view.kind], **EDIT}, label='작성 지원',
                                       value='draft').props('outlined dense').classes('flex-1 min-w-48')
                 default = next(iter(targets)) if len(targets) == 1 else None
-                self.target = ui.select(targets, label='작성할 항목', value=default).props(
+                self.target = ui.select(targets, label='* 작성할 항목', value=default).props(
                     'outlined dense').classes('min-w-48 max-w-full')
             ui.separator()
             with ui.column().classes('w-full overflow-auto p-5 gap-3'):
                 with ui.column().classes('w-full gap-3') as self.choose:
                     self.tip = ui.label().classes('text-sm')
-                    self.focus = ui.textarea('탐색 주제 또는 상담자가 작성한 가설').props(
+                    self.focus = ui.textarea('* 탐색 주제 또는 상담자가 작성한 가설').props(
                         'outlined dense autogrow maxlength=2000').classes('w-full')
                     self.hypotheses = ui.row().classes('w-full gap-1')
                     for row in view.hypotheses().values():
@@ -76,7 +76,7 @@ class ReportAI:
                         self.original.on('select', self.select_excerpt, js_handler='''e => {
                             const t = e.target; emit(t.value.slice(t.selectionStart, t.selectionEnd))
                         }''')
-                        self.excerpt = ui.textarea('모델에 제공할 선택 영역').props(
+                        self.excerpt = ui.textarea('* 모델에 제공할 선택 영역').props(
                             'outlined readonly rows=3').classes('w-full')
                         ui.button('항목 전체 선택', on_click=lambda: self.excerpt.set_value(
                             self.original.value)).props('flat dense')
@@ -429,7 +429,7 @@ class ReportAI:
                                 value = item.title + ' · ' + value
                             draft = ui.textarea('검토할 초안', value=value).props('outlined autogrow').classes('w-full')
                             key = target_id if target_id in choices else single
-                            dest = ui.select(choices, label='추가할 항목', value=key).props('outlined dense').classes('w-full')
+                            dest = ui.select(choices, label='* 추가할 항목', value=key).props('outlined dense').classes('w-full')
                             dest.set_enabled(not single)
                             replace = ui.checkbox('선택한 원문만 교체')
                             replace.set_visibility(False)

@@ -37,9 +37,9 @@ class IndependentBackupView:
             self.reuse = ui.radio({False: '별도의 백업 비밀번호 설정', True: '현재 마음나래 비밀번호 사용'},
                                   value=False).props('dense').classes('gap-2')
             self.warning = ui.label('현재 비밀번호를 입력하세요. 같은 비밀번호가 유출되면 현재 자료와 백업이 함께 위험해집니다.').classes('text-sm')
-            self.password = password_input(f'백업 비밀번호 ({MIN_PASSWORD_LENGTH}글자 이상)').props(
+            self.password = password_input(f'* 백업 비밀번호 ({MIN_PASSWORD_LENGTH}글자 이상)').props(
                 'outlined rounded autofocus autocomplete=off').classes('w-full')
-            self.repeat = password_input('백업 비밀번호 확인').props(
+            self.repeat = password_input('* 백업 비밀번호 확인').props(
                 'outlined rounded autocomplete=off').classes('w-full')
             ui.separator()
             self.recovery = ui.checkbox('이 백업 전용 복구 키 만들기').props('dense')
@@ -96,7 +96,7 @@ class IndependentBackupView:
                                      and (not self.recovery.value or self.guide.ready))
 
     def reuse_changed(self):
-        self.password.set_label(f'현재 마음나래 비밀번호 ({MIN_PASSWORD_LENGTH}글자 이상)' if self.reuse.value else f'백업 비밀번호 ({MIN_PASSWORD_LENGTH}글자 이상)')
+        self.password.set_label(f'* 현재 마음나래 비밀번호 ({MIN_PASSWORD_LENGTH}글자 이상)' if self.reuse.value else f'* 백업 비밀번호 ({MIN_PASSWORD_LENGTH}글자 이상)')
         self.password.value = self.repeat.value = ''
         self.password.update()
         self.repeat.update()

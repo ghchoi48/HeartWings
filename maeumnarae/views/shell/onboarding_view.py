@@ -97,8 +97,8 @@ class OnboardingView:
                     ui.icon('lock_outline', size='40px').classes('text-primary')
                     ui.label('학생들의 이야기를 안전하게').classes('text-xl font-bold')
                     ui.label(f'상담 자료를 보호할 DB 비밀번호를 {MIN_PASSWORD_LENGTH}글자 이상으로 설정해 주세요.')
-                    self.password = password_input('DB 비밀번호').props('outlined').classes('w-full')
-                    self.confirmation = password_input('새 DB 비밀번호 확인').props('outlined').classes('w-full')
+                    self.password = password_input('* DB 비밀번호').props('outlined').classes('w-full')
+                    self.confirmation = password_input('* 새 DB 비밀번호 확인').props('outlined').classes('w-full')
                     self.controls.extend([self.password, self.confirmation])
                     self.button('다음', self.prepare, icon='arrow_forward')
                     self.confirmation.on('keydown.enter', self.prepare)
@@ -124,15 +124,15 @@ class OnboardingView:
                 with ui.tab_panel('school'):
                     ui.label('학교 정보를 알려주세요').classes('text-xl font-bold')
                     self.fields = {}
-                    self.fields['neis_office_code'] = ui.select(OFFICES, value=self.settings.neis_office_code or None, label='교육청')
+                    self.fields['neis_office_code'] = ui.select(OFFICES, value=self.settings.neis_office_code or None, label='* 교육청')
                     self.fields['school_level'] = ui.select(
-                        ['초등학교', '중학교', '고등학교', 'Wee센터'], label='학교급',
+                        ['초등학교', '중학교', '고등학교', 'Wee센터'], label='* 학교급',
                         value=self.settings.school_level if self.settings.school_name else None)
-                    self.controls.append(build_school_picker(self.fields, lambda: self.settings.neis_api_key))
+                    self.controls.append(build_school_picker(self.fields, lambda: self.settings.neis_api_key, required=True))
                     self.fields['school_name'].value = self.settings.school_name
                     self.fields['neis_school_code'].value = self.settings.neis_school_code
                     self.fields['office_number'] = ui.input('사무실 전화번호', value=self.settings.office_number).props('maxlength=50')
-                    build_counselor_fields(self.fields, self.settings)
+                    build_counselor_fields(self.fields, self.settings, required=True)
                     for key in ('neis_office_code', 'school_level', 'office_number', 'counselor_name', 'counselor_role'):
                         field = self.fields[key]
                         field.props('outlined').classes('w-full')

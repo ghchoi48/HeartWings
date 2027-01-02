@@ -205,7 +205,7 @@ class TemplateEditor:
         self.selected = editable[0]['fields'][0] if editable else draft.sections[0]
         self.kind = draft.data['kind']
         with ui.row().classes('form-metadata w-full px-5 gap-3'):
-            self.name = self.text_input(draft.data, 'name', '서식 이름', changed=lambda _: self.preview.heading())
+            self.name = self.text_input(draft.data, 'name', '* 서식 이름', changed=lambda _: self.preview.heading())
             self.name.classes('flex-1 min-w-40')
             self.description = self.text_input(draft.data, 'description', '설명 (선택)', long=True,
                                                changed=lambda _: self.preview.heading())
@@ -492,12 +492,12 @@ class TemplateEditor:
         if section:
             ui.label(f'섹션 {index + 1} / {len(items)}').classes('text-primary text-sm font-semibold')
         with ui.column().classes('w-full gap-3'):
-            self.text_input(item, 'title' if section else 'label', '섹션 이름' if section else '항목 이름',
+            self.text_input(item, 'title' if section else 'label', '* 섹션 이름' if section else '* 항목 이름',
                        changed=partial(self.rename, item, title)).props('filled').classes(
                            'form-title w-full')
             if not section:
                 types = {k: label for k, label in TYPES.items() if k != 'linked' or self.kind != 'intake'}
-                ui.select(types, label='입력 형식', value=item['type'],
+                ui.select(types, label='* 입력 형식', value=item['type'],
                           on_change=lambda e: self.change_type(item, e.value)).props('dense outlined').classes('w-full')
         if section:
             self.text_input(item, 'description', '섹션 설명 (선택)', long=True, changed=lambda _: self.update(item))
@@ -536,7 +536,7 @@ class TemplateEditor:
                 sections = {i: s['title'] or '이름 없음' for i, s in enumerate(self.draft.sections)
                             if not self.draft.is_fixed(s)}
                 current = next(i for i, s in enumerate(self.draft.sections) if s['fields'] is items)
-                ui.select(sections, label='소속 섹션', value=current, on_change=relocate).props(
+                ui.select(sections, label='* 소속 섹션', value=current, on_change=relocate).props(
                     'dense outlined').classes('w-full')
                 if field['type'] not in ('linked', 'hypotheses'):
                     ui.checkbox('통합검색에 포함', value=field.get('searchable', False),
@@ -565,7 +565,7 @@ class TemplateEditor:
 
         with ui.row().classes('w-full gap-2'):
             for key, label in inputs:
-                ui.number(label, value=field.get(key, 1 if key == 'step' else None), step=1,
+                ui.number(f'* {label}' if scale else label, value=field.get(key, 1 if key == 'step' else None), step=1,
                           on_change=partial(update, key)).props('dense outlined').classes('flex-1 min-w-24')
         if scale:
             preview = ui.column().classes('w-full')
@@ -630,7 +630,7 @@ class TemplateEditor:
                 else:
                     ui.icon({'table': 'view_column', 'single': 'radio_button_unchecked',
                              'multiple': 'check_box_outline_blank'}[field['type']]).classes('opacity-60')
-                self.text_input(option, 'label', f'{name} {i + 1}', changed=lambda _: self.rebuild_input(field))
+                self.text_input(option, 'label', f'* {name} {i + 1}', changed=lambda _: self.rebuild_input(field))
                 if field['type'] == 'single':
                     selected = field.get('initial_choice') == option['id']
                     action('star' if selected else 'star_border', '기본값 해제' if selected else '기본값으로 지정',
@@ -737,7 +737,7 @@ class TemplateEditor:
         ui.select(choices, label='표시 조건의 기준 항목', value=rule['field_id'] if rule else '',
                   on_change=change).props('outlined dense').classes('w-full')
         if rule:
-            ui.select(options(sources[rule['field_id']]), label='이 값을 선택하면 표시', value=rule['equals'],
+            ui.select(options(sources[rule['field_id']]), label='* 이 값을 선택하면 표시', value=rule['equals'],
                       on_change=lambda e: self.update_rule(rule, e.value)).props('outlined dense').classes('w-full')
 
     def update_rule(self, rule, value):

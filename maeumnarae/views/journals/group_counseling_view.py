@@ -222,10 +222,10 @@ class GroupCounselingView:
                         ui.label(group.name).classes('text-slate-500')
                         local_start = entry.starts_at.astimezone(KST) if entry else datetime.now(KST).replace(second=0, microsecond=0)
                         with ui.grid(columns=4).classes('w-full gap-4'):
-                            fields['starts_on'] = DateInput('상담 날짜', value=local_start.date().isoformat()).props('outlined').classes('w-full min-w-0')
-                            fields['starts_time'] = time_input('시작 시각 (한국 시각)', value=local_start.time().isoformat()).props('outlined').classes('w-full min-w-0')
-                            fields['duration_minutes'] = ui.number('상담 시간 (분)', value=entry.duration_minutes if entry else default_duration_minutes(self.repository.database, fallback=50), min=1, max=1440, step=1).props('outlined').classes('w-full min-w-0')
-                            fields['status'] = ui.select(STATUSES, label='상담 상태', value=entry.status if entry else 'scheduled').props('outlined').classes('w-full min-w-0')
+                            fields['starts_on'] = DateInput('* 상담 날짜', value=local_start.date().isoformat()).props('outlined').classes('w-full min-w-0')
+                            fields['starts_time'] = time_input('* 시작 시각 (한국 시각)', value=local_start.time().isoformat()).props('outlined').classes('w-full min-w-0')
+                            fields['duration_minutes'] = ui.number('* 상담 시간 (분)', value=entry.duration_minutes if entry else default_duration_minutes(self.repository.database, fallback=50), min=1, max=1440, step=1).props('outlined').classes('w-full min-w-0')
+                            fields['status'] = ui.select(STATUSES, label='* 상담 상태', value=entry.status if entry else 'scheduled').props('outlined').classes('w-full min-w-0')
                         ui.label('참여 학생 출석 및 참여 태도').classes('font-semibold')
                         attendance_rows = ([row.model_dump() for row in entry.attendance]
                                            if entry and entry.attendance else [
@@ -275,11 +275,11 @@ class GroupCounselingView:
                         fields['content_html'] = rich_text_editor(value=clean_html(entry.content_html) if entry else '').classes('w-full').props('min-height=320px')
                         fields['follow_up'] = ui.textarea('후속 조치', value=entry.follow_up if entry else '').props('outlined maxlength=20000').classes('w-full')
                     else:
-                        fields['name'] = ui.input('집단명', value=group.name if group else '').props(
+                        fields['name'] = ui.input('* 집단명', value=group.name if group else '').props(
                             'outlined maxlength=200').classes('w-full')
                         with ui.grid().classes('w-full gap-4').style('grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1fr)'):
                             fields['facilitator'] = ui.input('진행자', value=group.facilitator if group else '').props('outlined maxlength=100').classes('w-full min-w-0')
-                            fields['period'] = DateInput('운영 기간 (필수)', range_input=True, value=group.period if group else '').props('outlined required').classes('w-full min-w-0')
+                            fields['period'] = DateInput('* 운영 기간', range_input=True, value=group.period if group else '').props('outlined required').classes('w-full min-w-0')
                             fields['counseling_area'] = ui.select(['학업', '진로', '학교폭력', '성격/대인관계', '기타'], label='상담 영역', value=group.counseling_area or None if group else None).props('outlined').classes('w-full min-w-0')
                         if group and group.participants:
                             fields['participants'] = ui.textarea('기존 참여자 메모', value=group.participants).props(

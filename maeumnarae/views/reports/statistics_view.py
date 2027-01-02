@@ -41,8 +41,8 @@ class StatisticsView:
             ui.label('상담 통계').classes('text-3xl font-bold text-slate-800')
             with ui.card().classes('w-full rounded-2xl p-5'):
                 with ui.row().classes('period-controls w-full items-end gap-3'):
-                    self.start = DateInput('통계 시작일', value=str(today.replace(day=1))).props('outlined')
-                    self.end = DateInput('통계 종료일', value=str(today)).props('outlined')
+                    self.start = DateInput('* 통계 시작일', value=str(today.replace(day=1))).props('outlined')
+                    self.end = DateInput('* 통계 종료일', value=str(today)).props('outlined')
                     ui.space()
                     for label, period in [('학년도', 'school_year'), ('지난달', 'last_month'),
                                           ('이번 달', 'this_month'), ('오늘', 'today')]:

@@ -184,7 +184,7 @@ class TodoList(BuiltinWidget):
     def new_list(self):
         with ui.dialog() as dialog, ui.card().classes('w-80 max-w-full'):
             ui.label('새 할 일 목록').classes('text-lg font-bold')
-            name = ui.input('목록 이름').props('outlined maxlength=60').classes('w-full')
+            name = ui.input('* 목록 이름').props('outlined maxlength=60').classes('w-full')
             async def save():
                 if await self.change(self.repository.add_todo_list, name.value or '', self.instance_id):
                     dialog.close()
@@ -200,7 +200,7 @@ class TodoList(BuiltinWidget):
             return
         with ui.dialog() as dialog, ui.card().classes('w-80 max-w-full'):
             ui.label('할 일 목록 수정').classes('text-lg font-bold')
-            name = ui.input('목록 이름', value=self.selector.options[list_id]).props(
+            name = ui.input('* 목록 이름', value=self.selector.options[list_id]).props(
                 'outlined maxlength=60').classes('w-full')
 
             async def save():

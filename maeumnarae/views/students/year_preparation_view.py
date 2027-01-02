@@ -49,11 +49,11 @@ class YearPreparationView:
                 self.target = ui.label(f'대상 학년도: {current_year + 1}학년도').classes('whitespace-nowrap')
             self.year.on_value_change(lambda e: self.target.set_text(f'대상 학년도: {int(e.value) + 1}학년도' if e.value is not None else '기준 학년도를 선택하세요.'))
             self.download = ui.button('서식 다운로드', icon='download', on_click=self.download_template).props('outline')
-            self.upload = SecureUpload(label=f'{TITLES[self.kind]} 전체 명단 XLSX', auto_upload=True, max_files=1,
+            self.upload = SecureUpload(label=f'* {TITLES[self.kind]} 전체 명단 XLSX', auto_upload=True, max_files=1,
                 max_file_size=MAX_FILE_BYTES, on_upload=self.receive,
                 on_rejected=lambda: ui.notify('10MB 이하의 XLSX 파일을 선택하세요.', type='warning')).props('accept=.xlsx').classes('w-full')
             self.message = ui.label().classes('text-sm whitespace-pre-wrap').props('role=status')
-            self.upload.bind_label_from(self, 'kind', lambda kind: f'{TITLES[kind]} 전체 명단 XLSX')
+            self.upload.bind_label_from(self, 'kind', lambda kind: f'* {TITLES[kind]} 전체 명단 XLSX')
             self.download.bind_text_from(self, 'kind', lambda kind: f'{TITLES[kind]} 서식 다운로드')
         with self.workspace.review:
             self.filename = ui.label().classes('font-semibold break-all')
@@ -340,7 +340,7 @@ class YearPreparationView:
                     value = entry['value']
                     with ui.column().classes('w-full gap-3'):
                         with ui.row().classes('w-full flex-nowrap items-start'):
-                            fields['name'] = ui.input('이름', value=value.get('name') or '').props('outlined').classes('flex-1 min-w-0')
+                            fields['name'] = ui.input('* 이름', value=value.get('name') or '').props('outlined').classes('flex-1 min-w-0')
                             fields['nickname'] = ui.input('별명', value=value.get('nickname') or '').props('outlined').classes('flex-1 min-w-0')
                             fields['gender'] = ui.select(['남', '여', '기타'], label='성별',
                                                         value=value.get('gender')).props('outlined clearable').classes('flex-1 min-w-0')
@@ -358,13 +358,13 @@ class YearPreparationView:
                         if reverse:
                             fields['notes'].props('rows=1 input-style="resize: none"')
                         fields['guardian_contact'] = ui.input('보호자 연락처', value=value.get('guardian_contact') or '').props('outlined mask="###-####-####" inputmode="numeric"').classes('w-full')
-                    fields['status'] = ui.select(ENROLLMENT_STATUSES, value=value.get('status') or None, label='학적 상태').props('outlined')
-                    update_grade_state = bind_grade_state(fields['status'], fields['grade'])
+                    fields['status'] = ui.select(ENROLLMENT_STATUSES, value=value.get('status') or None, label='* 학적 상태').props('outlined')
+                    update_grade_state = bind_grade_state(fields['status'], fields['grade'], fields['classroom'])
                 else:
                     for group in [COLUMNS['teachers'][:2], COLUMNS['teachers'][2:]]:
                         with ui.row().classes('w-full flex-nowrap items-start'):
-                            for field, label, _ in group:
-                                fields[field] = ui.input(label, value=str(entry['value'].get(field) or '')).props('outlined').classes('flex-1 min-w-0')
+                            for field, label, required in group:
+                                fields[field] = ui.input(f'* {label}' if required else label, value=str(entry['value'].get(field) or '')).props('outlined').classes('flex-1 min-w-0')
 
             if side_by_side:
                 after_info.move(after_panel)

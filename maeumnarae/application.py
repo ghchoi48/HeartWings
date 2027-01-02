@@ -348,12 +348,12 @@ def register_page(path: Path, *, native_window: bool = False, keyslots: bool = T
                         ui.label('보안 업데이트가 중단되었습니다. 업데이트할 때 정한 새 비밀번호로 마무리하세요.')
                         if needs_previous_password(path):
                             ui.label('원본 확인을 위해 업데이트 전 비밀번호도 필요합니다.')
-                            previous = password_input('업데이트 전 비밀번호').props(
+                            previous = password_input('* 업데이트 전 비밀번호').props(
                                 'outlined autocomplete=off').classes('w-full')
                     legacy_candidate = not has_key_files(path)
                     if legacy_candidate:
                         ui.label('기존 비밀번호로 자료를 열면 보안 업데이트를 안내합니다.').classes('text-sm')
-                    password = password_input('기존 비밀번호' if legacy_candidate else 'DB 비밀번호').props('outlined autofocus').classes('w-full')
+                    password = password_input('* 기존 비밀번호' if legacy_candidate else '* DB 비밀번호').props('outlined autofocus').classes('w-full')
                     busy = False
 
                     async def unlock():

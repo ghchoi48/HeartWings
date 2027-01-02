@@ -41,11 +41,10 @@ class PreviewCard:
 
     def update(self):
         item = self.item
-        self.title.text = item.get('title' if self.section else 'label') or '이름 없음'
+        title = item.get('title' if self.section else 'label') or '이름 없음'
+        self.title.text = f'* {title}' if item.get('required') else title
         self.hint.text = item.get('description' if self.section else 'hint', '')
         flags = []
-        if item.get('required'):
-            flags.append('필수')
         if not item.get('printable', True):
             flags.append('출력 제외')
         if item.get('detailed'):

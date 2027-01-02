@@ -44,7 +44,7 @@ class RosterImportView:
                 self.register = ui.button(icon='person_add', on_click=self.save)
             self.register.disable()
         self.download.bind_text_from(self, 'kind', lambda kind: f'{TITLES[kind]} 서식 다운로드')
-        self.upload.bind_label_from(self, 'kind', lambda kind: f'{TITLES[kind]} XLSX 파일')
+        self.upload.bind_label_from(self, 'kind', lambda kind: f'* {TITLES[kind]} XLSX 파일')
         self.register.bind_text_from(self, 'kind', lambda kind: f'{TITLES[kind]} 등록')
         self.workspace.add_skip_buttons('학생 등록 건너뛰기', '교사 등록 건너뛰기', self.skip)
 

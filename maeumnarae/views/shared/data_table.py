@@ -18,14 +18,3 @@ def data_table(*, columns: list[dict], rows: list[dict], row_key: str,
             </div>
         ''')
     return table
-
-
-def person_page_size(table: ui.table, label: str) -> ui.select:
-    """학생·교사 검색 옆에 페이지당 인원 선택을 표시한다."""
-    def resize(event):
-        table.pagination = {**table.pagination, 'page': 1, 'rowsPerPage': event.value}
-
-    table.props(':rows-per-page-options="[]"')
-    size = table.pagination['rowsPerPage']
-    options = {n: f'{n}명' for n in sorted({10, 20, 30, size})}
-    return ui.select(options, value=size, label=label, on_change=resize).props('outlined dense').classes('table-size')

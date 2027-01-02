@@ -101,7 +101,7 @@ async def edit_form(editor, calendar, original, initial, scope, *, review=False)
         if scope:
             ui.badge(EDIT_SCOPES[scope]).props('outline')
         ui.label('입력한 내용은 구글로 전송됩니다. 학생 정보나 상담 기록을 입력하지 마세요.').classes('text-sm')
-        title = ui.input('일정 제목', value=initial.summary).props('outlined').classes('w-full')
+        title = ui.input('* 일정 제목', value=initial.summary).props('outlined').classes('w-full')
         times = EventTimeFields(as_local(initial.start), as_local(initial.end), type(initial.start) is date)
         if original:
             times.all_day.disable()

@@ -472,7 +472,7 @@ class CalendarView:
             with ui.context.client.content:
                 with ui.dialog().props('persistent') as dialog, ui.card().classes('w-full max-w-md p-6'):
                     ui.label('캘린더 수정' if item else '캘린더 추가').classes('text-xl font-bold')
-                    name = ui.input('캘린더 이름', value=item.name if item else '', placeholder='예: 학교 일정, 상담실 운영').props('outlined maxlength=100').classes('w-full')
+                    name = ui.input('* 캘린더 이름', value=item.name if item else '', placeholder='예: 학교 일정, 상담실 운영').props('outlined maxlength=100').classes('w-full')
                     color = ui.color_input('색상', value=item.color if item else '#2563eb',
                                            preview=True).props('outlined').classes('w-full')
                     color.picker.q_color.props('format-model=hex')

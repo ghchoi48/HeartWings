@@ -18,15 +18,15 @@ class ReservationFields:
         self.saving = False
         students, teachers, groups = options
         with ui.column().classes('w-full') as self.panel:
-            self.kind = ui.select(KINDS, label='일지 종류', value='individual').props('outlined').classes('w-full')
-            self.student = search_select(students, label='학생', with_input=True).props('outlined clearable').classes('w-full')
-            self.teacher = search_select(teachers, label='교직원', with_input=True).props('outlined clearable').classes('w-full')
-            self.group = search_select(groups, label='집단', with_input=True).props('outlined clearable').classes('w-full')
+            self.kind = ui.select(KINDS, label='* 일지 종류', value='individual').props('outlined').classes('w-full')
+            self.student = search_select(students, label='* 학생', with_input=True).props('outlined clearable').classes('w-full')
+            self.teacher = search_select(teachers, label='* 교직원', with_input=True).props('outlined clearable').classes('w-full')
+            self.group = search_select(groups, label='* 집단', with_input=True).props('outlined clearable').classes('w-full')
             self.case = ui.select({}, label='상담 사례').props('outlined').classes('w-full')
             self.hint = ui.label().classes('text-sm text-slate-500')
             with time_row:
-                self.start = time_input('시작 시각', value=current_time.strftime('%H:%M')).props('outlined').classes('flex-1 min-w-0')
-                self.duration = ui.number('시간 (분)', value=duration, min=1, max=1440, step=1).props('outlined').classes('flex-1 min-w-0')
+                self.start = time_input('* 시작 시각', value=current_time.strftime('%H:%M')).props('outlined').classes('flex-1 min-w-0')
+                self.duration = ui.number('* 시간 (분)', value=duration, min=1, max=1440, step=1).props('outlined').classes('flex-1 min-w-0')
         self.fields = (self.kind, self.student, self.teacher, self.group, self.case, self.start, self.duration)
         self.kind.on_value_change(self.refresh)
         self.student.on_value_change(self.refresh)
@@ -40,7 +40,9 @@ class ReservationFields:
         self.group.set_visibility(kind == 'group')
         self.case.set_visibility(student_kind)
         self.case.set_enabled(not self.saving and not self.loading and bool(self.case.options))
-        self.case.set_label('특별교육' if kind == 'special_education' else '상담 사례')
+        case_label = '특별교육' if kind == 'special_education' else '상담 사례'
+        required = kind == 'special_education' or bool(self.case.options)
+        self.case.set_label(f'* {case_label}' if required else case_label)
         if not student_kind:
             self.hint.text = '선택할 항목이 없으면 해당 관리 화면에서 먼저 등록해 주세요.'
         elif self.failed:

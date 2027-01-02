@@ -211,10 +211,10 @@ class EducationEventView:
         with self.details:
             fields = {}
             with ui.grid().classes('w-full gap-4').style('grid-template-columns: minmax(0, 1fr) minmax(0, 3fr)'):
-                fields['category'] = ui.select(['교육', '행사', '단체심리검사'], label='구분', value=initial['category']).props('outlined').classes('w-full min-w-0')
-                fields['title'] = ui.input('교육/행사명 (필수)', value=initial['title']).props('outlined maxlength=200').classes('w-full min-w-0')
+                fields['category'] = ui.select(['교육', '행사', '단체심리검사'], label='* 구분', value=initial['category']).props('outlined').classes('w-full min-w-0')
+                fields['title'] = ui.input('* 교육/행사명', value=initial['title']).props('outlined maxlength=200').classes('w-full min-w-0')
             with ui.row().classes('w-full items-start flex-nowrap'):
-                fields['event_date'] = DateInput('날짜 (필수)', value=initial['event_date'].isoformat()).props('outlined').classes('flex-1 min-w-0')
+                fields['event_date'] = DateInput('* 날짜', value=initial['event_date'].isoformat()).props('outlined').classes('flex-1 min-w-0')
                 fields['event_time'] = time_input('시각', value=initial['event_time']).props('outlined').classes('flex-1 min-w-0')
                 fields['duration_minutes'] = ui.number('운영 시간(분)', value=initial['duration_minutes'], min=1, max=1440, step=1).props('outlined').classes('flex-1 min-w-0')
             with ui.grid(columns=4).classes('w-full gap-4'):

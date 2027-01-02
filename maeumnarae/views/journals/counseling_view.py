@@ -728,11 +728,11 @@ class CounselingView:
             fields['category'] = ui.input('상담 유형', value=TARGET_CATEGORIES.get(target, initial['category']))
             fields['category'].set_visibility(False)
             with ui.grid(columns=4).classes('journal-fields w-full items-start'):
-                fields['starts_on'] = DateInput('상담 날짜', value=local_start.date().isoformat()).props('outlined').classes('w-full min-w-0')
-                fields['starts_time'] = time_input('시작 시각', value=local_start.time().isoformat()).props('outlined').classes('w-full min-w-0')
-                fields['duration_minutes'] = ui.number('상담 시간 (분)', value=initial['duration_minutes'], step=1).props('outlined').classes('w-full min-w-0')
+                fields['starts_on'] = DateInput('* 상담 날짜', value=local_start.date().isoformat()).props('outlined').classes('w-full min-w-0')
+                fields['starts_time'] = time_input('* 시작 시각', value=local_start.time().isoformat()).props('outlined').classes('w-full min-w-0')
+                fields['duration_minutes'] = ui.number('* 상담 시간 (분)', value=initial['duration_minutes'], step=1).props('outlined').classes('w-full min-w-0')
                 fields['duration_minutes'].on_value_change(lambda: setattr(fields['duration_minutes'], 'error', None))
-                fields['status'] = ui.select(STATUSES, label='상담 상태', value=initial['status']).props('outlined').classes('w-full min-w-0')
+                fields['status'] = ui.select(STATUSES, label='* 상담 상태', value=initial['status']).props('outlined').classes('w-full min-w-0')
             field_warnings = []
             with ui.grid(columns=3).classes('journal-fields w-full items-start'):
                 method = initial.get('counseling_method', '')
@@ -743,7 +743,7 @@ class CounselingView:
                     methods, label='상담 방법', value=method or None,
                 ).props('outlined clearable').classes('w-full min-w-0')
                 fields['counseling_target'] = ui.select(
-                    TARGET_LABELS, label='상담 대상', value=target,
+                    TARGET_LABELS, label='* 상담 대상', value=target,
                 ).props('outlined').classes('w-full min-w-0')
                 if target is None:
                     field_warnings.append(f'기존 상담 대상: {previous_target}. 상담 대상을 다시 선택해 주세요.')

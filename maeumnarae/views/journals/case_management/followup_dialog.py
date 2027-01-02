@@ -159,16 +159,16 @@ class FollowupDialog:
                     ui.button(label, on_click=lambda k=code: self.quick(k)).props('flat dense')
                 ui.button('직접 선택', on_click=lambda: self.day.menu.open()).props('flat dense')
             with ui.element('div').classes('w-full grid grid-cols-1 sm:grid-cols-3 gap-3'):
-                self.day = field(DateInput('예정일', value=day.isoformat() if day else ''))
-                self.clock = field(time_input('시작 시각 (한국)', value=journal.starts_at.time().isoformat()
+                self.day = field(DateInput('* 예정일', value=day.isoformat() if day else ''))
+                self.clock = field(time_input('* 시작 시각 (한국)', value=journal.starts_at.time().isoformat()
                                               if journal else '09:00'))
-                self.duration = field(ui.number('상담 시간 (분)', value=journal.duration_minutes if journal else duration,
+                self.duration = field(ui.number('* 상담 시간 (분)', value=journal.duration_minutes if journal else duration,
                                                 step=1))
             with ui.element('div').classes('w-full grid grid-cols-1 sm:grid-cols-2 gap-3'):
                 methods = list(dict.fromkeys(['면담', '전화상담', '사이버상담', '기타', method]))
                 self.method = field(ui.select([m for m in methods if m], label='상담 방법', value=method or None,
                                               clearable=True))
-                self.status = field(ui.select(STATUSES, label='추수 상담 상태',
+                self.status = field(ui.select(STATUSES, label='* 추수 상담 상태',
                                               value=self.original.status if journal else 'scheduled'))
         self.plan = field(ui.textarea('확인할 내용', value=record.plan if record else '')).props('rows=2 maxlength=20000')
         self.notes = field(ui.textarea('비고', value=record.notes if record else '')).props('rows=2 maxlength=20000')

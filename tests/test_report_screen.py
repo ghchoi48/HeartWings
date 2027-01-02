@@ -2655,11 +2655,11 @@ class ScreenTests(DatabaseTest):
             field = editor.selected
             editor.change_type(field, 'single')
             remember()
-            title = prop('항목 이름')
+            title = prop('* 항목 이름')
             title.value = '희'
             title.value = '희망 사항'
             remember()
-            prop('선택지 1').value = '첫 선택'
+            prop('* 선택지 1').value = '첫 선택'
             remember()
             prop('필수').value = True
             remember()
@@ -2753,28 +2753,29 @@ class ScreenTests(DatabaseTest):
                 return next(c for c in editor.details.descendants()
                             if isinstance(c, kind) and (c.props.get('label') or getattr(c, 'text', None)) == label)
 
-            title = prop(ui.input, '항목 이름')
+            title = prop(ui.input, '* 항목 이름')
             title.value = '가상 질문'
             prop(ui.textarea, '작성 안내 문구 (선택)').value = '가상 안내'
             prop(ui.switch, '필수').value = True
             prop(ui.checkbox, '출력에 포함').value = False
-            self.assertEqual(card.title.text, '가상 질문')
+            self.assertEqual(card.title.text, '* 가상 질문')
             self.assertEqual(card.hint.text, '가상 안내')
-            self.assertEqual(card.flags.text, '필수 · 출력 제외')
+            self.assertEqual(card.flags.text, '출력 제외')
             self.assertIs(temporary, card.control)
-            self.assertIs(title, prop(ui.input, '항목 이름'))
-            self.assertEqual(editor.locations[id(field)][2].text, card.title.text)
+            self.assertIs(title, prop(ui.input, '* 항목 이름'))
+            self.assertEqual(editor.locations[id(field)][2].text, '가상 질문')
+            self.assertEqual(field['label'], '가상 질문')
             self.assertNotIn('미리보기 전용 표식', draft.validate().model_dump_json())
             editor.add_field(section)
             other = editor.selected
             index_row = editor.locations[id(other)][1]
-            prop(ui.select, '입력 형식').value = 'single'
+            prop(ui.select, '* 입력 형식').value = 'single'
             choice = editor.preview.cards[id(other)]
             self.assertIsInstance(choice.control, ui.radio)
             self.assertIs(index_row, editor.locations[id(other)][1])
             option = other['choices'][0]
             choice.control.value = option['id']
-            prop(ui.input, '선택지 1').value = '변경 선택지'
+            prop(ui.input, '* 선택지 1').value = '변경 선택지'
             self.assertEqual(choice.control.options[option['id']], '변경 선택지')
             self.assertEqual(choice.control.value, option['id'])
             for required in (True, False):
@@ -2791,7 +2792,7 @@ class ScreenTests(DatabaseTest):
             self.assertIn('active', card.box.classes)
             self.assertNotIn('active', choice.box.classes)
             self.assertIn('selected', editor.locations[id(field)][1].classes)
-            self.assertEqual(prop(ui.input, '항목 이름').value, '가상 질문')
+            self.assertEqual(prop(ui.input, '* 항목 이름').value, '가상 질문')
             editor.select(section)
             prop(ui.textarea, '섹션 설명 (선택)').value = '섹션 설명 표식'
             self.assertEqual(editor.preview.cards[id(section)].hint.text, '섹션 설명 표식')

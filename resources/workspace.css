@@ -186,7 +186,6 @@ body, body.body--dark {
     box-shadow: none;
 }
 .q-table__container .q-table__top {
-    --input-height: 36px;
     --input-label-height: 20px;
     --input-label-size: var(--type-small);
     --input-inset: 12px;
@@ -195,12 +194,12 @@ body, body.body--dark {
     gap: 12px 20px;
     padding: 0 0 12px;
 }
-.q-table__top .table-search { flex: 2 1 180px; }
-.q-table__top .table-size { flex: 1 1 130px; }
+.q-table__top .table-search { flex: 2 1 180px; min-width: 0; }
+.q-table__top .table-search:has(.field-filter) { flex-basis: 260px; }
 .q-table__top :is(.q-field, .q-checkbox) { font-size: var(--table-body); }
-.q-table__top .q-checkbox { min-height: 36px; font-weight: 500; }
+.q-table__top .q-checkbox { min-height: 36px; font-weight: 500; letter-spacing: normal; }
 .q-table__top .q-field.q-field--labeled:not(.q-field--borderless) .q-field__label { font-weight: 500; }
-.q-table__top .q-btn.table-reset { min-height: 33px; font-size: var(--type-small); }
+.q-table__top .q-btn.table-reset { min-height: var(--input-height); font-size: var(--type-small); }
 .table-load-error {
     width: 100%;
     min-height: 78px;
@@ -311,12 +310,15 @@ body, body.body--dark {
     font-weight: 400;
 }
 .q-table__bottom-nodata-icon, .q-table__bottom .q-table__separator { display: none; }
-.q-table__bottom .q-table__control:has(.q-table__select) {
-    flex: 1 1 130px;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 4px;
+.q-table__bottom .q-table__control:has(.q-table__select) { order: 1; }
+.q-table__bottom .q-table__control > span.q-table__bottom-item {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
 }
+.q-table__bottom .q-table__select { flex: none; min-width: 78px; }
 .q-table__bottom .q-table__bottom-item { margin: 0; }
 .q-table__bottom .q-table__select .q-field__control {
     min-height: 36px;
@@ -329,14 +331,14 @@ body, body.body--dark {
 }
 .q-table__bottom .q-table__select :is(.q-field__native, .q-field__marginal) { min-height: 0; height: 34px; }
 .q-table__select.q-field--focused .q-field__control { outline: 2px solid var(--app-primary-accent); outline-offset: -2px; }
-.q-table__bottom .q-table__control:last-child { flex: 2 1 230px; }
+.q-table__bottom .q-table__control:last-child { flex: 1 1 160px; min-width: 0; }
 .table-pages {
     display: flex;
     align-items: center;
-    gap: 12px;
-    width: 100%;
+    gap: 4px;
+    flex: 1;
     min-height: 58px;
-    padding: 4px 15px;
+    padding: 4px 8px;
     border: 1px solid var(--app-divider);
     border-radius: var(--control-radius);
 }

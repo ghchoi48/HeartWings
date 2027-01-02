@@ -147,8 +147,8 @@ def show_security_update(database, enter, *, header):
         with ui.column().classes('w-full gap-3') as intro:
             ui.label('기존과 다른 비밀번호를 설정해 주세요. 상담 기록과 첨부파일, 설정은 유지됩니다.').classes('leading-relaxed')
             with ui.grid(columns=None).classes('w-full grid-cols-1 sm:grid-cols-2 gap-3'):
-                password = password_input(f'새 비밀번호 ({MIN_PASSWORD_LENGTH}글자 이상)').props('outlined autocomplete=new-password').classes('w-full')
-                repeat = password_input('새 비밀번호 확인').props(
+                password = password_input(f'* 새 비밀번호 ({MIN_PASSWORD_LENGTH}글자 이상)').props('outlined autocomplete=new-password').classes('w-full')
+                repeat = password_input('* 새 비밀번호 확인').props(
                     'outlined autocomplete=new-password').classes('w-full')
                 password.on('keydown.enter', lambda: repeat.run_method('focus'))
                 repeat.on('keydown.enter', proceed)

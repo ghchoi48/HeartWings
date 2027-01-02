@@ -22,7 +22,7 @@ def build_school_settings(repository: SchoolSettingsRepository,
         fields['neis_office_code'] = ui.select({'': '선택 안 함', **OFFICES}, value='',
                                               label='시도교육청').props('outlined').classes('w-full')
         fields['school_level'] = ui.select(
-            ['초등학교', '중학교', '고등학교', 'Wee센터'], value='중학교', label='학교급',
+            ['초등학교', '중학교', '고등학교', 'Wee센터'], value='중학교', label='* 학교급',
         ).props('outlined').classes('w-full')
         search_button = build_school_picker(fields, lambda: fields['neis_api_key'].value or '')
     ui.separator()
