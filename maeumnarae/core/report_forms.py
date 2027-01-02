@@ -1,6 +1,6 @@
 """항목식 보고서의 작성 당시 서식과 값. 화면·저장·검색·복원에서 공유한다."""
 
-from datetime import date
+from datetime import date, datetime
 from typing import Annotated, Literal
 
 from pydantic import (
@@ -22,6 +22,31 @@ Label = Annotated[str, StringConstraints(min_length=1, max_length=200)]
 EVIDENCE_ROLES = {'support': '가설을 뒷받침하는 기록', 'against': '가설과 일치하지 않는 기록', 'related': '관련 기록'}
 
 
+Fingerprint = Annotated[str, StringConstraints(pattern=r'^[a-f0-9]{64}$')]
+
+
+class ImportSource(InputModel):
+    """학생·사례·목표 ID와 생성 시각으로 같은 번호를 재사용한 다른 원본을 구분한다."""
+    source: Literal['intake', 'formulation', 'family', 'student', 'summary', 'goals', 'goal']
+    key: Positive
+    created: str = Field(min_length=1, max_length=80)
+    fields: tuple[Identifier, ...] = Field(max_length=8)
+    fingerprint: Fingerprint
+
+    @model_validator(mode='after')
+    def check_location(self):
+        datetime.fromisoformat(self.created)
+        if self.source not in ('intake', 'formulation') and len(self.fields) != 1:
+            raise ValueError('원본 항목을 확인하세요.')
+        return self
+
+
+class ImportTrace(InputModel):
+    # 문구나 행을 추가하면 한 항목에 여러 출처가 남을 수 있다.
+    sources: tuple[ImportSource, ...] = Field(min_length=1)
+    target: Fingerprint
+
+
 class EvidenceLink(InputModel):
     role: Literal['support', 'against', 'related']
     source: Literal['intake', 'journal', 'test']
@@ -29,7 +54,7 @@ class EvidenceLink(InputModel):
     created: str = Field(min_length=1, max_length=80)
     field_id: Identifier | None = None
     title: str = Field(min_length=1, max_length=500)
-    fingerprint: str = Field(pattern=r'^[a-f0-9]{64}$')
+    fingerprint: Fingerprint
 
     @model_validator(mode='after')
     def check_target(self):
@@ -325,6 +350,14 @@ class FormData(InputModel):
     model_config = ConfigDict(str_strip_whitespace=False, allow_inf_nan=False)
     definition: ReportForm
     values: dict[Identifier, Value]
+    origins: dict[Identifier, ImportTrace] = Field(default_factory=dict)
+
+    @model_serializer(mode='wrap')
+    def serialize(self, handler):
+        result = handler(self)
+        if not self.origins:
+            result.pop('origins', None)
+        return result
 
     @classmethod
     def new(cls, form: ReportForm, *, linked: dict[str, str] | None = None):
@@ -339,6 +372,9 @@ class FormData(InputModel):
     @model_validator(mode='after')
     def validate_values(self):
         fields = {field.id: field for field in self.definition.fields()}
+        if any(k not in fields or fields[k].type not in ('multiline', 'text', 'table', 'number', 'date')
+               for k in self.origins):
+            raise ValueError('가져온 항목의 위치를 확인하세요.')
         if self.values.keys() - fields.keys():
             raise ValueError('서식에 없는 보고서 항목입니다.')
         if sum(map(_length, self.values.values())) > MAX_TEXT:
@@ -356,7 +392,7 @@ class FormData(InputModel):
             raise ValueError('보고서 데이터 크기가 너무 큽니다.')
         return self
 
-    def updated(self, changes):
+    def updated(self, changes, *, origins=None):
         fields = {field.id: field for field in self.definition.fields()}
         if any(key not in fields or fields[key].type == 'linked' for key in changes):
             raise ValueError('편집할 수 없는 항목입니다.')
@@ -366,7 +402,8 @@ class FormData(InputModel):
                 fields[key].check(value)
                 value = clean_html(value)
             values[key] = value
-        return FormData(definition=self.definition, values=values)
+        return FormData(definition=self.definition, values=values,
+                        origins=self.origins if origins is None else origins)
 
     def visible_sections(self):
         visible = self.definition.visible_ids(self.values)

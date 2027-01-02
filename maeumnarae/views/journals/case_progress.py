@@ -29,7 +29,8 @@ SELECTED = r"""
     </div>
   </div>
 """
-OPTION = '<q-item v-bind="props.itemProps" style="padding: 1rem"><q-item-section>' + SELECTED + '</q-item-section></q-item>'
+OPTION = ('<q-item v-bind="props.itemProps" style="padding: 1rem"><q-item-section>' + SELECTED +
+          r"""<div class="text-sm q-mt-xs">{{ props.opt.label.split('\n')[3] }}</div></q-item-section></q-item>""")
 
 
 def case_label(case: CaseSummary) -> str:
@@ -37,6 +38,8 @@ def case_label(case: CaseSummary) -> str:
     return '\n'.join([
         ' '.join(case.title.splitlines()), STATES.get(case.status, '미지정'),
         f'완료 {case.completed_count}회 · 최근 상담 {last}',
+        ' · '.join(f'{name} {case.report_label(kind)}' for kind, name in
+                   [('intake', '접수'), ('formulation', '개념화'), ('closing', '종결')]),
     ])
 
 

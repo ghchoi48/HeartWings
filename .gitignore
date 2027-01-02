@@ -61,6 +61,8 @@
 !/tests/test_model_downloads.py
 !/tests/test_language_models.py
 !/tests/test_transcription.py
+!/tests/test_transcript_link.py
+!/tests/test_data_table.py
 !/tests/test_fullcalendar.py
 !/tests/test_google_api_storage.py
 !/tests/test_google_api.py

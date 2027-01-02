@@ -82,12 +82,17 @@ class DatabaseTest(TestCase):
     def v11(self, *, legacy=True):
         # dc6e27a의 65개 DDL은 그대로 유지한다. 학년도 기본값만 검사 시점에 맞춰 정규화한다.
         ddl = schema.SCHEMA[:65]
-        normalized = repr(ddl).replace(f'school_year INTEGER NOT NULL DEFAULT {current_school_year()}',
+        # 현재 초기화 코드가 필요로 하는 v17 열은 초기화 직후 제거해 v11 구조를 재현한다.
+        old = tuple(sql.split(',\n        counselor_role TEXT')[0] + '\n    )'
+                    if sql.startswith('CREATE TABLE school_settings (') else sql for sql in ddl)
+        normalized = repr(old).replace(f'school_year INTEGER NOT NULL DEFAULT {current_school_year()}',
                                        'school_year INTEGER NOT NULL DEFAULT 2026')
         self.assertEqual(hashlib.sha256(normalized.encode()).hexdigest(),
                          'e8fff89f2747ebab497aa80eb4c50bad1cb7251f3e7c58c1b055d8af7b162e7e')
         with patch.multiple(schema, SCHEMA=ddl, SCHEMA_VERSION=11, GOOGLE_API_SCHEMA=()), patch.object(live, 'SCHEMA_VERSION', 11):
             db = self.open('v11', legacy=legacy)
+            with db.session(write=True) as con:
+                con.execute('ALTER TABLE school_settings DROP COLUMN counselor_role')
             seed(db)
             return db, snapshot(db)
 
@@ -123,8 +128,8 @@ class DatabaseTest(TestCase):
 
 class MigrationTests(DatabaseTest):
     def test_v11_and_fresh_database_share_one_case_schema(self):
-        self.assertEqual(schema.SCHEMA_VERSION, 16)
-        self.assertEqual(schema.BACKUP_SCHEMA_VERSIONS, (9, 10, 11, 12, 13, 14, 15, 16))
+        self.assertEqual(schema.SCHEMA_VERSION, 18)
+        self.assertEqual(schema.BACKUP_SCHEMA_VERSIONS, tuple(range(9, 19)))
         self.assertEqual(set(full_columns(15)) - set(full_columns(11)), set(files.CASE_LABELS))
         self.assertEqual(len(CASE_TABLES), 11)
         self.assertEqual(sum(sql.startswith('CREATE TABLE ') for sql in CASE_SCHEMA), len(CASE_TABLES))
@@ -133,7 +138,10 @@ class MigrationTests(DatabaseTest):
         upgraded = self.upgraded_v11()
         query = 'SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name'
         with fresh.session() as left, upgraded.session() as right:
-            self.assertEqual(list(map(tuple, left.execute(query))), list(map(tuple, right.execute(query))))
+            def objects(con):
+                return [(kind, name, table, ' '.join((sql or '').split()).replace(' )', ')'))
+                        for kind, name, table, sql in con.execute(query)]
+            self.assertEqual(objects(left), objects(right))
 
     def test_incomplete_v12_cannot_be_opened_as_current(self):
         for legacy in (True, False):
@@ -433,13 +441,17 @@ class RepositoryTests(DatabaseTest):
             rows = cases.summaries(1)
             con.set_trace_callback(None)
         self.assertEqual(len(queries), 1)
-        for field in ('intake_html', 'report_html', 'closing_html', 'data_json', 'content_markdown'):
+        # 구 자유서식은 본문을 가져오지 않고 존재 여부만 판정한다.
+        for field in ('intake_html', 'report_html', 'closing_html'):
+            self.assertIn(f"trim(c.{field})<>''", queries[0])
+        for field in ('data_json', 'content_markdown'):
             self.assertNotIn(field, queries[0])
         self.assertEqual(len(rows), 10)
         self.assertEqual((rows[0].completed_count, rows[0].last_completed), (0, None))
         self.assertEqual((rows[-1].completed_count, rows[-1].scheduled_count), (2, 1))
         self.assertIn('2026.02.02', case_label(rows[-1]))
-        self.assertNotIn('case_reports', queries[0])
+        self.assertIn('r.review_json', queries[0])
+        self.assertEqual(rows[-1].report_label('closing'), '작성 중')
         self.assertIsNone(rows[-1].status)
         self.assertIsNone(self.repo.state())
 
@@ -483,10 +495,13 @@ class RepositoryTests(DatabaseTest):
                     view.selected = SimpleNamespace(id=1)
                     await view.load_cases()
                     self.assertEqual(view.selected_case.id, 2)
+                    self.assertTrue(all('미작성' in b.text for b in view.report_buttons))
+                    self.assertIn('개념화 미작성', view.case_select.options[2])
                     view.case_filter.set_value('active')
                     await asyncio.sleep(0)
                     self.assertEqual(list(view.case_options), [1])
                     self.assertEqual(view.case_select.value, 1)
+                    self.assertTrue(all('작성 중' in b.text for b in view.report_buttons))
                     view.editor_fields = {'title': SimpleNamespace(value='미저장')}
                     with patch('maeumnarae.views.journals.counseling_view.confirm_discard', return_value=False):
                         view.case_filter.set_value('closed')
@@ -497,8 +512,7 @@ class RepositoryTests(DatabaseTest):
                     view.case_filter.set_value('closed')
                     await asyncio.sleep(0)
                     self.assertEqual(list(view.case_options), [2])
-                    with patch('maeumnarae.views.journals.counseling_view.choose_state', return_value='active'):
-                        await view.change_state()
+                    await view.change_state(view.selected_case, 'active')
                     self.assertEqual(view.case_filter.value, 'all')
                     self.assertEqual(view.selected_case.id, 2)
                     self.assertIn('진행 중', view.case_select.options[2])
@@ -830,6 +844,9 @@ class BackupTests(DatabaseTest):
                 DeletionRepository(db).delete('case', 1)
                 self.assertFalse(search.search('표식', scopes=['individual']))
                 self.integrity(db)
+                db.lock()
+        # Windows에서는 열려 있는 세션의 잠금 파일을 읽을 수 없다.
+        source.lock()
         for path in self.root.rglob('*'):
             if path.is_file():
                 self.assertNotIn('원본표식'.encode(), path.read_bytes())
@@ -912,7 +929,7 @@ class BackupTests(DatabaseTest):
                 db = Database(PASSWORD, path)
                 with db.session(write=True) as con:
                     data = json.loads(con.execute('SELECT payload FROM partial_backup').fetchone()[0])
-                    for table in CASE_TABLES:
+                    for table in (*CASE_TABLES, 'student_genograms'):
                         data.pop(table, None)
                     if version < 11:
                         for row in data['student_enrollments']:
@@ -940,7 +957,7 @@ class BackupTests(DatabaseTest):
                 db = Database(PASSWORD, path)
                 with db.session(write=True) as con:
                     manifest = json.loads(con.execute('SELECT payload FROM partial_backup').fetchone()[0])
-                    for table in CASE_TABLES:
+                    for table in (*CASE_TABLES, 'student_genograms'):
                         manifest.pop(table, None)
                     con.execute('UPDATE partial_backup SET schema_version=?,payload=?', (version, json.dumps(manifest)))
                     for table in ('student_enrollments', 'students') if version == 9 else ('student_enrollments',):

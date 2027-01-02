@@ -7,6 +7,8 @@ from maeumnarae.views.shared.time_inputs import storage_time, time_input
 from maeumnarae.core.secure_upload import SecureUpload
 
 from nicegui import run, ui
+
+from maeumnarae.views.shared.data_table import data_table
 from maeumnarae.views.shared.search_fields import search_select
 import re
 
@@ -247,9 +249,9 @@ class LegacyImportView:
 
         def table(title, columns, rows):
             ui.label(f'{title} ({len(rows):,}건)').classes('text-base font-semibold')
-            return ui.table(columns=[dict(name=key, field=key, label=label, align='left', sortable=True)
+            return data_table(columns=[dict(name=key, field=key, label=label, align='left', sortable=True)
                               for key, label in columns], rows=rows, row_key='id', pagination=10
-                     ).props('flat bordered wrap-cells').classes('w-full')
+                     ).props('wrap-cells')
 
         with self.preview:
             with ui.row().classes('w-full gap-3 flex-wrap'):
@@ -274,7 +276,8 @@ class LegacyImportView:
                     if errors:
                         ui.label('오류가 남아 있으면 기록을 추가하지 않습니다. 교시 시작 시간이 비어 있다면 위에서 입력해 주세요.').classes('text-sm text-amber-800')
                         error_table = table('확인이 필요한 항목', [('sheet', '시트'), ('row', '원본 행'),
-                                            ('message', '확인할 내용'), ('action', '')], errors)
+                                            ('message', '확인할 내용'), ('action', '')], errors).classes('review-errors')
+                        error_table.add_slot('body-cell-message', '<q-td :props="props" class="review-message">{{ props.value }}</q-td>')
                         error_table.add_slot('body-cell-action', '''<q-td :props="props">
                             <q-btn v-if="props.row.row !== null" flat dense color="primary" label="수정"
                               @click="$parent.$emit('correct', props.row)" />

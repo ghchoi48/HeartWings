@@ -1,7 +1,13 @@
+const CELL_SIZE = 42;
+
 export default {
-  template: '<div class="grid-stack home-grid" @keydown="keyMove"><slot /></div>',
-  props: {layouts: Object, editing: Boolean, serial: Number, revision: Number},
-  emits: ['commit', 'visibility', 'cardSize'],
+  template: `<div class="home-grid-frame" :class="{'home-editing': editing}">
+    <div ref="grid" class="grid-stack home-grid" @keydown="keyMove">
+      <slot />
+    </div>
+  </div>`,
+  props: {maxColumns: Number, columns: Number, layout: Array, editing: Boolean, serial: Number, revision: Number},
+  emits: ['columns', 'commit', 'visibility', 'cardSize'],
   mounted() {
     this.visible = new IntersectionObserver(entries => {
       for (const e of entries) this.$emit('visibility', {id: e.target.dataset.instance, visible: e.isIntersecting});
@@ -16,10 +22,10 @@ export default {
       }
     });
     this.engine = GridStack.init({
-      column: 24, cellHeight: 42, margin: 8, auto: false, float: true, animate: false,
+      column: 1, cellHeight: CELL_SIZE, margin: 8, auto: false, float: true, animate: false,
       staticGrid: true, draggable: {handle: '.home-drag-handle', cancel: 'button,input,textarea,select,.q-btn'},
       resizable: {handles: 'e,s,se'},
-    }, this.$el);
+    }, this.$refs.grid);
     this.engine.on('dragstart resizestart', () => { this.dragging = true; });
     this.engine.on('dragstop resizestop', () => {
       this.dragging = false;
@@ -39,20 +45,28 @@ export default {
     this.engine = null;
   },
   watch: {
-    serial() { this.pending = false; this.$nextTick(() => this.sync(true)); },
-    editing() { this.$nextTick(() => this.sync(true)); },
+    serial() { this.pending = false; this.$nextTick(this.sync); },
+    columns() { this.$nextTick(this.sync); },
   },
   methods: {
-    sync(force = false) {
-      if (!this.engine || this.pending || this.dragging || !this.layouts) return;
+    sync() {
+      if (!this.engine || this.pending || this.dragging) return;
       const width = this.$el.clientWidth;
       if (!width) return;
-      const cols = width >= 1600 ? 24 : width >= 1200 ? 18 : width >= 900 ? 12 : width >= 600 ? 6 : 1;
-      if (!force && cols === this.columns) return;
-      this.columns = cols;
-      const layout = this.layouts[cols];
-      const elements = new Map(Array.from(this.$el.children, el => [el.dataset.instance, el]));
+      const cols = Math.max(1, Math.min(this.maxColumns, Math.floor(width / CELL_SIZE)));
+      if (cols !== this.requestedColumns) {
+        this.requestedColumns = cols;
+        this.$emit('columns', {columns: cols});
+      }
+      // Ignore stale responses while resizing, but apply deferred updates when shown again.
+      if (cols !== this.columns || !this.layout) return;
       const grid = this.engine;
+      if (this.appliedSerial === this.serial && grid.getColumn() === cols) return;
+      const layout = this.layout;
+      const container = this.$refs.grid;
+      // GridStack also uses the container width for pointer snapping.
+      container.style.width = `${cols * CELL_SIZE}px`;
+      const elements = new Map(Array.from(container.children, el => [el.dataset.instance, el]));
       grid.batchUpdate();
       for (const node of [...grid.engine.nodes]) {
         if (!elements.has(node.id)) {
@@ -74,6 +88,7 @@ export default {
       grid.load(layout.map(item => ({...item})), false);
       grid.batchUpdate(false);
       grid.setStatic(!this.editing);
+      this.appliedSerial = this.serial;
     },
     commit() {
       if (!this.engine) return;
@@ -83,7 +98,7 @@ export default {
         const {id, x, y, w, h} = el.gridstackNode;
         return {id, x, y, w, h};
       });
-      this.$emit('commit', {columns: this.columns, revision: this.revision, layout});
+      this.$emit('commit', {columns: this.engine.getColumn(), revision: this.revision, layout});
     },
     keyMove(e) {
       if (!this.editing || this.pending || !['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)) return;
@@ -94,7 +109,7 @@ export default {
       const n = el.gridstackNode;
       const dx = Number(e.key === 'ArrowRight') - Number(e.key === 'ArrowLeft');
       const dy = Number(e.key === 'ArrowDown') - Number(e.key === 'ArrowUp');
-      this.engine.update(el, {x: Math.max(0, Math.min(this.columns - n.w, n.x + dx)), y: Math.max(0, n.y + dy)});
+      this.engine.update(el, {x: Math.max(0, Math.min(this.engine.getColumn() - n.w, n.x + dx)), y: Math.max(0, n.y + dy)});
       this.commit();
     },
   },

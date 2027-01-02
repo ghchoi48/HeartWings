@@ -10,10 +10,11 @@ from nicegui import ui
 from maeumnarae.core.colors import contrasting_text_color, normalize_color
 from maeumnarae.core.paths import RESOURCE_ROOT
 from maeumnarae.core.settings_store import SettingsStore
-from maeumnarae.core.desktop import update_native_icon
+from maeumnarae.core.desktop import update_native_icon, update_native_zoom
 from maeumnarae.core.app_fonts import FONTS, FONT_FAMILIES, font_face_css
 
 MODES = {'auto': '자동 (기본값)', 'dark': '다크', 'light': '라이트'}
+ZOOM_LEVELS = range(75, 141, 5)
 
 DEFAULT_PRIMARY = '#076A62'
 PRIMARY_PRESETS = {
@@ -27,7 +28,7 @@ class DisplaySettings:
     def __init__(self, path: Path | None = None):
         self.path = path
         self.store = SettingsStore(path)
-        self.values = {'mode': 'auto', 'size': 16, 'font': 'NotoSansKR-VariableFont_wght.ttf', 'primary': DEFAULT_PRIMARY}
+        self.values = {'mode': 'auto', 'zoom': 100, 'font': 'NotoSansKR-VariableFont_wght.ttf', 'primary': DEFAULT_PRIMARY}
         if path and path.exists():
             try:
                 data = json.loads(path.read_text(encoding='utf-8'))
@@ -36,8 +37,10 @@ class DisplaySettings:
                         self.values['primary'] = color
                     if data.get('mode') in MODES:
                         self.values['mode'] = data['mode']
-                    if type(data.get('size')) is int and 12 <= data['size'] <= 22:
-                        self.values['size'] = data['size']
+                    if type(data.get('zoom')) is int and data['zoom'] in ZOOM_LEVELS:
+                        self.values['zoom'] = data['zoom']
+                    elif 'zoom' not in data and type(data.get('size')) is int and 12 <= data['size'] <= 22:
+                        self.values['zoom'] = round(data['size'] / 16 * 100 / ZOOM_LEVELS.step) * ZOOM_LEVELS.step
                     if data.get('font') in FONTS:
                         self.values['font'] = data['font']
             except (OSError, ValueError, TypeError):
@@ -97,6 +100,7 @@ class DisplaySettings:
             })();
         ''')
         self.apply_typography()
+        self.apply_zoom()
         self.apply_primary()
 
     def apply_primary(self) -> None:
@@ -109,10 +113,17 @@ class DisplaySettings:
 
     def apply_typography(self) -> None:
         ui.run_javascript(
-            f'document.documentElement.style.fontSize = {json.dumps(str(self.values["size"]) + "px")};'
             f'document.documentElement.style.setProperty("--app-font", '
             f'{json.dumps(FONT_FAMILIES[self.values["font"]])});'
         )
+
+    def apply_zoom(self) -> None:
+        factor = self.values['zoom'] / 100
+        if not update_native_zoom(factor):
+            ui.run_javascript(
+                f'document.documentElement.style.setProperty("--app-zoom", "{factor}");'
+                'window.dispatchEvent(new Event("resize"));'
+            )
 
     def change(self, key: str, value) -> None:
         if key == 'primary' and (color := normalize_color(value)):
@@ -125,9 +136,9 @@ class DisplaySettings:
         elif key == 'font' and value in FONTS:
             self.values[key] = value
             self.apply_typography()
-        elif key == 'size' and isinstance(value, (int, float)) and 12 <= value <= 22:
+        elif key == 'zoom' and isinstance(value, (int, float)) and value in ZOOM_LEVELS:
             self.values[key] = int(value)
-            self.apply_typography()
+            self.apply_zoom()
         else:
             return
         if self.path:
@@ -145,16 +156,16 @@ class DisplaySettings:
             'outlined hint="앱에 포함된 글꼴을 사용합니다."').classes('w-full')
         with ui.column().classes('w-full gap-1'):
             with ui.row().classes('w-full items-center justify-between'):
-                ui.label('글자 크기').classes('field-caption')
-                size_label = ui.label(f'{self.values["size"]} px').classes('slider-value')
+                ui.label('화면 배율').classes('field-caption')
+                zoom_label = ui.label(f'{self.values["zoom"]}%').classes('slider-value')
 
-            def resize(e):
-                self.change('size', e.value)
-                size_label.text = f'{self.values["size"]} px'
-
-            ui.slider(min=12, max=22, step=1, value=self.values['size'], on_change=resize).props(
-                'aria-label="글자 크기" track-size=6px thumb-size=20px').classes('field-slider')
-            ui.label('작게 12px · 기본 16px · 크게 22px').classes('text-sm text-slate-500')
+            slider = ui.slider(min=ZOOM_LEVELS[0], max=ZOOM_LEVELS[-1], step=ZOOM_LEVELS.step,
+                               value=self.values['zoom'],
+                               on_change=lambda e: zoom_label.set_text(f'{e.value:g}%')).props(
+                'aria-label="화면 배율" track-size=6px thumb-size=20px').classes('field-slider')
+            # 드래그 중 슬라이더 자체가 움직이지 않도록 놓을 때 적용한다.
+            slider.on('change', lambda e: self.change('zoom', e.args))
+            ui.label(f'축소 {ZOOM_LEVELS[0]}% · 기본 100% · 확대 {ZOOM_LEVELS[-1]}%').classes('text-sm text-slate-500')
         self._color_control()
         ui.label('변경 사항은 즉시 적용되고 자동으로 저장됩니다.').classes('text-sm text-slate-500')
 

@@ -34,7 +34,7 @@ _CONSULTATIONS = """
 
 
 class ClosingRepository(CaseReferenceRepository):
-    def excerpts(self, kind):
+    def excerpts(self, kind, *, locations=False):
         if kind not in ('intake', 'formulation'):
             raise ValueError
         with self._session() as con:
@@ -44,8 +44,8 @@ class ClosingRepository(CaseReferenceRepository):
             target = 'initial_concern' if kind == 'intake' else 'understanding'
             if report and isinstance(report.data, FormData):
                 by_id = {fid: role for role, fid in roles_for(report.data.definition).items()}
-                for key, label, text in report_items(report.data):
-                    key = by_id.get(key, key)
+                for field_id, label, text in report_items(report.data):
+                    key = by_id.get(field_id, field_id)
                     if kind == 'intake':
                         if key not in ('referral_route', 'referral_types', 'referral_other',
                                        'presenting_problem', 'statements', 'body'):
@@ -53,10 +53,16 @@ class ClosingRepository(CaseReferenceRepository):
                         target = 'referral' if key.startswith('referral_') else 'initial_concern'
                     elif key == 'approach':
                         continue
-                    items.append((target, label, text))
+                    item = (target, label, text)
+                    items.append((item, report.created_at, (field_id,)) if locations else item)
             if text := editor_text(legacy.html):
-                items.append(('initial_concern' if kind == 'intake' else 'understanding', '기존 자유서식', text))
+                item = ('initial_concern' if kind == 'intake' else 'understanding', '기존 자유서식', text)
+                items.append((item, legacy.created_at, ()) if locations else item)
             return items
+
+    def goal_histories(self):
+        with self._session() as con:
+            return self._goal_histories(con, lambda: None)
 
     def summary(self):
         with self._session() as con:

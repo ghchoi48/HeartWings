@@ -6,10 +6,11 @@ from nicegui import run, ui
 
 from maeumnarae.core.database import DatabaseError
 from maeumnarae.core.dates import KST
+from maeumnarae.core.report_forms import ImportSource
 from maeumnarae.repositories.journals.closing_repo import ClosingRepository
-from maeumnarae.services.case_management.closing import goal_rows
-from maeumnarae.services.case_management.report_roles import summary_targets
-from maeumnarae.views.journals.case_management.references import PAGE_SIZE, append_text
+from maeumnarae.services.case_management.report_import import ImportItem, append_rows, fingerprint, goal_items, summary_items
+from maeumnarae.views.journals.case_management.report_import import Selection
+from maeumnarae.views.journals.case_management.references import PAGE_SIZE, appended_text
 
 
 class ClosingTools:
@@ -70,7 +71,7 @@ class ClosingTools:
             elif key in ('goals', 'assessment'):
                 items = await run.io_bound(self.repo.page, 'goal', offset=offset, limit=PAGE_SIZE + 1)
             else:
-                items = await run.io_bound(self.repo.excerpts, key)
+                items = await run.io_bound(self.repo.excerpts, key, locations=True)
             if not self.live() or message.is_deleted:
                 return
             with panel:
@@ -82,8 +83,8 @@ class ClosingTools:
                     return
                 if key in ('intake', 'formulation'):
                     message.text = '선택한 문구를 해당 항목 끝에 추가합니다.'
-                    for item in items:
-                        self.excerpt(key, item)
+                    for item, created, ids in items:
+                        self.excerpt(key, item, (created, ids))
                     return
                 if key == 'consultations':
                     message.text = ('교사 자문 목록에서 이 사례와 관련된 기록만 연결하세요. 연결과 해제는 즉시 저장됩니다. '
@@ -109,7 +110,7 @@ class ClosingTools:
             if self.live() and not message.is_deleted:
                 message.text = '자료를 불러오지 못했습니다. 사례를 다시 확인하세요.'
 
-    def excerpt(self, kind, item):
+    def excerpt(self, kind, item, location):
         target, title, text = item
         with ui.expansion(title).classes('w-full'):
             excerpt = ui.textarea(value=text).props('outlined rows=4').classes('w-full')
@@ -120,74 +121,45 @@ class ClosingTools:
                 destination = ui.select(options, value=target if target in options else next(iter(options)),
                                         label='삽입 위치').props('outlined dense')
             ui.button('문구 추가', on_click=lambda: self.append(
-                kind, item, destination.value if destination else target, excerpt)).props('flat')
+                kind, item, destination.value if destination else target, excerpt, location)).props('flat')
 
-    async def append(self, kind, item, target, excerpt):
+    async def append(self, kind, item, target, excerpt, location=None):
         if not self.live() or excerpt.is_deleted or not (excerpt.value or '').strip():
             return
         try:
-            current = await run.io_bound(self.repo.excerpts, kind)
+            current = await run.io_bound(self.repo.excerpts, kind, locations=True)
         except (DatabaseError, ValueError):
             current = []
         if not self.live() or excerpt.is_deleted:
             return
-        if item not in current:
+        matches = [(created, ids) for entry, created, ids in current
+                   if entry == item and (location is None or location == (created, ids))]
+        if len(matches) != 1:
             ui.notify('원본을 확인할 수 없습니다. 다시 불러와 주세요.', type='warning')
             return
-        append_text(self.controls[target], 'multiline', excerpt.value or '')
+        value = appended_text(self.controls[target].value or '', 'multiline', excerpt.value)
+        try:
+            created, ids = matches[0]
+            source = ImportSource(source=kind, key=self.dialog.case.id, created=created.isoformat(),
+                                  fields=ids, fingerprint=fingerprint(item[2]))
+            key = self.roles[target]
+            self.dialog.imports.write({key: value}, items={key: ImportItem(item[1], item[2], True, source)},
+                                      append={key})
+        except ValueError:
+            ui.notify('항목 형식이나 분량을 확인하세요.', type='warning')
+            return
         ui.notify('보고서에 추가했습니다.')
 
     def summary(self, values, message):
-        message.text = '저장하거나 직접 입력한 값은 유지됩니다. 교체할 항목은 먼저 비워 주세요.'
-        choices = {}
-        values = summary_targets(self.roles, values)
-        for field in self.view.form.fields():
-            key = field.id
-            if key not in values:
-                continue
-            value = values[key]
-            control = self.view.controls[key]
-            if control.value == value or (value == '' and control.value is None):
-                continue
-            allowed = self.can_fill(key)
-            display = '없음' if value == '' else value
-            label = f'{field.label} · {display}' + ('' if allowed else ' (기존 값 유지)')
-            choices[key] = ui.checkbox(label, value=allowed).classes('whitespace-pre-wrap break-all')
-            choices[key].set_enabled(allowed)
-        if not choices:
-            message.text = '현재 집계와 같습니다.'
-            return
+        def reload_items():
+            return summary_items(self.roles, self.repo.summary(), self.dialog.case)
 
-        async def apply():
-            if not self.live() or message.is_deleted:
-                return
-            try:
-                current = await run.io_bound(self.repo.summary)
-            except (DatabaseError, ValueError):
-                current = {}
-            if not self.live() or message.is_deleted:
-                return
-            current = summary_targets(self.roles, current)
-            if any(current.get(k) != v for k, v in values.items() if k != self.roles.get('as_of')):
-                message.text = '집계 대상이 변경되었거나 확인할 수 없습니다. 다시 집계해 주세요.'
-                return
-            changes = {k: values[k] for k, option in choices.items() if option.value and self.can_fill(k)}
-            try:
-                self.dialog.editor.data.updated({**self.view.changes(), **changes})
-            except ValueError:
-                message.text = '입력값이나 집계 자료가 서식의 허용 범위를 벗어납니다.'
-                return
-            for key, value in changes.items():
-                self.view.controls[key].value = value
-                self.dialog.automatic[key] = value
-            self.panels['summary'].clear()
-            self.dialog.refresh()
-
-        ui.button('선택 항목 반영', on_click=apply).set_enabled(any(c.enabled for c in choices.values()))
-
-    def can_fill(self, key):
-        current = self.view.controls[key].value
-        return current in ('', None) or current == self.dialog.automatic.get(key)
+        selection = Selection(self.dialog.imports, summary_items(self.roles, values, self.dialog.case), message,
+                              reload_items, self.panels['summary'].clear)
+        selection.render()
+        if selection.boxes:
+            ui.button('선택 항목 반영', on_click=selection.apply)
+        return selection
 
     async def link(self, item, message):
         if not self.live() or message.is_deleted:
@@ -207,21 +179,16 @@ class ClosingTools:
             history = await run.io_bound(self.repo.goal_history, item.key)
             if not self.live() or message.is_deleted:
                 return
-            plan, outcomes = goal_rows(history)
-            additions = {'outcomes': outcomes} if 'outcomes' in self.controls else {}
-            if key == 'goals':
-                additions['plans'] = [plan]
-            changes = self.view.changes()
-            for name, rows in additions.items():
-                control = self.controls[name]
-                existing = control.value
-                additions[name] = [row for row in rows if row not in existing]
-                changes[self.roles[name]] = existing + additions[name]
-            self.dialog.editor.data.updated(changes)
-            for name, rows in additions.items():
-                for row in rows:
-                    self.controls[name].add(row)
-            message.text = '선택한 목표를 반영했습니다.' if any(additions.values()) else '같은 내용이 이미 있습니다.'
+            if item.created and datetime.fromisoformat(item.created) != history.goal.created_at:
+                message.text = '목표가 바뀌었습니다. 다시 불러와 주세요.'
+                return
+            roles = {role: fid for role, fid in self.roles.items() if role == 'outcomes' or
+                     (role == 'plans' and key == 'goals')}
+            items = goal_items(roles, [history])
+            changes = {fid: append_rows(role, self.controls[role].value, items[fid].value)
+                       for role, fid in roles.items()}
+            count = self.dialog.imports.write(changes, items=items, append=changes)
+            message.text = '선택한 목표를 반영했습니다.' if count else '같은 내용이 이미 있습니다.'
         except (DatabaseError, ValueError):
             if self.live() and not message.is_deleted:
                 message.text = '목표를 추가할 수 없습니다. 원본과 보고서 분량을 확인하세요.'

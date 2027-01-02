@@ -2,14 +2,14 @@
 
 from typing import Literal
 
-from maeumnarae.core.case_models import CaseReportInput, ReportData, ReportKind
+from maeumnarae.core.case_models import CaseReportInput, ReportData, ReportKind, ReportReview
 from maeumnarae.core.report_forms import FormData, ReportForm
 from maeumnarae.core.rich_text import clean_html
 from maeumnarae.repositories.journals.case_report_repo import CaseReportRepository
 from maeumnarae.services.case_management.report_render import render_html
 
 Mode = Literal['legacy_html', 'structured', 'preview']
-SEPARATE_SOURCES = '자유서식과 항목별 보고서는 자동 변환되지 않습니다. 각 원본과 작성 중인 내용을 따로 유지합니다.'
+SEPARATE_SOURCES = '자유서식과 항목별 서식은 자동 변환되지 않습니다. 각 서식에서 따로 저장해 주세요.'
 
 
 class ReportEditor:
@@ -26,6 +26,7 @@ class ReportEditor:
         self._html = self._initial_html
         self._source = 'legacy_html'
         self.mode: Mode = 'legacy_html'
+        self.reviews = {'legacy_html': self.legacy.review, 'structured': self.saved_review('structured')}
         self.data = None
         if self.notice:
             return
@@ -40,6 +41,28 @@ class ReportEditor:
     @property
     def source(self):
         return self._source
+
+    def saved_review(self, source):
+        report = self.legacy if source == 'legacy_html' else self.original
+        return report.review if report else ReportReview(version=1)
+
+    @property
+    def review(self):
+        return self.reviews[self.source]
+
+    @review.setter
+    def review(self, value):
+        # 임시저장용 얕은 사본과 변경 가능한 사전을 공유하지 않는다.
+        self.reviews = {**self.reviews, self.source: value}
+
+    def set_work_state(self, state):
+        if state == 'complete' and self.source == 'structured' and self.data.missing():
+            raise ValueError('필수 항목을 입력한 뒤 작성 완료를 선택하세요.')
+        self.review = ReportReview(version=1, state=state, marks=self.review.marks)
+
+    def recheck(self):
+        if self.review.state == 'complete':
+            self.set_work_state('review')
 
     def saved(self, report):
         """이전에 캡처한 원본만 갱신한다. 다른 형식과 저장 중 추가 입력은 유지한다."""
@@ -81,16 +104,21 @@ class ReportEditor:
             raise ValueError('자유서식 작성 모드에서만 편집할 수 있습니다.')
         if html == self._html:
             return
-        if html == self._initial_html:
-            self._html = self._initial_html
-            return
-        cleaned = clean_html(html)
-        self._html = CaseReportInput(kind=self.legacy.kind, format='legacy_html', html=cleaned).html
+        cleaned = self._initial_html if html == self._initial_html else clean_html(html)
+        value = CaseReportInput(kind=self.legacy.kind, format='legacy_html', html=cleaned).html
+        if value != self._html:
+            self.recheck()
+            self._html = value
 
     def update(self, changes):
         if self.mode != 'structured' or not isinstance(self.data, FormData):
             raise ValueError('이 모드 또는 서식에서는 항목을 편집할 수 없습니다.')
-        self.data = self.data.updated(changes)
+        if not changes:
+            return
+        updated = self.data.updated(changes)
+        if updated.values != self.data.values:
+            self.recheck()
+        self.data = updated
 
     def preview(self, *, show_empty=False):
         return render_html(self.html if self._source == 'legacy_html' else self.data, show_empty=show_empty)
@@ -100,7 +128,7 @@ class ReportEditor:
             raise ValueError('작성 모드에서 저장하세요.')
         if self.mode == 'legacy_html':
             html = self.legacy.html if self._html == self._initial_html else self._html
-            return CaseReportInput(kind=self.legacy.kind, format='legacy_html', html=html)
+            return CaseReportInput(kind=self.legacy.kind, format='legacy_html', html=html, review=self.review)
         if not isinstance(self.data, FormData):
             raise ValueError('입력 유형을 확인할 수 없는 이전 항목별 서식은 읽기 전용입니다.')
-        return CaseReportInput.from_form(self.data)
+        return CaseReportInput.from_form(self.data, review=self.review)

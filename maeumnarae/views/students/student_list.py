@@ -4,6 +4,8 @@ from collections.abc import Awaitable, Callable
 from inspect import isawaitable
 
 from nicegui import events, run, ui
+
+from maeumnarae.views.shared.data_table import data_table, person_page_size
 from maeumnarae.views.shared.scroll_card import scroll_card
 from maeumnarae.views.shared.search_fields import search_input
 
@@ -34,30 +36,37 @@ class StudentList:
                 ui.label('학생 목록').classes('text-xl font-bold')
                 if on_add is not None:
                     ui.button('학생 추가', icon='person_add', on_click=on_add)
-            with ui.row().classes('w-full items-center gap-2') as self.retry:
-                ui.label('학생 목록을 불러오지 못했습니다.').classes('text-sm text-slate-600')
-                ui.button('다시 시도', on_click=self.reload).props('flat dense')
+            with ui.row().classes('table-load-error items-center justify-between gap-2') as self.retry:
+                ui.label('학생 목록을 불러오지 못했습니다.')
+                ui.button('다시 시도', on_click=self.reload).props('outline dense')
             self.retry.set_visibility(False)
             columns = [
-                {'name': name, 'label': label, 'field': name, 'align': 'left'}
+                {'name': name, 'label': label, 'field': name, 'align': 'left', 'sortable': True}
                 for name, label in [('name', '이름'), ('nickname', '별명'), ('gender', '성별'), ('grade', '학년'), ('classroom', '반')]
             ]
-            self.table = ui.table(columns=columns, rows=[], row_key='id', pagination={
+            self.table = data_table(columns=columns, rows=[], row_key='id', pagination={
                 'rowsPerPage': self.page_size, 'sortBy': None, 'descending': False, 'page': 1,
-            }).classes('w-full').props(
-                'flat :rows-per-page-options="[10, 20, 30]" rows-per-page-label="페이지당 학생 수" '
+            }).props(
+                'loading-label="학생 목록을 불러오는 중입니다." '
                 'no-data-label="등록된 학생이 없습니다" no-results-label="검색 결과가 없습니다"')
             with self.table.add_slot('top'):
-                search = search_input('학생 검색', placeholder='이름, 별명, 성별, 학년, 반').props(
-                    'outlined dense clearable').classes('w-full').bind_value(self.table, 'filter')
+                search = search_input('학생 검색', with_icon=False, placeholder='이름, 별명, 성별, 학년, 반').props(
+                    'outlined dense clearable').classes('table-search').bind_value(self.table, 'filter')
+                filters = []
                 if risk_group_filter:
-                    with search.add_slot('append'):
-                        ui.checkbox('위험관리군', on_change=self._change_risk_group_filter).props(
-                            'dense').classes('field-filter').tooltip(
-                                '위험군, 고위험군, 관심군(일반·우선) 학생만 표시합니다.')
+                    filters.append(ui.checkbox('위험관리군', on_change=self._change_risk_group_filter).props('dense').tooltip(
+                        '위험군, 고위험군, 관심군(일반·우선) 학생만 표시합니다.'))
                 if special_education_filter:
-                    with ui.row().classes('w-full items-center gap-x-4 gap-y-0'):
-                        ui.checkbox('일지 있음', on_change=self._change_special_education_filter).props('dense')
+                    filters.append(ui.checkbox('일지 있음', on_change=self._change_special_education_filter).props('dense'))
+
+                def reset_filters():
+                    search.value = ''
+                    for checkbox in filters:
+                        checkbox.value = False
+                    self.table.pagination = {**self.table.pagination, 'page': 1}
+
+                ui.button('필터 초기화', on_click=reset_filters).props('flat dense').classes('table-reset')
+                person_page_size(self.table, '페이지당 학생 수')
             self.table.on('rowClick', self._select_student,
                           js_handler='(event, row) => emit(row.id)')
         if autoload:
@@ -69,6 +78,7 @@ class StudentList:
         request = self.list_request
         self.table.rows = []
         self.retry.set_visibility(False)
+        self.table.props(remove='hide-no-data')
         self.table.props('loading')
         try:
             students = []
@@ -83,6 +93,7 @@ class StudentList:
                     break
         except DatabaseError as error:
             if request == self.list_request:
+                self.table.props('hide-no-data')
                 self.retry.set_visibility(True)
                 ui.notify(str(error), type='negative')
             return

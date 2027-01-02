@@ -39,18 +39,21 @@ def graph_rows(text):
     return rows
 
 
-def graph(text):
+def graph(text, *, bounds=None, editing=False):
     rows = graph_rows(text)
     numbers = [n for _, _, n in rows if n is not None]
-    if not numbers:
+    if not numbers and (not editing or not rows):
         return _text(text)
-    low, high = min(0, min(numbers)), max(0, max(numbers))
+    low, high = bounds or (min([0, *numbers]), max([0, *numbers]))
+    origin = min(high, max(low, 0))
     unit = 100 / (high - low or 1)
     bars = []
     for label, raw, score in rows:
         bar = ''
-        if score is not None:
-            left, width = (min(score, 0) - low) * unit, abs(score) * unit
+        if editing and not raw:
+            raw = '미평가'
+        if score is not None and low <= score <= high:
+            left, width = (min(score, origin) - low) * unit, abs(score - origin) * unit
             bar = f'<span style="margin-left:{left:.3f}%;width:{width:.3f}%"></span>'
         bars.append(f'<div><span>{_text(label)}</span><div>{bar}</div><strong>{_text(raw)}</strong></div>')
     return '<div class="closing-graph">' + ''.join(bars) + '</div>'

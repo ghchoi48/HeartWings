@@ -8,7 +8,7 @@ from maeumnarae.views.shared.form_inputs import DateInput
 from maeumnarae.views.shared.scroll_card import scroll_card, shadow_scroll
 from maeumnarae.core.counseling_targets import TARGET_CATEGORIES, TARGET_LABELS, normalize_target
 from maeumnarae.core.dates import KST
-from maeumnarae.core.case_models import CaseSummary, HTML_FIELDS
+from maeumnarae.core.case_models import CaseSummary, HTML_FIELDS, WORK_LABELS
 from maeumnarae.repositories.journals.case_data_repo import CaseDataRepository
 from maeumnarae.views.journals.case_management.goal_dialog import GoalDialog
 from maeumnarae.views.journals.case_management.relationship_dialog import RelationshipDialog
@@ -92,6 +92,18 @@ class CounselingView:
             self.relationships.set_enabled(enabled)
         for button in self.report_buttons:
             button.set_enabled(enabled)
+        self.update_report_labels(self.selected_case if enabled else None)
+
+    def update_report_labels(self, case):
+        for kind, (button, label) in getattr(self, 'report_labels', {}).items():
+            if not isinstance(case, CaseSummary):
+                button.text = label
+                continue
+            states = case.report_states.get(kind, {})
+            status = case.report_label(kind)
+            if len(states) == 2:
+                status = f"자유 {WORK_LABELS[states['legacy_html']]} · 항목별 {WORK_LABELS[states['structured']]}"
+            button.text = f'{label} · {status}'
 
     def __init__(self, students: StudentRepository, counseling: CounselingRepository,
                  on_saved: Callable[[int], Awaitable[None]] | None = None,
@@ -190,6 +202,7 @@ class CounselingView:
                     with ui.row().classes('journal-tools w-full items-center'):
                         self.report_menu = ui.dropdown_button('사례 보고서', icon='description', auto_close=True).props('flat dense')
                         self.report_buttons = []
+                        self.report_labels = {}
                         with self.report_menu, ui.column().classes('gap-0 items-stretch w-max'):
                             for label, icon, field in (
                                 ('접수 면접', 'assignment_ind', 'intake_html'),
@@ -202,6 +215,8 @@ class CounselingView:
                                 ).props('flat align=left no-wrap')
                                 button.disable()
                                 self.report_buttons.append(button)
+                                kind = next(k for k, column in HTML_FIELDS.items() if column == field)
+                                self.report_labels[kind] = button, label
                             ui.separator()
                             ui.button('서식 관리', icon='tune', on_click=self.manage_templates).props('flat align=left no-wrap')
                         self.relationships = ui.button('생태도', icon='hub',
@@ -373,6 +388,7 @@ class CounselingView:
             self.case_message.text = '사례가 삭제되었습니다. 학생을 다시 선택하세요.'
             return
         self.selected_case = current
+        self.update_report_labels(current)
         self.case_options = {c.id: c for c in self.filtered_cases(cases, current.id)}
         self.case_select.set_options({key: case_label(c) for key, c in self.case_options.items()}, value=current.id)
         self.case_message.text = f'상담 사례 {len(self.case_options)}건'

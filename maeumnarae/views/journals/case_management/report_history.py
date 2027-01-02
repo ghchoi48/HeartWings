@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from nicegui import run, ui
 
-from maeumnarae.core.case_models import HTML_FIELDS
+from maeumnarae.core.case_models import HTML_FIELDS, WORK_LABELS
 from maeumnarae.core.database import ConflictError, DatabaseError
 from maeumnarae.core.dates import KST
 from maeumnarae.core.report_forms import FormData
@@ -56,7 +56,7 @@ def _panel(view, title):
         with dialog, ui.card().classes('w-[56rem] max-w-[96vw] max-h-[90vh] overflow-auto gap-3'):
             with ui.row().classes('w-full items-center justify-between'):
                 ui.label(title).classes('text-lg font-bold')
-                ui.button(icon='close', on_click=dialog.close).props('flat round aria-label=닫기')
+                ui.button(icon='close', on_click=dialog.close).props('flat round aria-label=닫기').tooltip('닫기')
             yield dialog
     finally:
         if not dialog.is_deleted:
@@ -76,21 +76,26 @@ class ReportHistory:
         self.view = view
         self.modes = modes
         self.count = getattr(view.editor, 'draft_count', 0)
-        self.recovery = ui.button(icon='restore_page', on_click=self.open_drafts).props('dense outline')
-        self.update_count()
-        self.keep = ui.button('임시저장 후 닫기', on_click=view.keep_and_close).props('dense flat')
-        self.versions = ui.button('버전 기록', icon='history', on_click=self.open_versions).props('dense flat')
-        self.versions.set_enabled(view.case is not None)
-        with ui.button('저장 정보', icon='edit_note').props('dense flat'), ui.menu() as menu:
-            menu.on('before-show', self.load_sessions)
-            with ui.column().classes('p-4 w-80 max-w-full gap-3'):
+        with ui.element('div'):
+            self.versions = ui.button('버전 기록', icon='history', on_click=self.open_versions).props(
+                'flat align=left').classes('w-full')
+            self.versions.set_enabled(view.case is not None)
+            ui.tooltip('사례를 먼저 저장해 주세요.').bind_visibility_from(
+                self.versions, 'enabled', backward=lambda v: not v)
+        with view.card, ui.dialog() as info:
+            info.on('before-show', self.load_sessions)
+            with ui.card().classes('p-4 w-80 max-w-full gap-3'):
                 ui.label('다음 정식 저장에 기록할 정보').classes('font-semibold')
                 self.reason = ui.input('변경 사유 (선택)').props('outlined dense maxlength=500').classes('w-full')
                 self.session = ui.select({}, label='관련 상담 회기 (선택)', clearable=True).props(
                     'outlined dense').classes('w-full')
                 self.session.set_enabled(view.case is not None)
                 ui.label('본문이 바뀔 때만 새 버전이 생깁니다.').classes('text-sm')
-                ui.button('확인', on_click=menu.close).classes('self-end').props('flat')
+                ui.button('확인', on_click=info.close).classes('self-end').props('flat')
+        ui.button('저장 정보', icon='edit_note', on_click=info.open).props('flat align=left')
+        self.recovery = ui.button(icon='restore_page', on_click=self.open_drafts).props('flat align=left')
+        self.update_count()
+        self.keep = ui.button('임시저장 후 닫기', icon='save_as', on_click=view.keep_and_close).props('flat align=left')
 
     def update_count(self):
         self.recovery.text = f'임시본 {self.count}건 · 복구 또는 폐기'
@@ -103,9 +108,11 @@ class ReportHistory:
                 options = await run.io_bound(_sessions, CaseReportRepository(view.cases.database, view.case))
                 if view.live():
                     self.session.set_options(options)
+                    return options
             except DatabaseError:
                 if view.live():
                     ui.notify('회기를 불러오지 못했습니다.', type='warning')
+        return {}
 
     def committed(self):
         self.reason.value = ''
@@ -160,7 +167,7 @@ class ReportHistory:
                 return
             with _panel(view, self.modes[mode] + ' · 버전 기록') as dialog:
                 if current:
-                    ui.label(f'현재 버전 {current.revision} · {_time(current.updated_at)}').classes('font-semibold')
+                    ui.label(f'현재 버전 {current.revision} · {_time(current.updated_at)} · {WORK_LABELS[current.review.state]}').classes('font-semibold')
                     ui.label(f'{current.change_reason or "사유 미기록"} · {sessions.get(current.counseling_id, "회기 미지정")}')
                     ui.button('현재본을 비교 기준으로', on_click=lambda: dialog.submit(('base', None))).props('flat dense')
                 if target:
@@ -194,6 +201,7 @@ class ReportHistory:
                 target = selected
                 continue
             with _panel(view, f'버전 {number} · {_time(selected.updated_at)}') as dialog:
+                ui.label('작성 상태 · ' + WORK_LABELS[selected.review.state])
                 if action == 'read':
                     ui.html(render_html(selected.data or selected.html)).classes('w-full break-words overflow-auto')
                 else:
@@ -228,7 +236,9 @@ class ReportHistory:
             if hasattr(view.case, HTML_FIELDS[view.kind]):
                 values[HTML_FIELDS[view.kind]] = report.html
             view.case = view.case.model_copy(update=values)
-        view.saved_case, view.saved_source = view.case, mode
+        view.saved_case = view.case
+        view.saved_times[mode] = report.updated_at.astimezone(KST)
+        view.failed_source = None
         if mode == 'structured' and report.data.definition != getattr(view.editor.data, 'definition', None):
             ui.notify('작성 당시 서식을 복원했습니다. 다시 열어 확인하세요.')
             view.dialog.submit(view.case)
@@ -253,7 +263,7 @@ class ReportHistory:
                     if draft in view.autosave.drafts.values():
                         continue
                     ui.separator()
-                    ui.label(f'{self.modes[draft.format]} · {_time(draft.updated_at)}')
+                    ui.label(f'{self.modes[draft.format]} · {_time(draft.updated_at)} · {WORK_LABELS[draft.review.state]}')
                     if draft.case_title:
                         ui.label(draft.case_title).classes('break-all')
                     ui.button('차이 확인', on_click=lambda d=draft: dialog.submit(('review', d))).props('outline dense')
@@ -342,6 +352,7 @@ class ReportHistory:
                 view.editor.data = report.data
             view.automatic.clear()
             view.detailed = bool(view.detail_ids and view.detail_ids.intersection(report.data.values))
+        view.editor.review = report.review
         view.body.show()
         view.error.text = ''
         view.show_mode()

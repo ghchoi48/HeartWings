@@ -14,6 +14,8 @@ from maeumnarae.views.journals.journal_card import journal_card
 from maeumnarae.views.journals.journal_list import JournalList
 
 from nicegui import run, ui
+
+from maeumnarae.views.shared.data_table import data_table
 from maeumnarae.views.journals.journal_draft import add_draft_action
 from maeumnarae.views.shared.rich_text_editor import rich_text_editor
 from maeumnarae.views.shared.search_fields import search_input, search_select
@@ -59,11 +61,11 @@ class GroupCounselingView:
                     with ui.row().classes('w-full items-center justify-between'):
                         ui.label('집단 상담 목록').classes('text-xl font-bold')
                         ui.button('집단 추가', icon='group_add', on_click=lambda: self.open_editor())
-                    self.table = ui.table(columns=[
+                    self.table = data_table(columns=[
                         dict(name=key, label=label, field=key, align='left')
                         for key, label in [('school_year', '학년도'), ('name', '집단명'), ('facilitator', '진행자')]
-                    ], rows=[], row_key='id', pagination=10).classes('w-full').props(
-                        'flat no-data-label="등록된 집단 상담이 없습니다" no-results-label="검색 결과가 없습니다"')
+                    ], rows=[], row_key='id', pagination=10).props(
+                        'no-data-label="등록된 집단 상담이 없습니다" no-results-label="검색 결과가 없습니다"')
                     with self.table.add_slot('top'):
                         search_input('집단 검색').props('outlined dense clearable').classes('w-full').bind_value(self.table, 'filter')
                     self.table.on('rowClick', self.row_clicked, js_handler='(event, row) => emit(row.id)')
@@ -230,13 +232,13 @@ class GroupCounselingView:
                                                dict(student_id=student_id, name=label, attended=False, attitude='')
                                                for student_id, label in zip(group.student_ids, group.participant_labels)
                                            ])
-                        attendance_table = ui.table(columns=[
+                        attendance_table = data_table(columns=[
                             dict(name=key, label=label, field=key, align='left',
                                  style='width: 1%; white-space: nowrap' if key != 'attitude' else 'width: 100%',
                                  headerStyle='width: 1%; white-space: nowrap' if key != 'attitude' else 'width: 100%')
                             for key, label in [('name', '이름'), ('attended', '출석'), ('attitude', '참여 태도')]
-                        ], rows=attendance_rows, row_key='student_id').classes('w-full').props(
-                            'flat bordered wrap-cells hide-bottom no-data-label="집단 정보에서 참여 학생을 먼저 등록해 주세요"')
+                        ], rows=attendance_rows, row_key='student_id').props(
+                            'wrap-cells hide-bottom no-data-label="집단 정보에서 참여 학생을 먼저 등록해 주세요"')
                         attendance_table.add_slot('body-cell-attended', '''
                             <q-td :props="props" auto-width>
                                 <q-checkbox v-model="props.row.attended"

@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 
+from maeumnarae.core.case_models import MARK_LABELS, WORK_LABELS
 from maeumnarae.core.report_forms import FormData
 from maeumnarae.core.rich_text import editor_text
 
@@ -54,6 +55,14 @@ def differences(before, after):
         new = right.get(key, (None, ''))[1]
         if old != new:
             changes.append(Difference(label, old, new))
+    if before and after:
+        if before.review.state != after.review.state:
+            changes.append(Difference('작성 상태', WORK_LABELS[before.review.state], WORK_LABELS[after.review.state]))
+        for key in before.review.marks.keys() | after.review.marks.keys():
+            old, new = before.review.marks.get(key), after.review.marks.get(key)
+            if old != new:
+                label = (right.get(key) or left.get(key) or ('숨겨진 항목',))[0]
+                changes.append(Difference(f'{label} · 검토 표시', MARK_LABELS.get(old, '없음'), MARK_LABELS.get(new, '없음')))
     return changes
 
 

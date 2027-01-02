@@ -3,6 +3,8 @@ from datetime import date, datetime, timedelta
 
 from nicegui import run, ui
 
+from maeumnarae.views.shared.data_table import data_table
+
 from maeumnarae.core.database import DatabaseError
 from maeumnarae.core.dates import KST
 from maeumnarae.services.reports.journal_export import ExportOptions, XLSX_MIME, export_journals, export_ledger
@@ -89,9 +91,9 @@ class JournalExportView:
             with self.issues:
                 if self.result.issues:
                     ui.label(f'확인이 필요한 행 {len(self.result.issues)}개입니다. 다운로드한 엑셀에서 해당 항목을 확인해 주세요.').classes('text-amber-800')
-                    ui.table(columns=[dict(name='issue', label='확인할 항목', field='issue', align='left')],
+                    data_table(columns=[dict(name='issue', label='확인할 항목', field='issue', align='left')],
                              rows=[dict(id=index, issue=issue) for index, issue in enumerate(self.result.issues)],
-                             row_key='id', pagination=10).classes('w-full').props('wrap-cells flat')
+                             row_key='id', pagination=10).props('wrap-cells')
             self.download_button.enable()
             if self.students_download_button is not None:
                 self.students_download_button.enable()

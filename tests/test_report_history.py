@@ -3,10 +3,11 @@
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import subprocess
+import json
 import sys
 from threading import Barrier
 
-from maeumnarae.core.case_models import CaseReportInput, FollowupInput, VersionNote
+from maeumnarae.core.case_models import CaseReportInput, FollowupInput, ReportReview, VersionNote
 from maeumnarae.core.database import ConflictError, DatabaseError, NotFoundError
 from maeumnarae.repositories.journals.case_data_repo import CaseDataRepository
 from maeumnarae.repositories.journals.case_repo import CaseRepository
@@ -38,6 +39,78 @@ class HistoryTests(DatabaseTest):
     def save(self, document, expected, revision, **kwargs):
         return self.cases.save_document(self.student, expected.title, document, expected=expected,
                                         generation=self.db.session_generation, revision=revision, **kwargs)
+
+    def test_review_schema_migration_and_backup_columns(self):
+        from maeumnarae.core.case_schema import REPORT_CONTENT_TABLES
+        from maeumnarae.services.data_management.partial_backup import COLUMNS, upgrade_report_row
+        from maeumnarae.services.data_management.restore_source import full_columns
+
+        self.repo.save(CaseReportInput.from_form(filled()))
+        self.repo.save(CaseReportInput.from_form(filled().updated({'title': '수정'})), revision=1)
+        self.repo.save_draft(html('임시본'), 'a', base_revision=1)
+        before = snapshot(self.db, REPORT_CONTENT_TABLES)
+        with self.db.session(write=True) as con:
+            for table in REPORT_CONTENT_TABLES:
+                con.execute(f'ALTER TABLE {table} DROP COLUMN review_json')
+            con.execute('PRAGMA user_version=17')
+        self.db.initialize()
+        self.integrity(self.db)
+        self.assertEqual(snapshot(self.db, REPORT_CONTENT_TABLES), before)
+        for record in (self.repo.get('intake', 'structured'), self.repo.version('intake', 'structured', 1),
+                       self.repo.drafts('intake')[0]):
+            self.assertEqual(record.review, ReportReview(version=1))
+        for version in (12, 15, 16, 17):
+            for table in REPORT_CONTENT_TABLES:
+                row = list(full_columns(version)[table])
+                self.assertNotIn('review_json', row)
+                upgrade_report_row(table, row, version)
+                self.assertEqual(row, [*COLUMNS[table][:-1], None])
+
+    def test_review_validation_and_unsupported_versions(self):
+        from maeumnarae.repositories.journals.report_draft_repo import ReportReadError
+        document = CaseReportInput.from_form(filled())
+        for marks in ({'title': 'na'}, {'info': 'later'}, {'nonexistent': 'later'}, {'day': 'bad'}):
+            with self.assertRaises(ValueError):
+                CaseReportInput.from_form(filled(), review=ReportReview(version=1, marks=marks))
+        with self.assertRaises(ValueError):
+            CaseReportInput.from_form(filled().updated({'score': None}), review=ReportReview(version=1, state='complete'))
+        self.repo.save(document)
+        for invalid in ({'version': 2}, {'version': True}, {'state': 'complete'}):
+            with self.db.session(write=True) as con:
+                con.execute('UPDATE case_reports SET review_json=?', (json.dumps(invalid),))
+            with self.assertRaises(ReportReadError):
+                self.repo.get('intake', 'structured')
+            with self.assertRaises(ReportReadError):
+                self.repo.save(document, revision=1)
+
+    def test_review_only_revision_conflicts_and_summary_per_mode(self):
+        from maeumnarae.core.case_models import report_search_text
+        from maeumnarae.services.case_management.report_render import render_html
+        legacy = self.repo.get('intake', 'legacy_html')
+        self.assertEqual(self.cases.summaries(1)[0].report_label('intake'), '미작성')
+        self.assertEqual(self.case.report_label('intake'), '작성 중')
+        complete = ReportReview(version=1, state='complete')
+        case, saved = self.save(html(legacy.html).model_copy(update={'review': complete}), self.case, 1)
+        self.assertEqual(saved.html, legacy.html)
+        self.assertEqual(saved.revision, 2)
+        self.assertEqual(self.cases.summaries(1)[-1].report_label('intake'), '작성 완료')
+        with self.assertRaises(ConflictError):
+            self.save(html(legacy.html), case, 1)
+        doc = CaseReportInput.from_form(filled())
+        first = self.repo.save(doc)
+        review = ReportReview(version=1, state='review', marks={'body': 'na', 'amount': 'later'})
+        changed = self.repo.save(CaseReportInput.from_form(doc.data, review=review), revision=1)
+        self.assertEqual(changed.revision, 2)
+        self.assertEqual(len(differences(first, changed)), 3)
+        self.assertEqual(render_html(first.data), render_html(changed.data))
+        self.assertEqual(report_search_text(first.data), report_search_text(changed.data))
+        self.assertEqual(self.cases.summaries(1)[-1].report_label('intake'), '검토 필요')
+        with self.assertRaises(ConflictError):
+            self.repo.save(doc, revision=1)
+        self.assertEqual(self.repo.restore('intake', 'structured', 1, revision=2).review, first.review)
+        self.assertEqual(self.repo.restore('intake', 'structured', 2, revision=3).review, review)
+        self.assertEqual(self.repo.get('intake', 'legacy_html').review, complete)
+        self.assertEqual(self.repo.restore('intake', 'legacy_html', 1, revision=2).review, legacy.review)
 
     def test_upgrade_preserves_reports_history_and_drafts(self):
         self.repo.save(report('이전'))
@@ -193,7 +266,12 @@ os._exit(23)
     def test_backup_metadata_and_draft_owners(self):
         self.repo.save(report('이전'), note=VersionNote(change_reason='사유', counseling_id=1))
         self.repo.save(report(), revision=1, note=VersionNote(change_reason='현재', counseling_id=1))
-        self.repo.save_draft(html('등록 후'), 'abc', base_revision=1, case_title='변경')
+        current = self.repo.save(CaseReportInput.from_form(filled(), review=ReportReview(
+            version=1, state='review', marks={'entries': 'na'})))
+        self.repo.save(CaseReportInput.from_form(current.data, review=ReportReview(
+            version=1, state='complete', marks={'amount': 'na'})), revision=current.revision)
+        self.repo.save_draft(html('등록 후').model_copy(update={'review': ReportReview(version=1, state='review')}),
+                             'abc', base_revision=1, case_title='변경')
         ReportDraftRepository(self.db, None, student=self.student).save_draft(
             html('등록 전'), 'abc', base_revision=1, case_title='신규')
         before = snapshot(self.db, ['case_reports', 'case_report_versions', 'case_report_drafts'])

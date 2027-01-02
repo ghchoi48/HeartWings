@@ -70,7 +70,7 @@ def _replace(con, key, previous, content, note=None):
                     ON CONFLICT(case_id,kind,format) DO UPDATE SET {fields}''', tuple(data.values()))
 
 
-def archive_html_change(con, student_id, case_id, field, html, *, revision=None, note=None):
+def archive_html_change(con, student_id, case_id, field, html, *, revision=None, note=None, review=None):
     """기존 사례 편집기에서 실제로 바뀐 열만 같은 트랜잭션에서 이력으로 옮긴다."""
     if not con.execute('SELECT 1 FROM counseling_cases WHERE id=? AND student_id=?', (case_id, student_id)).fetchone():
         return
@@ -79,8 +79,14 @@ def archive_html_change(con, student_id, case_id, field, html, *, revision=None,
     previous = _current(con, *key)
     if revision is not None and previous['revision'] != revision:
         raise ConflictError('보고서가 변경되었습니다. 다시 열어 주세요.')
-    if previous['html'] != html:
-        _replace(con, key, previous, previous, note)
+    original = _read(previous)
+    if review is None:
+        # 일반 사례 편집 경로에서도 완료된 자유서식이 수정되면 검토 대상으로 돌린다.
+        review = original.review
+        if previous['html'] != html and review.state == 'complete':
+            review = review.model_copy(update={'state': 'review'})
+    if previous['html'] != html or original.review != review:
+        _replace(con, key, previous, dict(previous, review_json=review.encoded()), note)
 
 
 class CaseReportRepository(ReportDraftRepository):

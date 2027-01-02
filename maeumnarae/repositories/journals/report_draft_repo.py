@@ -3,7 +3,7 @@
 import json
 from datetime import datetime
 
-from maeumnarae.core.case_models import CaseReportInput, ReportDraft, case_record
+from maeumnarae.core.case_models import CaseReportInput, ReportDraft, ReportReview, case_record
 from maeumnarae.core.database import ConflictError, DatabaseError, NotFoundError
 from maeumnarae.repositories.journals.case_data_repo import CaseScope, insert, require_change, stamp
 from maeumnarae.repositories.shared._support import check_page
@@ -24,6 +24,7 @@ def read_report(row, table='case_reports'):
 
 
 def content(data):
+    data['review_json'] = ReportReview.model_validate(data.pop('review')).encoded()
     body = data.pop('data')
     data['data_json'] = json.dumps(body, ensure_ascii=False, separators=(',', ':')) if body is not None else None
     return data

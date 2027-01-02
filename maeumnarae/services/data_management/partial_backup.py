@@ -91,11 +91,13 @@ def upgrade_personal_settings(row, version):
 
 def upgrade_report_row(table, row, version):
     # v12~15의 위치 기반 부분 백업에는 format 바로 다음에 status가 있다.
-    if 12 <= version < 16 <= SCHEMA_VERSION and table in REPORT_CONTENT_TABLES:
+    if 12 <= version < 18 <= SCHEMA_VERSION and table in REPORT_CONTENT_TABLES:
         columns = COLUMNS[table]
-        if not isinstance(row, list) or len(row) != len(columns) + 1:
+        if not isinstance(row, list) or len(row) != len(columns) - 1 + int(version < 16):
             raise DatabaseError('보고서 백업의 행이 올바르지 않습니다.')
-        row.pop(columns.index('format') + 1)
+        if version < 16:
+            row.pop(columns.index('format') + 1)
+        row.append(None)
 
 
 def _columns(table, kind):
@@ -339,7 +341,7 @@ def read_legacy_partial(source, kind):
         if kind == 'personal' and isinstance(data.get('school_settings'), list):
             for row in data['school_settings']:
                 upgrade_personal_settings(row, rows[0][2])
-        if 12 <= rows[0][2] < 16 and kind == 'counseling_school':
+        if 12 <= rows[0][2] < 18 and kind == 'counseling_school':
             for table in REPORT_CONTENT_TABLES:
                 for row in data.get(table, []):
                     upgrade_report_row(table, row, rows[0][2])

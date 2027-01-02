@@ -12,6 +12,8 @@ from time import monotonic
 
 from fastapi import Request
 from nicegui import app, ui, run
+
+from maeumnarae.views.shared.data_table import data_table
 from starlette.responses import Response, StreamingResponse
 
 from maeumnarae.views.shared.scroll_card import scroll_card, shadow_scroll
@@ -114,7 +116,7 @@ class TranscriptView:
         with parent, ui.column().classes('w-full gap-5 p-4 md:p-8'):
             ui.label('녹음 축어록').classes('text-3xl font-bold text-slate-800')
             # 목록과 본문이 세로로 쌓여도 고정된 화자 역할 아래에 발화가 보이도록 한다.
-            with ui.element('div').classes('w-full grid grid-cols-1 lg:grid-cols-[2fr_3fr] items-start gap-6 '
+            with ui.element('div').classes('w-full grid grid-cols-1 lg:grid-cols-[3fr_7fr] items-start gap-6 '
                                            'max-lg:grid-rows-[minmax(8rem,1fr)_minmax(20rem,1fr)]'):
                 self.list_card = scroll_card()
                 self.details = ui.card().classes('transcript-content-card w-full min-w-0 rounded-2xl p-0')
@@ -131,11 +133,11 @@ class TranscriptView:
                     ui.spinner(size='1em', color='white').classes('q-mr-sm')
                     ui.label('작업 중')
                     ui.tooltip('진행 상황 보기')
-            self.table = ui.table(columns=[
+            self.table = data_table(columns=[
                 dict(name=k, label=v, field=k, align='left', sortable=True)
                 for k, v in [('title', '제목'), ('name', '대상'), ('day', '상담일')]
-            ] + [dict(name='actions', label='', field='id', align='right')], rows=[], row_key='id', pagination=10).classes('w-full').props(
-                'flat no-data-label="저장된 축어록이 없습니다" no-results-label="검색 결과가 없습니다"')
+            ] + [dict(name='actions', label='', field='id', align='right')], rows=[], row_key='id', pagination=10).props(
+                'no-data-label="저장된 축어록이 없습니다" no-results-label="검색 결과가 없습니다"')
             with self.table.add_slot('top'):
                 search_input('축어록 검색').props('outlined dense clearable').classes('w-full').bind_value(self.table, 'filter')
             self.table.on('rowClick', self.select_row, js_handler='(event, row) => emit(row.id)')
@@ -442,10 +444,18 @@ class TranscriptView:
         ticket = self.ticket
         self.busy = True
         try:
-            options = await run.io_bound(self.repo.link_options, self.draft.id)
-            if ticket != self.ticket:
-                return
-            selection = await choose_journal_link(options, self.draft.title)
+            if self.draft.has_journal:
+                if not await confirm_discard(
+                    '축어록과 일지의 내용은 그대로 유지됩니다.',
+                    title='일지 연결을 해제할까요?', confirm_text='연결 해제', cancel_text='취소',
+                ):
+                    return
+                selection = dict(kind=None, subject=None, journal=None)
+            else:
+                options = await run.io_bound(self.repo.link_options)
+                if ticket != self.ticket:
+                    return
+                selection = await choose_journal_link(options, self.draft.title)
             if selection is None or ticket != self.ticket:
                 return
             async with self.save_lock:
@@ -1042,8 +1052,9 @@ class TranscriptView:
                     empty_button = ui.button(icon='add', on_click=lambda: insert_message(0, next(iter(draft.roles), '1'))).props(
                         'flat dense no-caps size=sm aria-label="말풍선 추가"').classes('transcript-insert transcript-insert-empty')
                     empty_button.set_visibility(not draft.segments)
-            # 새 입력칸이 포커스를 받기 전에 브라우저에서 메뉴를 닫는다.
-            with ui.context_menu().props('no-parent-event no-refocus auto-close') as message_menu:
+            # Quasar는 메뉴의 부모 안쪽 클릭을 무시하므로 편집 영역과 별도의 앵커를 둔다.
+            with ui.element('div').classes('hidden'), ui.context_menu().props(
+                    'no-parent-event no-refocus auto-close') as message_menu:
                 ui.menu_item('위에 말풍선 추가', on_click=lambda: insert_relative(False), auto_close=False)
                 ui.menu_item('아래에 말풍선 추가', on_click=lambda: insert_relative(True), auto_close=False)
                 ui.menu_item('말풍선 삭제', on_click=delete_message, auto_close=False).classes('text-negative')

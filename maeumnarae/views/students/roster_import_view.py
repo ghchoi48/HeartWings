@@ -4,6 +4,8 @@ from maeumnarae.core.secure_upload import SecureUpload
 
 from nicegui import events, run, ui
 
+from maeumnarae.views.shared.data_table import data_table
+
 from maeumnarae.core.database import DatabaseError
 from maeumnarae.repositories.students.roster_import_repo import RosterImportRepository
 from maeumnarae.services.students.roster_import import COLUMNS, MAX_FILE_BYTES, TITLES, XLSX_MIME, import_template
@@ -116,8 +118,8 @@ class RosterImportView:
                 columns = [{'name': key, 'field': key, 'label': label, 'align': 'left'}
                            for key, label, _ in COLUMNS[self.kind] if key in keys]
                 rows = [dict(row.value.model_dump(mode='json'), _row=row.number) for row in self.batch.rows[:20]]
-                ui.table(columns=[{'name': '_row', 'field': '_row', 'label': '파일 행', 'align': 'left'}, *columns],
-                         rows=rows, row_key='_row').props('flat dense').classes('w-full')
+                data_table(columns=[{'name': '_row', 'field': '_row', 'label': '파일 행', 'align': 'left'}, *columns],
+                         rows=rows, row_key='_row')
                 ui.label('미리보기는 최대 20명입니다. 등록하면 파일의 모든 대상이 새로 추가됩니다.').classes('text-sm text-slate-500')
         except (DatabaseError, ValueError, OSError) as error:
             self.batch = None

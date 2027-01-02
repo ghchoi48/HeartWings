@@ -2,6 +2,8 @@
 from datetime import datetime
 
 from nicegui import run, ui
+
+from maeumnarae.views.shared.data_table import data_table
 from maeumnarae.views.shared.form_inputs import DateInput
 from maeumnarae.views.shared.scroll_card import scroll_card
 from maeumnarae.core.dates import KST
@@ -66,24 +68,24 @@ class EducationEventView:
     def build(self):
         with ui.column().classes('w-full gap-5 p-4 md:p-8'):
             ui.label('교육/행사').classes('text-3xl font-bold text-slate-800')
-            with ui.element('div').classes('w-full grid grid-cols-1 lg:grid-cols-[2fr_3fr] items-start gap-6'):
+            with ui.element('div').classes('w-full grid grid-cols-1 lg:grid-cols-[3fr_7fr] items-start gap-6'):
                 with scroll_card():
                     with ui.row().classes('w-full items-center justify-between'):
                         ui.label('교육/행사 목록').classes('text-xl font-bold')
                         with ui.row().classes('items-center gap-2'):
                             ui.button('새 교육/행사', icon='add', on_click=lambda: self.open_editor())
-                    self.table = ui.table(columns=[
+                    self.table = data_table(columns=[
                         dict(name=k, label=v, field=k, align='left', sortable=True,
-                             style='width: 1%; white-space: nowrap; padding: 4px 8px',
-                             headerStyle='width: 1%; white-space: nowrap; padding: 4px 8px')
+                             style='width: 1%; white-space: nowrap',
+                             headerStyle='width: 1%; white-space: nowrap')
                         for k, v in [('category', '구분'), ('title', '교육/행사명'), ('event_date', '날짜')]
                     ]
                       + [dict(name='actions', label='', field='actions', align='right',
-                              style='width: 1%; white-space: nowrap; padding: 4px 8px',
-                              headerStyle='width: 1%; padding: 4px 8px')],
-                        rows=[], row_key='id', pagination=10).classes('w-full').props(
+                              style='width: 1%; white-space: nowrap',
+                              headerStyle='width: 1%')],
+                        rows=[], row_key='id', pagination=10).props(
                         'table-style="width: auto" '
-                        ':rows-per-page-options="[10]" :pagination-label="(first, last, total) => `${Math.max(1, Math.ceil(first / 10))}페이지/${Math.max(1, Math.ceil(total / 10))}페이지`" flat no-data-label="등록된 교육/행사가 없습니다" no-results-label="검색 결과가 없습니다"')
+                        ':rows-per-page-options="[10]" no-data-label="등록된 교육/행사가 없습니다" no-results-label="검색 결과가 없습니다"')
                     with self.table.add_slot('top'):
                         search_input('교육/행사 검색').props('outlined dense clearable').classes('w-full').bind_value(self.table, 'filter')
                     self.table.on('rowClick', self.row_clicked, js_handler='(event, row) => emit(row.id)')

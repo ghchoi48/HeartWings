@@ -3,6 +3,8 @@ from collections import Counter
 from copy import deepcopy
 
 from nicegui import run, ui
+
+from maeumnarae.views.shared.data_table import data_table
 from maeumnarae.views.shared.form_inputs import DateInput
 from maeumnarae.core.dates import current_school_year
 from maeumnarae.views.shared.search_fields import search_input, search_select
@@ -63,10 +65,13 @@ class YearPreparationView:
                 self.unresolved = ui.checkbox('오류·미해결만', on_change=lambda _: self.refresh())
                 self.fix_errors_button = ui.button('오류 수정', icon='edit', on_click=self.edit_first_error).classes('ml-auto shrink-0')
                 self.fix_errors_button.disable()
-            self.table = ui.table(columns=[
+            self.table = data_table(columns=[
                 {'name': k, 'field': k, 'label': label, 'align': 'left'} for k, label in
                 [('key', '파일 행 / 기존 ID'), ('name', '이름'), ('before', '변경 전'), ('after', '변경 후'),
-                 ('action', '처리'), ('error', '확인 필요'), ('edit', '수정')]], rows=[], row_key='key', pagination=25).props('rows-per-page-label="페이지당 인원"').classes('w-full')
+                 ('action', '처리'), ('error', '확인 필요'), ('edit', '수정')]], rows=[], row_key='key', pagination=25
+            ).props('rows-per-page-label="페이지당 인원"').classes('review-table')
+            self.table.props[':table-row-class-fn'] = "row => row.error ? 'review-error' : ''"
+            self.table.add_slot('body-cell-error', '<q-td :props="props" class="review-message">{{ props.value }}</q-td>')
             self.table.add_slot('body-cell-edit', '''<q-td :props="props"><q-btn flat label="확인·수정" @click="$parent.$emit('edit', props.row.key)" /></q-td>''')
             self.table.on('edit', lambda e: self.edit(e.args))
             self.error = ui.label().classes('text-red-700 whitespace-pre-wrap')

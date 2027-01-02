@@ -308,7 +308,7 @@ class TemplateDraft:
         return any(rule['field_id'] == field['id'] and (option is None or rule['equals'] == option['id'])
                    for f in self.items() if (rule := f.get('show_when')))
 
-    def duplicate(self, item):
+    def duplicate(self, item, *, manual_student=False):
         if self.is_fixed(item):
             raise TemplateError(FIXED_MESSAGE)
         count = len(item['fields']) if 'fields' in item else 1
@@ -318,17 +318,27 @@ class TemplateDraft:
         key = 'title' if 'fields' in item else 'label'
         copy[key] = copy[key][:195] + ' (복사)'
         copy['id'] = uuid4().hex
-        ids = {}
+        # 선택지 ID는 항목 안에서만 고유하다. 다른 항목의 같은 ID와 섞지 않는다.
+        ids, options = {}, {}
         for field in copy.get('fields', [copy]):
             if field['type'] == 'linked':
-                raise TemplateError('학생 정보 자동 표시 항목은 한 번만 사용할 수 있습니다.')
+                if not manual_student:
+                    raise TemplateError('학생 정보 자동 표시 항목은 한 번만 사용할 수 있습니다.')
+                field['type'] = 'multiline'
             if field is not copy:
                 new_id = uuid4().hex
                 ids[field['id']] = new_id
                 field['id'] = new_id
             field.pop('role', None)
+            for option in field.get('choices', []) + field.get('columns', []):
+                old = option['id']
+                option['id'] = uuid4().hex
+                options[field['id'], old] = option['id']
+                if field.get('initial_choice') == old:
+                    field['initial_choice'] = option['id']
             if rule := field.get('show_when'):
                 rule['field_id'] = ids.get(rule['field_id'], rule['field_id'])
+                rule['equals'] = options.get((rule['field_id'], rule['equals']), rule['equals'])
         return copy
 
     def set_slot(self, field, option, slot):

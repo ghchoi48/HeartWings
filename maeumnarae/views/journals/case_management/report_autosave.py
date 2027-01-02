@@ -27,9 +27,8 @@ class ReportAutosave:
 
     def show(self, message):
         if self.view.live():
-            stamp = self.saved_at.astimezone(KST).strftime('%m.%d %H:%M:%S') if self.saved_at else ''
-            if stamp:
-                message += f' · {stamp}' if message == '임시저장 완료' else f' · 마지막 임시저장 {stamp}'
+            if message == '자동 임시저장됨' and self.saved_at:
+                message = f'{self.saved_at.astimezone(KST):%H:%M} {message}'
             self.label.text = message
 
     def changed(self):
@@ -43,7 +42,7 @@ class ReportAutosave:
         else:
             self.title_source = None
         if not self.lock.locked():
-            self.show('임시저장 대기')
+            self.show('임시저장 대기' if self.view.unsaved() else '')
 
     async def tick(self):
         view = self.view
@@ -95,14 +94,15 @@ class ReportAutosave:
             if not self.view.live():
                 return False
             self.show('임시저장 대기' if self.first is not None else
-                      '임시저장 완료' if self.drafts else '변경 없음')
+                      '자동 임시저장됨' if self.drafts else '')
             return True
 
     async def _write(self, source, title):
         view = self.view
         old = self.drafts.get(source)
         value = view.body.snapshot(source)
-        if old and old.case_title == title and old.html == value.html and old.data == value.data:
+        if (old and old.case_title == title and old.html == value.html and old.data == value.data
+                and old.review == value.review):
             return
         saved = await run.io_bound(self.repo.save_draft, value, old.session_id if old else uuid4().hex,
                                    base_revision=view.editor.revision_for(source),
@@ -128,7 +128,7 @@ class ReportAutosave:
             self.changed()
         else:
             self.first = None
-        self.show('임시저장 대기' if self.first is not None else '정식 저장 완료')
+        self.show('임시저장 대기' if self.first is not None else '')
 
     async def discard(self):
         async with self.lock:

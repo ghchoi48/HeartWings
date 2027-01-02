@@ -5,8 +5,22 @@
 .home-widget-header { min-height: 32px; flex: 0 0 auto; overflow-x: auto; }
 .home-widget-content { flex: 1 1 0; min-height: 0; min-width: 0; overflow: auto; flex-wrap: nowrap; }
 .home-widget-content > :not(.memo-editor) { flex-shrink: 0; }
-.home-grid:not(.home-editing) .home-edit-control { display: none; }
-.home-grid.home-editing { outline: 1px dashed var(--q-primary); }
+.home-grid-frame:not(.home-editing) .home-edit-control { display: none; }
+.home-editing .home-grid {
+    /* Leave room for one minimum-height widget, even on an empty dashboard. */
+    --edit-space: calc(4 * var(--gs-cell-height));
+    margin-bottom: var(--edit-space);
+}
+.home-editing .home-grid::before {
+    content: "";
+    position: absolute;
+    inset: 0 -1px calc(-1px - var(--edit-space)) 0;
+    pointer-events: none;
+    background-color: var(--app-primary-accent);
+    opacity: .5;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 42 42'%3E%3Cpath d='M0 .5H42M.5 0V42' stroke='black' stroke-dasharray='4 3'/%3E%3C/svg%3E")
+        0 0 / var(--gs-cell-height) var(--gs-cell-height) repeat;
+}
 .home-drag-handle { cursor: grab; touch-action: none; user-select: none; }
 .home-drag-handle:focus-visible { outline: 2px solid var(--q-primary); }
 @container widget (max-width: 319px) or (max-height: 239px) {
@@ -37,8 +51,8 @@
 .widget-actions { flex-shrink: 0; }
 .home-widget .home-widget-content { scrollbar-width: thin; }
 .home-widget-content .q-btn--dense { min-height: 32px; }
-.home-grid.home-editing .home-widget { outline: 1px dashed var(--app-primary-accent); outline-offset: -1px; }
-.home-grid.home-editing .widget-actions { display: none; }
+.home-editing .home-widget { outline: 1px dashed var(--app-primary-accent); outline-offset: -1px; }
+.home-editing .widget-actions { display: none; }
 .pending-count {
     padding: 2px 10px;
     border-radius: 6px;

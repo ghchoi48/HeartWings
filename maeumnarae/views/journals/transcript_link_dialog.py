@@ -7,7 +7,7 @@ from maeumnarae.core.dates import KST
 
 
 async def choose_journal_link(options, transcript_title):
-    subjects, sessions, cases, current = options
+    subjects, sessions, cases = options
     subject_labels = {'개인상담': '학생', '집단상담': '집단', '특별교육': '학생', '자문': '선생님'}
 
     def update_form():
@@ -22,8 +22,6 @@ async def choose_journal_link(options, transcript_title):
 
     def update_subject():
         entries = {'new': '＋ 새 일지 만들기'}
-        if current:
-            entries['unlink'] = '연결 해제'
         for row in sessions.get(kind.value, []):
             if row['subject'] == subject.value:
                 local = datetime.fromisoformat(row['starts_at']).astimezone(KST)
@@ -42,9 +40,6 @@ async def choose_journal_link(options, transcript_title):
         update_subject()
 
     def submit():
-        if journal.value == 'unlink':
-            dialog.submit(dict(kind=None, subject=None, journal=None))
-            return
         row = next((r for r in sessions[kind.value] if r['id'] == journal.value), None)
         dialog.submit(dict(kind=kind.value, subject=subject.value, journal=row['id'] if row else None,
                            created_at=row['created_at'] if row else None, title=title.value.strip(),
@@ -67,12 +62,6 @@ async def choose_journal_link(options, transcript_title):
         for field in (journal, case, law, title):
             field.on_value_change(update_form)
         update_kind()
-        if current:
-            selected_kind, key = current
-            row = next(r for r in sessions[selected_kind] if r['id'] == key)
-            kind.set_value(selected_kind)
-            subject.set_value(row['subject'])
-            journal.set_value(key)
     try:
         return await dialog
     finally:

@@ -119,7 +119,8 @@ def register_page(path: Path, *, native_window: bool = False, keyslots: bool = T
                 outline-offset: -2px;
             }
             html, body { overflow: hidden; }
-            .q-page-container { height: 100dvh; overflow: hidden; }
+            .q-layout { min-height: calc(100dvh / var(--app-zoom, 1)) !important; }
+            .q-page-container { height: calc(100dvh / var(--app-zoom, 1)); overflow: hidden; }
             .q-page {
                 height: 100%;
                 min-height: 0 !important;

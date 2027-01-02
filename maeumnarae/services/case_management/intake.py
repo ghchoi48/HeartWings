@@ -17,17 +17,24 @@ def student_summary(student):
 
 def family_rows(student, existing=()):
     """이름과 관계가 같은 행은 인원수만큼 유지하고 학생 정보의 새 구성원만 복사한다."""
-    present = Counter((row.get('member', '').strip(), row.get('relationship', '').strip()) for row in existing)
+    incoming = [dict(member=m.name, relationship=m.relationship,
+                     cohabitation='동거' if m.lives_together else '비동거', characteristics='')
+                for m in student.family_members if m.name or m.relationship]
+    return missing_family(incoming, existing)
+
+
+def missing_family(incoming, existing):
+    def identity(row):
+        return row.get('member', '').strip(), row.get('relationship', '').strip()
+
+    present = Counter(map(identity, existing))
     rows = []
-    for member in student.family_members:
-        key = member.name, member.relationship
-        if not any(key):
-            continue
+    for row in incoming:
+        key = identity(row)
         if present[key]:
             present[key] -= 1
-            continue
-        rows.append(dict(member=member.name, relationship=member.relationship,
-                         cohabitation='동거' if member.lives_together else '비동거', characteristics=''))
+        else:
+            rows.append(row)
     return rows
 
 

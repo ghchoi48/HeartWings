@@ -5,7 +5,9 @@ import re
 
 from maeumnarae.views.home.home_layout import arrange, row_span
 
-COLUMNS = (24, 18, 12, 6, 1)
+MAX_COLUMNS = 256  # 42px per cell, including displays wider than 8K.
+COLUMNS = range(1, MAX_COLUMNS + 1)
+COLUMN_KEYS = frozenset(map(str, COLUMNS))
 MIN_ROWS, MAX_ROWS = 4, 40
 
 
@@ -14,15 +16,30 @@ def overlaps(a, b):
             and a['y'] < b['y'] + b['h'] and b['y'] < a['y'] + a['h'])
 
 
+def _place(result, card):
+    while collisions := [other for other in result if overlaps(card, other)]:
+        card['y'] = max(other['y'] + other['h'] for other in collisions)
+    result.append(card)
+
+
 def project(layout, columns, source=24):
+    # Scale shared edges together so adjacent cards still fit at odd column counts.
+    def edge(x):
+        return round(x * columns / source)
+
     result = []
     for item in layout:
-        w = min(columns, ceil(item['w'] * columns / source))
-        card = dict(item, x=min(columns - w, item['x'] * columns // source), w=w)
-        while collisions := [other for other in result if overlaps(card, other)]:
-            card['y'] = max(other['y'] + other['h'] for other in collisions)
-        result.append(card)
+        x = min(columns - 1, edge(item['x']))
+        w = max(1, edge(item['x'] + item['w']) - x)
+        _place(result, dict(item, x=x, w=w))
     return result
+
+
+def layout_for_columns(layouts, columns):
+    if str(columns) in layouts:
+        return layouts[str(columns)]
+    source = min(map(int, layouts), key=lambda c: (abs(c - columns), -c))
+    return project(layouts[str(source)], columns, source)
 
 
 def first_free(layout, columns, size, instance_id):
@@ -70,7 +87,7 @@ def validate_dashboard(state, kinds):
            for ident, kind in instances.items()):
         raise ValueError('지원하지 않는 위젯입니다.')
     layouts = state['layouts']
-    if not isinstance(layouts, dict) or '24' not in layouts or layouts.keys() - {str(c) for c in COLUMNS}:
+    if not isinstance(layouts, dict) or '24' not in layouts or not layouts.keys() <= COLUMN_KEYS:
         raise ValueError('기본 배치가 올바르지 않습니다.')
     for columns, layout in layouts.items():
         validate(layout, int(columns), instances)
@@ -83,14 +100,18 @@ def validate_dashboard(state, kinds):
 
 def migrate(layout, sizes, normalize):
     def convert(items):
-        return [dict(id=item['id'], x=item['x'], y=item['y'] // 2,
-                     w=item['width'], h=ceil(row_span(item) / 2))
-                for item in arrange(normalize(items))]
+        # Legacy 48-column data rounds sizes up and positions down.
+        result = []
+        for item in arrange(normalize(items)):
+            w = ceil(item['width'] / 2)
+            _place(result, dict(id=item['id'], x=min(24 - w, item['x'] // 2), y=item['y'] // 2,
+                                w=w, h=ceil(row_span(item) / 2)))
+        return result
 
     items = normalize(layout)
     defaults = {}
     for kind, size in sizes.items():
-        card, = project(convert([dict(size, kind=kind)]), 24, source=48)
+        card, = convert([dict(size, kind=kind)])
         defaults[kind] = [card['w'], card['h']]
     return dict(version=2, revision=0, instances={item['id']: item['kind'] for item in items},
-                layouts={'24': project(convert(items), 24, source=48)}, sizes=defaults)
+                layouts={'24': convert(items)}, sizes=defaults)

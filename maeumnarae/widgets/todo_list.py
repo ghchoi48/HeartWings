@@ -39,24 +39,14 @@ class TodoList(BuiltinWidget):
             with ui.menu():
                 ui.menu_item('목록 만들기', on_click=self.new_list)
                 ui.menu_item('목록 수정', on_click=self.edit_list)
-        self.add_button = ui.button(icon='add', on_click=self.toggle_input).props(
-            'flat round dense aria-label="새 할 일 입력" aria-expanded=false')
-
-    def toggle_input(self):
-        show = not self.entry.visible
-        self.entry.set_visibility(show)
-        self.add_button.props(f'aria-expanded={str(show).lower()}')
-        if show:
-            self.input.run_method('focus')
 
     def build(self) -> None:
         with ui.column().classes('w-full gap-3 flex-nowrap') as self.body:
-            with ui.row().classes('todo-controls w-full items-center flex-nowrap gap-2') as self.entry:
+            with ui.row().classes('todo-controls w-full items-center flex-nowrap gap-2'):
                 self.input = ui.input(placeholder='내용을 입력하세요').props(
                     'outlined prefix="새 할 일" aria-label="새 할 일" maxlength=300').classes('widget-field flex-1 min-w-32')
                 self.input.on('keydown.enter', self.add)
                 ui.button(icon='check', on_click=self.add).props('round flat dense aria-label="할 일 추가"').classes('shrink-0')
-            self.entry.set_visibility(False)
             self.summary = ui.label().classes('todo-summary text-xs text-slate-500')
             self.items = ui.column().classes('todo-detail w-full gap-1')
             with ui.expansion('완료한 할 일 (0)', icon='task_alt').props('dense').classes('todo-detail w-full') as self.completed:

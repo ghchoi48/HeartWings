@@ -102,9 +102,10 @@ class TemplateManager:
 
     def header(self, title, *, back=None):
         self.card.clear()
+        self.card.style('width:68rem; height:90dvh')
         self.editor = None
         with self.card:
-            with ui.row().classes('w-full px-5 pt-4 items-center gap-2'):
+            with ui.row().classes('form-header w-full px-5 pt-4 items-center gap-2'):
                 if back:
                     ui.button('목록', icon='arrow_back', on_click=back).props('flat dense')
                 ui.label(title).classes('text-xl font-bold')
@@ -213,9 +214,7 @@ class TemplateManager:
             draft.data['name'] = available_name(template.name, self.names(self.kind))
             record = None
         self.header('서식 편집' if record else '새 서식', back=self.cancel_edit)
-        with self.actions:
-            ui.button('미리보기', icon='visibility', on_click=partial(self.review_edit, record, False)).props('flat dense')
-            ui.button('서식 저장', icon='save', on_click=partial(self.review_edit, record, True)).props('dense')
+        self.card.style('width:100rem; height:calc(100dvh - 3rem)')
         with self.card:
             note = '학생 정보와 상담 내용은 이름, 설명, 항목, 안내, 선택지에 쓰지 마세요.'
             if self.kind == 'closing':
@@ -224,6 +223,10 @@ class TemplateManager:
                 note += ' 기본 정보는 고정 섹션입니다.'
             ui.label(note).classes('px-5 text-sm')
             self.editor = TemplateEditor(draft, self.message)
+        with self.actions:
+            self.editor.history_buttons()
+            ui.button('전체 미리보기', icon='visibility', on_click=partial(self.review_edit, record, False)).props('flat dense')
+            ui.button('서식 저장', icon='save', on_click=partial(self.review_edit, record, True)).props('dense')
 
     async def cancel_edit(self):
         if await confirm_discard('저장하지 않은 서식 변경을 버릴까요?') and self.live():

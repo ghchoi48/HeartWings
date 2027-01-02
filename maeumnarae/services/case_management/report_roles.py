@@ -8,24 +8,28 @@ BUILTINS = {form.kind: form for form in (INTAKE, FORMULATION, CLOSING)}
 BASIC_INFO = {'student', 'case_title', 'started_on', 'closed_on', 'counselor'}
 SUMMARY = {'as_of', 'period', 'methods', 'tests', *COUNTS}
 COMPARISON = {'custom', *(f'{dim}_{side}' for dim in DIMENSIONS for side in ('before', 'after'))}
-INTAKE_ROLES = {'client_expectations', 'initial_observation', 'initial_plan',
+INTAKE_ROLES = {'strengths', 'protective_resources', 'client_expectations', 'initial_observation', 'initial_plan',
                 'family_members', 'referral_route', 'referral_types', 'referral_other', 'presenting_problem', 'statements'}
 CLOSING_ROLES = BASIC_INFO | SUMMARY | COMPARISON | {
     'events', 'difficulties', 'plans', 'outcomes', 'referral', 'initial_concern', 'understanding', 'follow_up'}
 FORMULATION_ROLES = {'approach', 'confirmed', 'facts', 'interpretation', 'hypotheses', 'presenting_problem',
-                     'background', 'environment', 'maintenance', 'strengths', 'plan', 'current', 'predisposing',
-                     'precipitating', 'perpetuating', 'protective', 'situation', 'thoughts', 'feelings', 'physical',
+                     'understanding', 'synthesis', 'background', 'environment', 'maintenance', 'strengths', 'plan',
+                     'current', 'predisposing', 'precipitating', 'perpetuating', 'protective', 'situation', 'thoughts', 'feelings', 'physical',
                      'actions', 'result', 'cycle', 'core_beliefs', *GOAL_FIELDS.values()}
 ROLE_KEYS = {'intake': INTAKE_ROLES, 'closing': CLOSING_ROLES, 'formulation': FORMULATION_ROLES}
 CATALOG = {kind: {f.id: f for f in form.fields() if f.id in ROLE_KEYS[kind]}
            for kind, form in BUILTINS.items()}
 
 
+def is_builtin_form(form):
+    return form == INTAKE or form in FORMULATION_FORMS or form in CLOSING_FORMS
+
+
 def roles_for(form):
     if not form:
         return {}
     catalog = CATALOG[form.kind]
-    legacy = form == INTAKE or form in FORMULATION_FORMS or form in CLOSING_FORMS
+    legacy = is_builtin_form(form)
     roles = {}
     for field in form.fields():
         key = field.id if legacy else field.role

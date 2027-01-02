@@ -33,6 +33,96 @@ def sample(kind='intake', name='관찰 서식'):
 
 
 class TemplateExchangeTests(TestCase):
+    def test_library_search_guides_and_independent_roles(self):
+        from maeumnarae.services.case_management.report_guides import GUIDES, guides_for
+        from maeumnarae.services.case_management.report_roles import roles_for
+        from maeumnarae.services.case_management.template_library import ENTRIES, library_fields
+
+        self.assertEqual(len({e.category for e in ENTRIES}), 9)
+        self.assertTrue(all(e.description for e in ENTRIES))
+        concern, = [e for e in ENTRIES if e.matches('접수면접', '주호소')]
+        self.assertFalse(concern.matches('기본 정보', '주호소'))
+        for kind in BUILTINS:
+            draft = TemplateDraft(kind)
+            draft.pin_sections()
+            draft.data['name'] = '라이브러리 시험'
+            section = draft.sections[-1]
+            entries = list(ENTRIES)
+            added = library_fields(draft, section, entries)
+            section['fields'].extend(added)
+            again = library_fields(draft, section, entries)
+            self.assertFalse(any('role' in f for f in again))
+            section['fields'].extend(again)
+            self.assertEqual(len({f['id'] for f in added + again}), 2 * len(entries))
+            self.assertFalse(any('default' in f or 'show_when' in f for f in added))
+            key = added[entries.index(concern)]['id']
+            added[entries.index(concern)]['label'] = '이름 변경'
+            form = import_json(export_json(draft.validate())).form()
+            roles = roles_for(form)
+            self.assertEqual(guides_for(form, roles)[key], GUIDES['intake']['presenting_problem'])
+            if kind == 'formulation':
+                self.assertEqual(roles['goals'], added[next(i for i, e in enumerate(entries)
+                                                          if e.label == '상담 목표')]['id'])
+            if draft.fixed_count:
+                with self.assertRaises(TemplateError):
+                    library_fields(draft, draft.sections[0], entries)
+
+    def test_duplicate_section_remaps_only_internal_conditions_and_slots(self):
+        draft = TemplateDraft('formulation')
+        draft.data['name'] = '복제 시험'
+        first = draft.sections[0]['fields'][0]
+        first.update(type='single', choices=[dict(id='yes', label='선택')])
+        source = draft.insert_section('method')
+        method = source['fields'][0]
+        role = method['role']
+        key = method['initial_choice']
+        external = dict(field_id=first['id'], equals='yes')
+        source['show_when'] = external
+        source['fields'].extend([
+            dict(id='inner', label='내부', type='text', show_when=dict(field_id=method['id'], equals=key)),
+            dict(id='outer', label='외부', type='text', show_when=external),
+            dict(id='table', label='표', type='table', columns=[dict(id='yes', label='열')]),
+        ])
+        downstream = draft.insert_section('integrated')
+        original = draft.validate()
+        copy = draft.duplicate(source)
+        draft.sections.insert(2, copy)
+        cloned, inner, outer, table = copy['fields']
+        self.assertNotIn('role', cloned)
+        self.assertEqual(method['role'], role)
+        self.assertEqual(downstream['show_when']['field_id'], method['id'])
+        self.assertEqual(copy['show_when'], external)
+        self.assertEqual(outer['show_when'], external)
+        self.assertNotEqual(table['columns'][0]['id'], 'yes')
+        self.assertNotEqual(cloned['initial_choice'], key)
+        self.assertEqual(inner['show_when'], dict(field_id=cloned['id'], equals=cloned['initial_choice']))
+        self.assertTrue({v['id'] for v in cloned['choices']}.isdisjoint(v['id'] for v in method['choices']))
+        self.assertEqual(draft.validate().sections[1], original.sections[1])
+        self.assertEqual(draft.validate().sections[3], original.sections[2])
+
+    def test_template_history_session_limits_and_rejected_edits(self):
+        from maeumnarae.services.case_management.template_history import TemplateHistory
+
+        draft = TemplateDraft('intake', sample())
+        history = TemplateHistory(draft)
+        history.MAX_STEPS = 3
+        for i in range(6):
+            with history.edit(None):
+                draft.data['name'] = str(i)
+        self.assertEqual(len(history.past), 3)
+        history.restore(None)
+        self.assertEqual(draft.data['name'], '4')
+        fields = draft.sections[0]['fields']
+        with self.assertRaises(TemplateError), history.edit(None):
+            draft.remove(fields, fields[1])
+        history.restore(None, redo=True)
+        self.assertEqual(draft.data['name'], '5')
+        self.assertFalse(TemplateHistory(draft).past)
+        history.MAX_BYTES = len(history.snapshot(None)[0])
+        with history.edit(None):
+            draft.data['name'] = '변경'
+        self.assertEqual(len(history.past), 1)
+
     def test_builtins_and_engine_types_round_trip(self):
         forms = [*BUILTINS.values(), example().model_copy(update={'name': '입력 형식'})]
         self.assertEqual({f.type for form in forms for f in form.fields()}, set(TYPES))
@@ -279,6 +369,27 @@ class TemplateStorageTests(DatabaseTest):
         self.repo = CaseTemplateRepository(self.db)
         self.student = StudentRepository(self.db).get(1)
         self.case = CaseRepository(self.db).summaries(1)[0]
+
+    def test_duplicate_save_reopen_preserves_snapshot_and_version(self):
+        record = self.repo.save(sample().as_input())
+        reports = CaseReportRepository(self.db, self.case)
+        data = FormData.new(record.form()).updated(dict(choice='yes', note='기존 내용'))
+        reports.save(CaseReportInput.from_form(data))
+        draft = TemplateDraft('intake', BlankTemplate.from_form(record.form()))
+        draft.pin_sections()
+        section = draft.sections[-1]
+        section['fields'][0]['initial_choice'] = 'yes'
+        section['fields'][0]['dropdown'] = True
+        copy = draft.duplicate(section)
+        draft.sections.append(copy)
+        changed = draft.validate()
+        self.repo.save(changed.as_input(record.template_id), version=1)
+        saved, = self.repo.list()
+        self.assertEqual(saved.template_version, 2)
+        reopened = TemplateDraft('intake', BlankTemplate.from_form(saved.form(), include_initial=True))
+        reopened.pin_sections()
+        self.assertEqual(reopened.validate().sections, changed.sections)
+        self.assertEqual(reports.get('intake', 'structured').data, data)
 
     def test_separate_defaults_conflicts_deletion_and_readonly_builtin(self):
         first = self.repo.save(sample().as_input())

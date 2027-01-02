@@ -18,7 +18,7 @@ from maeumnarae.core.report_forms import FormData, ReportForm
 from maeumnarae.repositories.journals.case_data_repo import CaseDataRepository
 from maeumnarae.repositories.journals.case_repo import CaseRepository
 from maeumnarae.repositories.journals.case_report_repo import CaseReportRepository
-from maeumnarae.repositories.reports.case_print_repo import CasePrintRepository
+from maeumnarae.repositories.reports.case_print_repo import CasePrintRepository, report_preview_snapshot
 from maeumnarae.repositories.reports.journal_print_repo import JournalPrintRepository
 from maeumnarae.services.case_management.closing import CLOSING
 from maeumnarae.services.case_management.formulation import FORMULATION
@@ -54,6 +54,31 @@ class CasePDFTests(DatabaseTest):
                     pages.append(text.get_text_bounded())
                 self.assertIsNotNone(page.render(scale=.5).to_pil().getextrema())
             return pages
+
+    def test_writer_preview_matches_default_print_for_same_content(self):
+        from maeumnarae.repositories.students.student_repo import StudentRepository
+
+        student = StudentRepository(self.db).get(self.case.student_id)
+        self.reports.save(CaseReportInput.from_form(filled()))
+        for mode in ('legacy_html', 'structured'):
+            report = self.reports.get('intake', mode)
+            preview = report_preview_snapshot(self.db, report, student.name, self.case.title)
+            request = CasePrintRequest(target='intake', legacy=('intake',) if mode == 'legacy_html' else ())
+            self.assertEqual(preview, self.repo.snapshot(request))
+
+    def test_import_metadata_stays_out_of_pdf(self):
+        from maeumnarae.services.case_management.report_import import new_document
+        from maeumnarae.repositories.students.student_repo import StudentRepository
+
+        data, notice = new_document(self.db, self.case, CLOSING, StudentRepository(self.db).get(1))
+        self.assertFalse(notice)
+        self.reports.save(CaseReportInput.from_form(data.updated({'initial_concern': '가져온 문장'})))
+        text = ''.join(self.pages(target='closing'))
+        self.assertIn('가져온 문장', text)
+        self.assertNotIn('fingerprint', text)
+        for trace in data.origins.values():
+            self.assertNotIn(trace.target[:12], text)
+            self.assertNotIn(trace.sources[0].fingerprint[:12], text)
 
     def test_diagram_opt_in_masking_and_saved_scope(self):
         data = FormData.new(FORMULATION).updated(dict(
@@ -192,6 +217,23 @@ class CasePDFTests(DatabaseTest):
         self.assertIn('학년도', name_only)
         for word in ('가상학생가', '저장상담자', '가상중학교', '다음작성자', '이전이름', '결재'):
             self.assertNotIn(word, name_only)
+
+    def test_score_points_legacy_storage_and_pdf_graph(self):
+        from maeumnarae.services.case_management.report_scores import parse_scores, serialize_scores
+
+        original = '첫 평가 = 0\r\n중간 평가 = 미평가\r\n마지막 평가 = 7'
+        lines = parse_scores(original)
+        points = serialize_scores((line, line.label, '5' if i == 2 else line.score) for i, line in enumerate(lines))
+        legacy = '예전에 작성한 설명\n기존 회기 = 3'
+        self.reports.save(CaseReportInput.from_form(FormData.new(CLOSING).updated(
+            {'outcomes': [{'points': points}, {'points': legacy}]})))
+        stored = self.reports.get('closing', 'structured').data.values['outcomes']
+        self.assertEqual(stored[0]['points'], original[:-1] + '5')
+        self.assertEqual(stored[1]['points'], legacy)
+        text = ''.join(self.pages(target='closing'))
+        for label in ('평가 시점', '평가값', '첫 평가', '0', '중간 평가', '미평가', '마지막 평가', '5',
+                      '예전에 작성한 설명', '기존 회기'):
+            self.assertIn(label, text)
 
     def test_goals_criteria_graph_and_saved_closing_are_independent(self):
         goal = self.data.save_goal(CaseGoalInput(goal='감정 표현', evaluation='ten'))

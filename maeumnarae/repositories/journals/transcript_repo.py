@@ -69,26 +69,21 @@ class TranscriptRepository:
                    FROM counseling c JOIN students s ON s.id=c.student_id
                    JOIN counseling_cases k ON k.id=c.case_id ORDER BY c.starts_at DESC, c.id DESC''')]
 
-    def link_options(self, key):
+    def link_options(self):
         with self.database.session() as connection:
-            links = connection.execute('SELECT counseling_id,group_log_id,special_log_id,consultation_id '
-                                       'FROM transcripts WHERE id=?', (key,)).fetchone()
             subjects = {}
             sessions = {}
             cases = {}
-            current = None
             for kind, spec in JOURNALS.items():
                 subjects[kind] = {row['id']: f"{row['name']} (#{row['id']})" for row in connection.execute(
                     f'SELECT id,name FROM {spec.subjects} ORDER BY name,id')}
                 sessions[kind] = [dict(row) for row in connection.execute(
                     f'SELECT id,{spec.subject_id} AS subject,title,starts_at,created_at FROM {spec.table} '
                     'ORDER BY starts_at DESC,id DESC')]
-                if links and links[spec.link] is not None:
-                    current = (kind, links[spec.link])
             for kind, table in [('개인상담', 'counseling_cases'), ('특별교육', 'special_educations')]:
                 cases[kind] = [dict(row) for row in connection.execute(
                     f'SELECT id,student_id,title FROM {table} ORDER BY id DESC')]
-            return subjects, sessions, cases, current
+            return subjects, sessions, cases
 
     def overview(self, key=None):
         joins = ' '.join(f'LEFT JOIN {s.table} ON {s.table}.id=t.{s.link} '

@@ -1,4 +1,4 @@
-﻿"""세밀한 홈 격자와 위젯 배치 편집."""
+"""세밀한 홈 격자와 위젯 배치 편집."""
 
 from copy import deepcopy
 from functools import partial
@@ -51,6 +51,7 @@ class HomeView:
         self.editing = False
         self.busy = False
         self.serial = 0
+        self.columns = None
 
     def set_counselor_name(self, name: str) -> None:
         name = name.strip()
@@ -64,7 +65,8 @@ class HomeView:
                 self.current_day = None
                 self.update_date()
                 ui.space()
-                self.privacy = ui.switch('이름 가리기', value=True, on_change=self.mask_names).props('dense')
+                self.privacy = ui.switch('이름 감추기', value=True, on_change=self.mask_names).props(
+                    'dense left-label').classes('name-privacy-toggle')
                 self.edit_button = ui.button('위젯 편집', icon='dashboard_customize', on_click=self.toggle_edit).props('outline')
                 self.edit_button.disable()
             with self.date:
@@ -82,7 +84,9 @@ class HomeView:
             self.retry = ui.button('다시 불러오기', on_click=self.load)
             self.retry.set_visibility(False)
             self.grid = Dashboard().classes('w-full')
+            self.grid._props['maxColumns'] = layout.MAX_COLUMNS
             self.grid.dispose = self.dispose
+            self.grid.on('columns', self.change_columns)
             self.grid.on('commit', self.geometry)
             self.grid.on('visibility', self.visibility)
             self.grid.on('cardSize', self.card_size)
@@ -138,6 +142,21 @@ class HomeView:
                 card.view.set_large(large)
             card.update()
 
+    def change_columns(self, event):
+        columns = event.args['columns']
+        if type(columns) is int and columns in layout.COLUMNS:
+            self.columns = columns
+            if self.state is not None:
+                self.update_grid()
+
+    def update_grid(self):
+        if self.columns is None:
+            return
+        cards = layout.layout_for_columns(self.state['layouts'], self.columns)
+        self.grid._props.update(columns=self.columns, layout=cards, editing=self.editing,
+                                serial=self.serial, revision=self.state['revision'])
+        self.grid.update()
+
     def render(self):
         instances = self.state['instances']
         for ident in self.cards.keys() - instances.keys():
@@ -149,14 +168,8 @@ class HomeView:
                                             self.is_active, self.requests.fetch, calendar_window=self.calendar_window,
                                             hide_names=self.privacy.value)
                     self.cards[ident] = WidgetCard(WIDGETS[kind], context, self.remove)
-        saved = self.state['layouts']
-        previews = {c: saved[str(c)] if str(c) in saved else layout.project(saved['24'], c)
-                    for c in layout.COLUMNS}
         self.serial += 1
-        self.grid._props.update(layouts=previews, editing=self.editing, serial=self.serial,
-                                revision=self.state['revision'])
-        self.grid.classes(add='home-editing' if self.editing else '', remove='' if self.editing else 'home-editing')
-        self.grid.update()
+        self.update_grid()
         self.edit_button.text = '편집 완료' if self.editing else '위젯 편집'
         self.edit_button.enable()
         self.controls.set_visibility(self.editing)

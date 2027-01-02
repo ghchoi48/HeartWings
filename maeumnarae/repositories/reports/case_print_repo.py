@@ -21,6 +21,31 @@ def _join(*parts):
     return ' · '.join(str(x) for x in parts if x)
 
 
+def _snapshot(request, documents, info):
+    school = request.school and not request.mask_personal
+    counselor = request.counselor and not request.mask_personal
+    redact = tuple(x for x in (info['title'] if request.mask_personal else '',
+                               info['name'] if request.hide_name else '',
+                               '' if school else info['school_name'],
+                               '' if counselor else info['counselor_name']) if x)
+    description = _join(None if request.mask_personal else info['title'],
+                        info['school_name'] if school else '',
+                        f"상담자 {info['counselor_name']}" if counselor and info['counselor_name'] else '')
+    if request.target != 'combined':
+        description = _join('학생 (가림)' if request.hide_name else info['name'], description)
+    return CaseSnapshot(request, tuple(documents), description, redact)
+
+
+def report_preview_snapshot(database, report, student_name, title) -> CaseSnapshot:
+    """작성 중인 한 서식에 인쇄 기본값을 적용한다. DB에서는 가림에 필요한 정보만 읽는다."""
+    request = CasePrintRequest(target=report.kind, legacy=(report.kind,) if report.format == 'legacy_html' else ())
+    with database.session() as con:
+        settings = con.execute('SELECT school_name, counselor_name FROM school_settings WHERE id=1').fetchone()
+    info = dict(settings, name=student_name, title=title)
+    document = report_document(report.kind, report, request)
+    return _snapshot(request, (document,) if document.blocks else (), info)
+
+
 class CasePrintRepository(CaseReportRepository):
     def structured_kinds(self):
         with self._session() as con:
@@ -40,17 +65,6 @@ class CasePrintRepository(CaseReportRepository):
                                    p.school_name,p.counselor_name
                 FROM counseling_cases c JOIN students s ON s.id=c.student_id JOIN school_settings p ON p.id=1
                 WHERE c.id=? AND c.student_id=?""", (self.case_id, self.student_id)).fetchone()
-            school = request.school and not request.mask_personal
-            counselor = request.counselor and not request.mask_personal
-            redact = tuple(x for x in (info['title'] if request.mask_personal else '',
-                                       info['name'] if request.hide_name else '',
-                                       '' if school else info['school_name'],
-                                       '' if counselor else info['counselor_name']) if x)
-            description = _join(None if request.mask_personal else info['title'],
-                                info['school_name'] if school else '',
-                                f"상담자 {info['counselor_name']}" if counselor and info['counselor_name'] else '')
-            if request.target != 'combined':
-                description = _join('학생 (가림)' if request.hide_name else info['name'], description)
             documents = []
             histories = None
             for key in selected:
@@ -80,7 +94,7 @@ class CasePrintRepository(CaseReportRepository):
                     documents.append(doc)
                 elif not request.skip_empty:
                     documents.append(Document(key, (Block('', '미작성'),), doc.subtitle))
-            return CaseSnapshot(request, tuple(documents), description, redact)
+            return _snapshot(request, documents, info)
 
     @staticmethod
     def _goals_and_charts(key, histories):

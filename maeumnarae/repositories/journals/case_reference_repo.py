@@ -7,6 +7,7 @@ from datetime import datetime
 
 from maeumnarae.core.database import DatabaseError, NotFoundError
 from maeumnarae.core.dates import KST
+from maeumnarae.core.models import FamilyInput
 from maeumnarae.core.report_forms import EvidenceLink, FormData
 from maeumnarae.repositories.journals.case_data_repo import insert, stamp
 from maeumnarae.repositories.journals.case_report_repo import CaseReportRepository
@@ -20,6 +21,11 @@ class Reference:
     title: str
     created: str = ''
     field_id: str | None = None
+    session: int | None = None
+
+    @property
+    def caption(self):
+        return f'{self.session}회기 · {self.title}' if self.session else self.title
 
 
 @dataclass(frozen=True)
@@ -39,9 +45,11 @@ def _digest(*parts):
     return hashlib.sha256(json.dumps(parts, ensure_ascii=False).encode()).hexdigest()
 
 
-def report_items(data):
+def report_items(data, *, only=None):
     for section, fields in data.visible_sections():
         for field in fields:
+            if only is not None and field.id not in only:
+                continue
             value = data.values.get(field.id)
             if field.type == 'linked' or field.empty(value):
                 continue
@@ -87,21 +95,92 @@ class CaseReferenceRepository(CaseReportRepository):
     def page(self, category, *, limit=10, offset=0) -> list[Reference]:
         check_page(limit, offset)
         with self._session() as con:
-            if category in ('intake', 'formulation'):
-                formats = con.execute("""SELECT format FROM case_reports
-                    WHERE case_id=? AND kind=? AND format='structured'""", (self.case_id, category))
-                items = [Reference(category, 'legacy_html', '자유서식')]
-                items.extend(Reference(category, row[0], '항목별 보고서') for row in formats)
-                return items[offset:offset + limit]
-            parts = []
-            for source in (('action', 'plan') if category == 'followup' else (category,)):
-                table, where, date, title, _ = self._source(source)
-                parts.append(f"""SELECT '{source}' AS source,id,created_at,{date} AS moment,{title} AS label
-                                 FROM {table} WHERE {where}""")
-            rows = con.execute(' UNION ALL '.join(parts) + ' ORDER BY moment DESC,id DESC,source LIMIT :n OFFSET :o',
-                               dict(case=self.case_id, student=self.student_id, n=limit, o=offset))
-            return [Reference(source, key, reference_title(source, moment, label), created)
-                    for source, key, created, moment, label in rows]
+            return self._page(con, category, limit, offset)
+
+    def _page(self, con, category, limit, offset):
+        if category == 'family':
+            row = con.execute('SELECT created_at FROM students WHERE id=?', (self.student_id,)).fetchone()
+            return [Reference('family', self.student_id, '학생 가족 정보', row[0])] if row and not offset else []
+        if category == 'hypothesis':
+            report = self.get_in_session(con, 'formulation', 'structured')
+            if not report or not isinstance(report.data, FormData):
+                return []
+            ids = {f.id for f in report.data.definition.fields() if f.type == 'hypotheses'}
+            return [Reference('formulation', 'structured', label, report.created_at.isoformat(), key)
+                    for key, label, _ in report_items(report.data) if key in ids][offset:offset + limit]
+        if category in ('journal', 'early'):
+            return [item for item, _ in self._journals(con, category, limit, offset)]
+        if category in ('intake', 'formulation'):
+            formats = con.execute("""SELECT format FROM case_reports
+                WHERE case_id=? AND kind=? AND format='structured'""", (self.case_id, category))
+            items = [Reference(category, 'legacy_html', '자유서식')]
+            items.extend(Reference(category, row[0], '항목별 보고서') for row in formats)
+            return items[offset:offset + limit]
+        parts = []
+        for source in (('action', 'plan') if category == 'followup' else (category,)):
+            table, where, date, title, _ = self._source(source)
+            parts.append(f"""SELECT '{source}' AS source,id,created_at,{date} AS moment,{title} AS label
+                             FROM {table} WHERE {where}""")
+        rows = con.execute(' UNION ALL '.join(parts) + ' ORDER BY moment DESC,id DESC,source LIMIT :n OFFSET :o',
+                           dict(case=self.case_id, student=self.student_id, n=limit, o=offset))
+        return [Reference(source, key, reference_title(source, moment, label), created)
+                for source, key, created, moment, label in rows]
+
+    def _journals(self, con, category, limit, offset, *, body=False):
+        _, where, _, _, content = self._source('journal')
+        order = 'ASC' if category == 'early' else 'DESC'
+        if category == 'early':
+            where += " AND status='completed'"
+        # 회기 번호 계산과 정렬에는 본문을 넣지 않는다. 검색할 때만 공개 본문을 한 행씩 읽는다.
+        columns = ',' + content if body else ''
+        rows = con.execute(f"""WITH numbered AS (
+                SELECT id, CASE WHEN status='completed'
+                       THEN sum(status='completed') OVER (ORDER BY starts_at,id) END AS session
+                FROM counseling WHERE {where})
+            SELECT id,created_at,starts_at,title,session{columns}
+            FROM numbered JOIN counseling USING(id)
+            ORDER BY starts_at {order},id {order} LIMIT :n OFFSET :o""",
+            dict(case=self.case_id, student=self.student_id, n=limit, o=offset))
+        for row in rows:
+            key, created, moment, label, number = row[:5]
+            yield Reference('journal', key, reference_title('journal', moment, label), created, session=number), row[5:]
+
+    def _matches(self, con, category, needle, display):
+        if category == 'journal':
+            for item, content in self._journals(con, category, -1, 0, body=bool(needle)):
+                if not needle or needle in item.caption.casefold() or needle in display(*content).casefold():
+                    yield item
+            return
+        start = 0
+        while True:
+            items = self._page(con, category, 32, start)
+            for item in items:
+                if needle and needle not in item.caption.casefold():
+                    snap = self._snapshot(con, item)
+                    if needle not in display(snap.value, snap.kind).casefold():
+                        continue
+                yield item
+            if len(items) < 32:
+                return
+            start += len(items)
+
+    def search(self, categories, query, display, *, limit=10, offset=0):
+        """표시 가능한 본문과 제목만 로컬에서 찾는다. 한 번에 한 페이지의 결과만 반환한다."""
+        check_page(limit, offset)
+        needle = query.strip().casefold()
+        found = []
+        with self._session() as con:
+            for category in categories:
+                if category not in ('intake', 'formulation', 'journal', 'test', 'goal', 'followup', 'family'):
+                    raise ValueError('현재 사례의 자료 종류를 선택하세요.')
+                for item in self._matches(con, category, needle, display):
+                    if offset:
+                        offset -= 1
+                        continue
+                    found.append((category, item))
+                    if len(found) == limit:
+                        return found
+        return found
 
     def connect_test(self, item, generation):
         """검사 목록에서 명시적으로 선택한 대상만 한 번 연결한다."""
@@ -137,6 +216,18 @@ class CaseReferenceRepository(CaseReportRepository):
             return self._snapshot(con, item)
 
     def _snapshot(self, con, item):
+        if item.source == 'family':
+            row = con.execute('SELECT family_members FROM students WHERE id=? AND created_at=?',
+                              (self.student_id, item.created)).fetchone()
+            if not row or item.key != self.student_id:
+                raise NotFoundError('학생 정보를 다시 확인하세요.')
+            lines = []
+            for member in FamilyInput(family_members=json.loads(row[0])).family_members:
+                if member.name or member.relationship:
+                    living = '동거' if member.lives_together else '비동거'
+                    lines.append(' · '.join(filter(None, (member.relationship, member.name, living))))
+            text = '\n'.join(lines)
+            return Snapshot(item, text, 'text', _digest(text))
         if item.source in ('intake', 'formulation'):
             report = self.get_in_session(con, item.source, item.key)
             if report and (not item.created or item.created == report.created_at.isoformat()):

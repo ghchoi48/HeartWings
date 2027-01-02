@@ -5,6 +5,8 @@ from typing import get_args
 
 from nicegui import run, ui
 
+from maeumnarae.views.shared.data_table import data_table
+
 from maeumnarae.views.shared.form_inputs import DateInput
 from maeumnarae.views.shared.profile_fields import profile_fields
 from maeumnarae.views.shared.scroll_card import scroll_card
@@ -173,7 +175,7 @@ class StudentView:
                                           on_click=lambda: self.open_family_editor(student)).props('outline')
                         profile_fields(('가족 유형', student.family_type), ('가족 복지 유형', student.family_welfare_type))
                         if student.family_members:
-                            ui.table(columns=[
+                            data_table(columns=[
                                 {'name': key, 'label': label, 'field': key, 'align': 'left'}
                                 for key, label in [('lives_together', '동거'), ('relationship', '관계'),
                                                    ('name', '이름'), ('age', '나이'),
@@ -182,7 +184,7 @@ class StudentView:
                                           lives_together='동거' if member.lives_together else '비동거',
                                           age=member.age if member.age is not None else '미입력')
                                      for index, member in enumerate(student.family_members)],
-                                     row_key='id').classes('w-full').props('flat dense')
+                                     row_key='id')
                         else:
                             with ui.column().classes(
                                     'w-full items-center gap-2 rounded-lg border border-dashed border-slate-300 bg-slate-50 p-4'):

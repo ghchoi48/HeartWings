@@ -462,6 +462,22 @@ def update_native_icon(dark: bool) -> None:
         native.method_queue.put(('set_app_icon', (dark,), {}))
 
 
+def _set_app_zoom(window, factor: float) -> None:
+    from System import Action
+
+    form = window.native
+    form.Invoke(Action(lambda: setattr(form.webview, 'ZoomFactor', factor)))
+
+
+def update_native_zoom(factor: float) -> bool:
+    """WebView2에서는 뷰포트와 포인터 좌표도 함께 조절한다."""
+    from nicegui.native import native
+    if sys.platform != 'win32' or native.method_queue is None:
+        return False
+    native.method_queue.put(('set_app_zoom', (factor,), {}))
+    return True
+
+
 def register_native_icon() -> None:
     """freeze_support 이전에 각 프로세스의 Window에 메서드를 등록한다."""
     try:
@@ -469,6 +485,7 @@ def register_native_icon() -> None:
     except ImportError:
         return
     webview.Window.set_app_icon = _set_app_icon
+    webview.Window.set_app_zoom = _set_app_zoom
 
 
 def configure_logging(database_path: Path | None) -> Path:

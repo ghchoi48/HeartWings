@@ -98,8 +98,7 @@ class CalendarView:
                     ui.space()
                     self.hide_names = ui.switch(
                         '이름 감추기', value=False, on_change=lambda: self.render_grid(),
-                    ).props('dense left-label').classes(
-                        'border app-primary-border rounded px-3 py-1 min-h-9 shrink-0 text-primary text-sm font-medium')
+                    ).props('dense left-label').classes('name-privacy-toggle')
                     with ui.button('캘린더 목록', icon='calendar_month').props('outline icon-right=expand_more'):
                         self.calendar_menu = ui.menu().props('anchor="bottom right" self="top right"').classes('rounded-xl shadow-lg')
                         with self.calendar_menu:

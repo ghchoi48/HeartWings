@@ -11,6 +11,8 @@ from maeumnarae.views.journals.journal_card import journal_card
 from maeumnarae.views.journals.journal_list import JournalList
 
 from nicegui import run, ui
+
+from maeumnarae.views.shared.data_table import data_table, person_page_size
 from maeumnarae.views.journals.journal_draft import add_draft_action
 from maeumnarae.views.shared.rich_text_editor import rich_text_editor
 from maeumnarae.views.shared.search_fields import search_input
@@ -56,20 +58,19 @@ class ConsultationView:
                     with ui.row().classes('w-full items-center justify-between'):
                         ui.label('교사 목록').classes('text-xl font-bold')
                         ui.button('교사 추가', icon='person_add', on_click=lambda: self.open_editor())
-                    self.table = ui.table(columns=[
-                        {'name': key, 'label': label, 'field': key, 'align': 'left'}
+                    self.table = data_table(columns=[
+                        {'name': key, 'label': label, 'field': key, 'align': 'left', 'sortable': True}
                         for key, label in [('name', '이름'), ('extension', '내선번호'), ('responsibilities', '담당업무')]
                     ], rows=[], row_key='id', pagination={
                         'rowsPerPage': 10, 'sortBy': 'name', 'descending': False, 'page': 1,
-                    }).classes('w-full').props(
-                        'flat :rows-per-page-options="[10, 20, 30]" rows-per-page-label="페이지당 교사 수" '
+                    }).props(
                         'no-data-label="조건에 맞는 교사가 없습니다" no-results-label="검색 결과가 없습니다"')
                     with self.table.add_slot('top'):
-                        search = search_input('교사 검색', placeholder='이름, 내선번호, 담당업무').props(
-                            'outlined dense clearable').classes('w-full').bind_value(self.table, 'filter')
-                        with search.add_slot('append'):
-                            ui.checkbox('전출자 제외', value=self.exclude_transferred,
-                                        on_change=self._change_transfer_filter).props('dense').classes('field-filter')
+                        search_input('교사 검색', placeholder='이름, 내선번호, 담당업무').props(
+                            'outlined dense clearable').classes('table-search').bind_value(self.table, 'filter')
+                        ui.checkbox('전출자 제외', value=self.exclude_transferred,
+                                    on_change=self._change_transfer_filter).props('dense')
+                        person_page_size(self.table, '페이지당 교사 수')
                     self.table.on('rowClick', self.row_clicked, js_handler='(event, row) => emit(row.id)')
                     bind_current_row(self.table, self)
                 self.log_panel = ui.column().classes('w-full min-w-0')

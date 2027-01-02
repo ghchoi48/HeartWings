@@ -389,7 +389,8 @@ class BackupTests(DatabaseTest):
                 backup_files.create_local_backup(db, kind=kind)
 
     def test_authenticated_v12_backup_compatibility(self):
-        ddl = tuple(sql.replace('template_id TEXT, template_version', 'status TEXT, template_id TEXT, template_version')
+        ddl = tuple(sql.replace(schema.REVIEW_COLUMN + ', ', '').replace(
+                        'template_id TEXT, template_version', 'status TEXT, template_id TEXT, template_version')
                     if sql.startswith(tuple(f'CREATE TABLE {t} ' for t in schema.REPORT_CONTENT_TABLES)) else sql
                     for sql in schema.SCHEMA if sql != schema.GENOGRAM_SCHEMA)
         columns = restore_source.full_columns(12)
@@ -429,6 +430,8 @@ class BackupTests(DatabaseTest):
                     self.assertEqual(con.execute('SELECT revision FROM case_reports').fetchone()[0], 1)
                     self.assertEqual(con.execute('SELECT html FROM case_report_versions').fetchone()[0], '이전 본문')
                     self.assertEqual(con.execute('SELECT html FROM case_report_drafts').fetchone()[0], '임시 본문')
+                    for table in schema.REPORT_CONTENT_TABLES:
+                        self.assertIsNone(con.execute(f'SELECT review_json FROM {table}').fetchone()[0])
             self.assertFalse(any(snapshot(restored, GOOGLE_API_TABLES).values()))
 
     def test_injected_table_sequence_and_failed_replacement(self):

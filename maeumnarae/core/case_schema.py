@@ -22,6 +22,7 @@ _SNAPSHOT_CHECK = f"""CHECK((format='legacy_html')=(html IS NOT NULL)), {_CONTEN
 _REPORT_NOTE = f"""change_reason TEXT NOT NULL DEFAULT '' CHECK(length(change_reason)<=500), {_JOURNAL}"""
 _REPORT_TABLES = ('case_reports', 'case_report_versions')
 REPORT_CONTENT_TABLES = (*_REPORT_TABLES, 'case_report_drafts')
+REVIEW_COLUMN = "review_json TEXT CHECK(review_json IS NULL OR (json_valid(review_json) AND json_type(review_json)='object'))"
 _DRAFT_KEY = """session_id TEXT NOT NULL CHECK(length(session_id)>0),
         base_revision INTEGER NOT NULL CHECK(base_revision>=0)"""
 
@@ -52,15 +53,15 @@ CASE_TABLES = {
         status_changed_on TEXT, started_on TEXT, closed_on TEXT, {_STAMP},
         CHECK((status IS NULL)=(status_changed_on IS NULL)), CHECK(started_on<=closed_on)""",
     'case_reports': f"""
-        {_REPORT}, {_STAMP}, {_REPORT_NOTE}, PRIMARY KEY(case_id,kind,format), {_CONTENT_CHECK}""",
+        {_REPORT}, {_STAMP}, {_REPORT_NOTE}, {REVIEW_COLUMN}, PRIMARY KEY(case_id,kind,format), {_CONTENT_CHECK}""",
     'case_report_versions': f"""
-        {_CASE}, {_SNAPSHOT_FIELDS}, {_REPORT_NOTE}, {_SNAPSHOT_CHECK},
+        {_CASE}, {_SNAPSHOT_FIELDS}, {_REPORT_NOTE}, {REVIEW_COLUMN}, {_SNAPSHOT_CHECK},
         PRIMARY KEY(case_id,kind,format,revision)""",
     'case_report_drafts': f"""
         student_id INTEGER REFERENCES students(id) ON DELETE CASCADE,
         case_title TEXT CHECK(length(case_title)<=200), {_DRAFT_KEY},
         case_id INTEGER REFERENCES counseling_cases(id) ON DELETE CASCADE, {_SNAPSHOT_FIELDS},
-        {_SNAPSHOT_CHECK}, CHECK((case_id IS NULL) != (student_id IS NULL)),
+        {REVIEW_COLUMN}, {_SNAPSHOT_CHECK}, CHECK((case_id IS NULL) != (student_id IS NULL)),
         UNIQUE(case_id,kind,format,session_id), UNIQUE(student_id,kind,format,session_id)""",
     'case_templates': f"""
         template_id TEXT PRIMARY KEY NOT NULL CHECK(length(template_id)>0), {_KIND},

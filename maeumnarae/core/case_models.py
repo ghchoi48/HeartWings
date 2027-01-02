@@ -14,6 +14,10 @@ from maeumnarae.core.relationship_maps import Ecomap, Genogram, MapKind
 from maeumnarae.core.rich_text import editor_text
 
 ReportFormat = Literal['legacy_html', 'structured']
+WorkState = Literal['writing', 'review', 'complete']
+FieldMark = Literal['later', 'na']
+WORK_LABELS = {'writing': '작성 중', 'review': '검토 필요', 'complete': '작성 완료'}
+MARK_LABELS = {'later': '나중에 검토', 'na': '해당 없음'}
 HTML_FIELDS = {'intake': 'intake_html', 'formulation': 'report_html', 'closing': 'closing_html'}
 
 
@@ -86,6 +90,11 @@ class CaseSummary(CaseStateInput):
     completed_count: int
     last_completed: datetime | None
     scheduled_count: int
+    report_states: dict[ReportKind, dict[ReportFormat, WorkState]] = Field(default_factory=dict)
+
+    def report_label(self, kind):
+        states = self.report_states.get(kind, {}).values()
+        return next((WORK_LABELS[s] for s in ('review', 'writing', 'complete') if s in states), '미작성')
 
 
 class CaseState(CaseStateInput, CaseStamp):
@@ -148,6 +157,31 @@ def report_search_text(content: ReportBody | str) -> str:
     return '\n'.join(text for text in content.texts(searchable_only=True) if text.strip())
 
 
+class ReportReview(InputModel):
+    version: VersionOne
+    state: WorkState = 'writing'
+    marks: dict[Identifier, FieldMark] = Field(default_factory=dict, max_length=200)
+
+    def mark(self, field, value):
+        marks = dict(self.marks)
+        if value:
+            marks[field.id] = value
+        else:
+            marks.pop(field.id, None)
+        result = ReportReview(version=1, state=self.state, marks=marks)
+        result.check_field(field)
+        return result
+
+    def check_field(self, field):
+        if field.type == 'linked':
+            raise ValueError('자동 표시 항목은 검토 상태를 지정할 수 없습니다.')
+        if field.required and self.marks.get(field.id) == 'na':
+            raise ValueError('필수 항목은 해당 없음으로 표시할 수 없습니다.')
+
+    def encoded(self):
+        return self.model_dump_json() if self.state != 'writing' or self.marks else None
+
+
 class CaseReportInput(InputModel):
     kind: ReportKind
     format: ReportFormat
@@ -156,12 +190,14 @@ class CaseReportInput(InputModel):
     schema_version: VersionOne | None = None
     data: ReportBody | None = None
     html: Text | None = None
+    review: ReportReview = ReportReview(version=1)
 
     @classmethod
-    def from_form(cls, data: FormData):
+    def from_form(cls, data: FormData, *, review=None):
         form = data.definition
         return cls(kind=form.kind, format='structured', schema_version=1,
-                   template_id=form.template_id, template_version=form.template_version, data=data)
+                   template_id=form.template_id, template_version=form.template_version, data=data,
+                   review=review or ReportReview(version=1))
 
     @model_validator(mode='after')
     def check_source(self):
@@ -175,6 +211,14 @@ class CaseReportInput(InputModel):
             form = self.data.definition
             if (self.kind, self.template_id, self.template_version) != (form.kind, form.template_id, form.template_version):
                 raise ValueError('보고서 종류 또는 서식 버전이 원본과 다릅니다.')
+            if self.review.state == 'complete' and self.data.missing():
+                raise ValueError('필수 항목을 입력한 뒤 작성 완료를 선택하세요.')
+        if self.review.marks:
+            by_id = {f.id: f for f in self.data.definition.fields()} if isinstance(self.data, FormData) else {}
+            for key in self.review.marks:
+                if key not in by_id:
+                    raise ValueError('검토 표시가 보고서 항목과 일치하지 않습니다.')
+                self.review.check_field(by_id[key])
         return self
 
 
@@ -376,6 +420,10 @@ _RECORDS = {
 def case_record(table, row):
     """저장소 조회 및 복원용. 현재 자유서식의 본문은 호출자가 기존 열에서 읽는다."""
     data = dict(row)
+    if 'review_json' in data:
+        review = data.pop('review_json')
+        if review is not None:
+            data['review'] = decode_json(review)
     for field in ('data', 'definition', 'criteria'):
         if field + '_json' in data:
             encoded = data.pop(field + '_json')

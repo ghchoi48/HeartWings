@@ -1,8 +1,9 @@
 """상담 사례 및 사례 개념화 보고서 저장소."""
 
+import json
 from datetime import datetime
 
-from maeumnarae.core.case_models import HTML_FIELDS, CaseSummary, CaseReportInput, VersionNote
+from maeumnarae.core.case_models import HTML_FIELDS, CaseSummary, CaseReportInput, ReportReview, VersionNote, decode_json
 from maeumnarae.core.database import ConflictError, Database, NotFoundError
 from maeumnarae.core.dates import today_kst
 from maeumnarae.repositories.journals.case_data_repo import insert, stamp
@@ -33,13 +34,29 @@ class CaseRepository:
                     FROM counseling WHERE student_id=? GROUP BY case_id
                 )
                 SELECT c.id,c.student_id,c.title,c.created_at,c.updated_at,
+                       trim(c.intake_html)<>'' AS intake_html, trim(c.report_html)<>'' AS report_html,
+                       trim(c.closing_html)<>'' AS closing_html,
+                       (SELECT json_group_array(json_array(r.kind,r.format,r.review_json))
+                        FROM case_reports r WHERE r.case_id=c.id) AS reports,
                        s.status,s.status_changed_on,s.started_on,s.closed_on,coalesce(s.revision,0) AS revision,
                        coalesce(j.completed_count,0) AS completed_count,j.last_completed,
                        coalesce(j.scheduled_count,0) AS scheduled_count
                 FROM counseling_cases c LEFT JOIN case_states s ON s.case_id=c.id
                 LEFT JOIN sessions j ON j.case_id=c.id
                 WHERE c.student_id=? ORDER BY c.id DESC''', (now_text(), student_id, student_id))
-            return [CaseSummary.model_validate(dict(row)) for row in rows]
+            summaries = []
+            for row in rows:
+                data = dict(row)
+                states = {kind: {'legacy_html': 'writing'} for kind, column in HTML_FIELDS.items() if data.pop(column)}
+                for kind, mode, encoded in json.loads(data.pop('reports')):
+                    try:
+                        state = (ReportReview.model_validate(decode_json(encoded)).state
+                                 if encoded is not None else 'writing')
+                    except (ValueError, RecursionError):
+                        state = 'review'
+                    states.setdefault(kind, {})[mode] = state
+                summaries.append(CaseSummary(**data, report_states=states))
+            return summaries
 
     def save(self, value: CounselingCaseInput, case_id: int | None = None, report_field: str = 'report_html',
              *, expected: CaseSummary | None = None,
@@ -75,7 +92,7 @@ class CaseRepository:
             case = self._save_case(connection, value, expected.id if expected else None, field,
                                    expected=expected,
                                    revision=revision, register=expected is None, structured=structured,
-                                   note=None if structured else note)
+                                   note=None if structured else note, review=document.review)
             if other_draft:
                 store.finish_title(connection, case.id, other_draft, document.kind, document.format, drop_other)
             reports = CaseReportRepository(self.database, case)
@@ -85,7 +102,7 @@ class CaseRepository:
 
     @staticmethod
     def _save_case(connection, value, case_id, report_field, *, expected, revision, register, structured=False,
-                   note=None):
+                   note=None, review=None):
         if report_field not in HTML_FIELDS.values():
             raise ValueError('지원하지 않는 보고서입니다.')
         data = input_values(value, CounselingCaseInput)
@@ -99,9 +116,11 @@ class CaseRepository:
             if register:
                 info = dict(stamp(connection), case_id=case_id, revision=1)
                 insert(connection, 'case_states', dict(info, status='intake', status_changed_on=today_kst().isoformat()))
-                if not structured and (data[report_field] or note and (note.change_reason or note.counseling_id)):
+                if not structured and (data[report_field] or review and review.encoded()
+                                       or note and (note.change_reason or note.counseling_id)):
                     metadata = note.model_dump() if note else {}
-                    insert(connection, 'case_reports', dict(info, **metadata, kind=kind, format='legacy_html'))
+                    insert(connection, 'case_reports', dict(info, **metadata, kind=kind, format='legacy_html',
+                                                            review_json=review.encoded() if review else None))
         else:
             if expected is not None:
                 row = connection.execute('SELECT created_at,updated_at FROM counseling_cases WHERE id=? AND student_id=?',
@@ -116,7 +135,7 @@ class CaseRepository:
                                        (data['title'], data['updated_at'], case_id))
             else:
                 archive_html_change(connection, data['student_id'], case_id, report_field, data[report_field],
-                                    revision=revision, note=note)
+                                    revision=revision, note=note, review=review)
                 data['id'] = case_id
                 cursor = connection.execute(f'''UPDATE counseling_cases SET title=:title,
                     {report_field}=:{report_field}, updated_at=:updated_at

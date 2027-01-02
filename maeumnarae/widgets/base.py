@@ -4,19 +4,17 @@ from abc import ABC, abstractmethod
 
 from nicegui import ui
 
+from maeumnarae.views.home.dashboard_layout import MAX_COLUMNS
+
 
 def masked_name(name: str) -> str:
-    """한 글자 이름과 두 글자 이름도 전체가 노출되지 않게 한다."""
-    if len(name) <= 1:
-        return '○' if name else ''
-    if len(name) == 2:
-        return name[0] + '○'
-    return name[0] + '○' * (len(name) - 2) + name[-1]
+    """이름의 모든 글자를 가린다."""
+    return '○' * len(name)
 
 
 class BuiltinWidget(ABC):
     min_size = (1, 4)
-    max_size = (24, 40)
+    max_size = (MAX_COLUMNS, 40)
     topics = ()
     initial_load = None
     refresh_seconds = 0

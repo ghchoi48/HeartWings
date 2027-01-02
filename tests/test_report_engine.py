@@ -57,6 +57,39 @@ def filled(kind='intake'):
 
 
 class FormTests(TestCase):
+    def test_score_strings_preserve_existing_spacing_endings_and_unreadable_lines(self):
+        from maeumnarae.services.case_management.report_scores import parse_scores, serialize_scores
+
+        for text in ('1회기 = 0\n2회기 = 7', ' 1회기  =  +08 \r\n2회기=미평가\r\n',
+                     '전 = 후 = -1\r둘째 = ', '1회기=0\n', ''):
+            lines = parse_scores(text)
+            self.assertIsNotNone(lines)
+            self.assertEqual(serialize_scores((p, p.label, p.score) for p in lines), text)
+        for text in ('잘 모르는 기존 원문', '1회기 = 0\n\n2회기 = 4', '첫날 = 모름', '= 1', '첫날 = 4.5'):
+            self.assertIsNone(parse_scores(text))
+
+    def test_score_bounds_and_graph_use_measurement_scale(self):
+        from maeumnarae.services.case_management.closing_render import graph, graph_rows
+        from maeumnarae.services.case_management.report_scores import score_bounds, score_error
+
+        self.assertEqual(score_bounds('상담자 평가\n사용자 지정 범위 척도 · -5~5 · 방향'), (-5, 5))
+        self.assertEqual(score_bounds('0~10점 척도'), (0, 10))
+        self.assertEqual(score_bounds('달성 여부'), (0, 1))
+        self.assertIsNone(score_bounds('판단 보류'))
+        self.assertFalse(score_error('1회기', '0', (0, 10)))
+        self.assertFalse(score_error('1회기', '', (0, 10)))
+        self.assertTrue(score_error('', '0', None))
+        self.assertTrue(score_error('1회기', '0', (1, 5)))
+        self.assertTrue(score_error('1회기', '1.5', None))
+        text = '1회기 = 0\n2회기 = 5\n3회기 = \n4회기 = 미평가'
+        self.assertEqual([r[2] for r in graph_rows(text)], [0, 5, None, None])
+        chart = graph(text, bounds=(0, 10), editing=True)
+        self.assertIn('width:50.000%', chart)
+        self.assertIn('<strong>0</strong>', chart)
+        self.assertEqual(chart.count('미평가'), 2)
+        self.assertIn('width:50.000%', graph('첫날 = 3', bounds=(1, 5)))
+        self.assertNotIn('<script>', graph('<script> = 3', editing=True))
+
     def test_all_types_render_order_escaping_and_search(self):
         data = filled()
         self.assertEqual(data.missing(), ())
@@ -393,7 +426,10 @@ class EditorTests(DatabaseTest):
                     rows = controls['entries']
                     rows.add('지울 값')
                     rows.add('남은 값')
-                    rows.remove(next(iter(rows.rows)))
+                    with patch('maeumnarae.views.journals.case_management.report_scores.confirm_discard',
+                               return_value=True):
+                        await rows.remove(next(iter(rows.rows)))
+                    self.assertEqual(rows.value, ['남은 값'])
                     controls['grid'].add({'b': '열 값'})
                     self.assertTrue(panel.switch('preview'))
                     result = panel.content.content
